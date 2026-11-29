@@ -4,7 +4,7 @@ Neural-network backgammon engine with a C++17 core (`cpp/`, bound via pybind11 a
 
 ## Platform Scope & Repo Boundaries
 
-- **Apple Silicon macOS (arm64) only** (fork `HendrikReh/neongammon` of `markbgsage/bgsage`; dev machine M4 Pro, 10P+4E cores, 64 GB). Optimize freely with NEON, Accelerate (SME/AMX), Metal, or MLX; portable fallbacks and Windows/Linux/x86/CUDA code or docs are out of scope.
+- **Apple Silicon macOS (arm64) only** (fork `HendrikReh/neongammon` of `markbgsage/bgsage`; dev machine M4 Pro, 10P+4E cores, 64 GB). Optimize freely with NEON, Accelerate (SME/AMX), Metal, or MLX; portable fallbacks and Windows/Linux/x86/CUDA code or docs are out of scope. Mobile platforms (phones and tablets) are outside the suite’s development and release scope.
 - **Single x86-64 exception (Modal):** `scripts/modal_rollout.py` builds the engine on Linux x86-64 cloud containers, so keep the `"Modal only"` AVX2 kernels in `cpp/src/neural_net_kernels.cpp` and the x86-64 branch in `cpp/CMakeLists.txt` compiling.
 - **Upstream merges:** resolve conflicts in removed Windows/Linux/CUDA code by keeping this fork's side. Re-measure any upstream timings on Apple Silicon before citing them.
 - **Standalone repo boundary:** keep all edits, commits, and runtime paths inside this repo (note: older checkouts may live in a folder named `bgsage/`). Put Python modules in `python/neongammon/`, scripts in `scripts/`, C++ in `cpp/`, compiled `bgbot_cpp*.so` in `build/`, and default outputs in `logs/`. Scripts resolve `_PROJECT_ROOT = _SCRIPT_DIR.parent` (fix legacy `.parent.parent` host-project paths when touching a script).

@@ -12,9 +12,9 @@
 
 NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). Its Python interface exposes a C++17 core for comparing checker plays, evaluating cube decisions, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
-You can use NeonGammon directly from Python or through [NeonDojo](https://github.com/HendrikReh/neondojo), its companion study app. In NeonDojo, you can play against NeonGammon, review its analysis of your imported matches, and practice the positions where you made mistakes.
+You can use NeonGammon directly from Python or through [NeonDojo](https://github.com/HendrikReh/neondojo), its companion desktop study app. In NeonDojo, you can play against NeonGammon, review its analysis of your imported matches, and practice the positions where you made mistakes.
 
-> **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Batched neural-network evaluation runs through Apple's Accelerate framework on the CPU's matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream's Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 image used by `scripts/modal_rollout.py` for cloud rollouts.
+> **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Smartphones and tablets are outside the supported platforms for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple's Accelerate framework on the CPU's matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream's Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 image used by `scripts/modal_rollout.py` for cloud rollouts.
 
 ## Quick Start
 

@@ -295,11 +295,10 @@ depths by including the requested depth in `cubeful_filtered_plies`. The
 width and window then apply to that root alone. Inside each candidate's
 recursive search the engine selects one checker reply per roll.
 
-The standalone mobile C ABI uses the same checker scoring and cube evaluation
-at 1-ply and 2-ply. A 2-ply checker response labels moves retained at 1-ply
-with `"eval_level": "1-ply"`. Run `python -m pytest -q tests/test_mobile_parity.py`
-in the development build environment to compile both native targets and compare
-the public desktop results with the C ABI JSON.
+The legacy mobile C ABI is outside the supported API. To compare its 1-ply
+and 2-ply JSON results with the desktop engine from the same checkout, run
+`python -m pytest -q mobile/check_build_parity.py` in the development build
+environment.
 
 **Python batch wrapper** — `batch_checker_play()` (`python/neongammon/batch.py`):
 ```python
