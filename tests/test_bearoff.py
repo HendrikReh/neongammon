@@ -262,6 +262,123 @@ def test_rollout_cube_action_last_roll():
           f"(exact +0.2546 / +0.1852)")
 
 
+def test_bearoff_db_safety_guards(tmp_path):
+    """Unloaded DB, out-of-range index, >15 checkers, and corrupt files (#129)."""
+    unloaded = bgbot_cpp.BearoffDB()
+    valid_board = [0] * 26
+    valid_board[1], valid_board[24] = 1, -1
+    assert not unloaded.is_loaded()
+    assert not unloaded.is_bearoff(valid_board)
+    with pytest.raises(RuntimeError):
+        unloaded.lookup_probs(valid_board, False)
+    with pytest.raises(RuntimeError):
+        unloaded.lookup_epc(valid_board, 0)
+    with pytest.raises(RuntimeError):
+        unloaded.get_mean_rolls(valid_board, 0)
+
+    with pytest.raises(ValueError):
+        bgbot_cpp.BearoffDB.index_to_position(N_POSITIONS)
+    with pytest.raises(ValueError):
+        bgbot_cpp.BearoffDB.position_index([16, 0, 0, 0, 0, 0])
+
+    db = load_db()
+    too_many_p = [0] * 26
+    too_many_p[1], too_many_p[24] = 16, -1
+    assert not db.is_bearoff(too_many_p)
+    with pytest.raises(ValueError):
+        db.lookup_probs(too_many_p, False)
+    with pytest.raises(ValueError):
+        db.lookup_epc(too_many_p, 0)
+    with pytest.raises(ValueError):
+        db.get_mean_rolls(too_many_p, 0)
+
+    too_many_o = [0] * 26
+    too_many_o[1], too_many_o[24] = 1, -16
+    assert not db.is_bearoff(too_many_o)
+
+    trunc = tmp_path / "truncated.db"
+    trunc.write_bytes(b"BEAR\x01\x00\x00\x00")
+    assert not db.load(str(trunc))
+    assert db.is_loaded()
+    assert db.is_bearoff(valid_board)
+
+
+def test_all_four_terminal_bearoff_outcomes():
+    """All 4 terminal bearoff outcomes must return exact probs across post_move=False/True
+    and BearoffStrategy.evaluate_probs (#130)."""
+    from neongammon.weights import default_weights
+
+    db = load_db()
+    w = default_weights()
+    base = bgbot_cpp.create_strategy(w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
+    strat = bgbot_cpp.BearoffStrategy(base, db)
+
+    win_single = [0] * 26
+    win_single[24] = -5
+    win_gammon = [0] * 26
+    win_gammon[24] = -15
+    loss_single = [0] * 26
+    loss_single[1] = 5
+    loss_gammon = [0] * 26
+    loss_gammon[1] = 15
+
+    cases = [
+        ("WIN_SINGLE", win_single, [1.0, 0.0, 0.0, 0.0, 0.0]),
+        ("WIN_GAMMON", win_gammon, [1.0, 1.0, 0.0, 0.0, 0.0]),
+        ("LOSS_SINGLE", loss_single, [0.0, 0.0, 0.0, 0.0, 0.0]),
+        ("LOSS_GAMMON", loss_gammon, [0.0, 0.0, 0.0, 1.0, 0.0]),
+    ]
+    for name, board, expected in cases:
+        assert db.is_bearoff(board), f"{name} must remain valid in is_bearoff"
+        for post_move in (False, True):
+            got = db.lookup_probs(board, post_move=post_move)
+            assert got == pytest.approx(expected), f"{name} post_move={post_move}: {got}"
+        got_strat = strat.evaluate_board(board, board)["probs"]
+        assert list(got_strat) == pytest.approx(expected), f"{name} BearoffStrategy: {got_strat}"
+
+
+def test_bearoff_strategy_mixed_entry_roll_uses_db():
+    """On a mixed bearoff-entry roll (some legal moves enter bearoff DB, some stay outside),
+    BearoffStrategy must evaluate bearoff hits via BearoffDB instead of falling back to raw NN (#132)."""
+    from neongammon.weights import default_weights
+
+    db = load_db()
+    w = default_weights()
+    base = bgbot_cpp.create_strategy(w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
+    strat = bgbot_cpp.BearoffStrategy(base, db)
+
+    pre_board = [0] * 26
+    pre_board[7] = 1
+    pre_board[6] = 3
+    pre_board[5] = 3
+    pre_board[4] = 2
+    pre_board[24] = -3
+    pre_board[23] = -3
+    pre_board[22] = -3
+    assert not db.is_bearoff(pre_board)
+
+    cands = bgbot_cpp.possible_moves(pre_board, 2, 1)
+    in_db = [db.is_bearoff(c) for c in cands]
+    assert any(in_db) and not all(in_db), "test position must produce mixed bearoff/non-bearoff candidates"
+
+    for c in cands:
+        got = list(strat.evaluate_board(c, pre_board)["probs"])
+        if db.is_bearoff(c):
+            assert got == pytest.approx(db.lookup_probs(c, post_move=True), abs=1e-6)
+        else:
+            assert got == pytest.approx(list(base.evaluate_board(c, pre_board)["probs"]), abs=1e-6)
+
+    # Also verify BgBotAnalyzer 1-ply cubeless checker_play matches exact DB on bearoff candidates.
+    az = BgBotAnalyzer(eval_level="1ply", cubeful=False, parallel_threads=1, bearoff_db=True)
+    res = az.checker_play(pre_board, 2, 1)
+    for m in res.moves:
+        b = list(m.board)
+        if db.is_bearoff(b):
+            exp = db.lookup_probs(b, post_move=True)
+            assert [m.probs.win, m.probs.gammon_win, m.probs.backgammon_win,
+                    m.probs.gammon_loss, m.probs.backgammon_loss] == pytest.approx(exp, abs=1e-6)
+
+
 if __name__ == "__main__":
     tests = [
         ("Position indexing roundtrip", test_position_indexing_roundtrip),

@@ -288,7 +288,8 @@ std::array<float, NUM_OUTPUTS> BearoffStrategy::evaluate_pinned_probs(
 int BearoffStrategy::best_move_index(const std::vector<Board>& candidates,
                                       bool pre_move_is_race) const
 {
-    if (!db_ || !db_->is_loaded() || wraps_same_db_ || candidates.empty()) {
+    if (!db_ || !db_->is_loaded() || wraps_same_db_ || candidates.empty() ||
+        !has_any_bearoff(*db_, candidates)) {
         return base_->best_move_index(candidates, pre_move_is_race);
     }
     bool all_bearoff = true;
@@ -301,26 +302,34 @@ int BearoffStrategy::best_move_index(const std::vector<Board>& candidates,
     if (all_bearoff) {
         return pick_all_bearoff(*db_, candidates);
     }
-    return base_->best_move_index(candidates, pre_move_is_race);
+    int best_idx = 0;
+    double best_eq = -1e30;
+    for (int i = 0; i < static_cast<int>(candidates.size()); ++i) {
+        const GameResult r = check_game_over(candidates[i]);
+        double eq;
+        if (r != GameResult::NOT_OVER) {
+            eq = compute_equity(terminal_probs(r));
+        } else if (db_->is_bearoff(candidates[i])) {
+            eq = compute_equity(db_->lookup_probs(candidates[i], /*post_move=*/true));
+        } else {
+            eq = base_->evaluate(candidates[i], pre_move_is_race);
+        }
+        if (eq > best_eq) {
+            best_eq = eq;
+            best_idx = i;
+        }
+    }
+    return best_idx;
 }
 
 int BearoffStrategy::best_move_index(const std::vector<Board>& candidates,
                                       const Board& pre_move_board) const
 {
-    if (!db_ || !db_->is_loaded() || wraps_same_db_ || candidates.empty()) {
+    if (!db_ || !db_->is_loaded() || wraps_same_db_ || candidates.empty() ||
+        !has_any_bearoff(*db_, candidates)) {
         return base_->best_move_index(candidates, pre_move_board);
     }
-    bool all_bearoff = true;
-    for (const auto& c : candidates) {
-        if (!db_->is_bearoff(c) && check_game_over(c) == GameResult::NOT_OVER) {
-            all_bearoff = false;
-            break;
-        }
-    }
-    if (all_bearoff) {
-        return pick_all_bearoff(*db_, candidates);
-    }
-    return base_->best_move_index(candidates, pre_move_board);
+    return batch_evaluate_candidates_equity(candidates, pre_move_board, nullptr);
 }
 
 // ----- Cube-aware overrides -----

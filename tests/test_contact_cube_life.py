@@ -220,3 +220,78 @@ def test_one_ply_checker_equity_follows_the_sloped_cube_life():
         opp = analyzer.cube_action(neongammon.flip_board(list(best.board)), cube_value=1,
                                    cube_owner="centered")
         assert best.equity == pytest.approx(-opp.optimal_equity, abs=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# Rollout resolve_cube_x, 2-ply interior contact_x, Move1Cache invalidation (#134)
+# ---------------------------------------------------------------------------
+
+
+def test_rollout_1ply_honors_cube_x_override(weights):
+    """1-ply rollout cube_decision must route through resolve_cube_x so cube_x_override
+    takes effect (#134)."""
+    base = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+    )
+    ro = bgbot_cpp.create_rollout_from_base(
+        base, n_trials=36, truncation_depth=4, decision_ply=1, n_threads=1, seed=42,
+    )
+    owner = bgbot_cpp.CubeOwner.CENTERED
+    r_low = ro.cube_decision(CONTACT, 1, owner, cube_x_override=0.50)
+    r_high = ro.cube_decision(CONTACT, 1, owner, cube_x_override=0.90)
+
+    assert r_low["equity_nd"] != pytest.approx(r_high["equity_nd"], abs=1e-4)
+    assert r_low["equity_dt"] != pytest.approx(r_high["equity_dt"], abs=1e-4)
+
+
+def test_two_ply_interior_picks_match_explicit_cube_x_override(weights):
+    """On a contact position where every 1-ply candidate stays contact, flat contact_x
+    must match cube_x_override on both leaves and interior 1-ply move picks (#134)."""
+    got_contact = bgbot_cpp.cube_decision_nply_unified(
+        CONTACT, 1, bgbot_cpp.CubeOwner.CENTERED, 2,
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+        jacoby=True, beaver=True, contact_x=0.85, incl_2ply_details=True,
+    )
+    got_override = bgbot_cpp.cube_decision_nply_unified(
+        CONTACT, 1, bgbot_cpp.CubeOwner.CENTERED, 2,
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+        jacoby=True, beaver=True, cube_x_override=0.85, incl_2ply_details=True,
+    )
+    assert got_contact["equity_nd"] == pytest.approx(got_override["equity_nd"], abs=1e-6)
+    assert got_contact["equity_dt"] == pytest.approx(got_override["equity_dt"], abs=1e-6)
+    for r_c, r_o in zip(got_contact["details"]["nd"], got_override["details"]["nd"]):
+        assert list(r_c["checkers"]) == list(r_o["checkers"])
+
+
+def test_match_play_move1_double_invalidates_move1_cache(weights):
+    """In a match-play rollout where Phase 1 at move_num==1 executes a double/take or pass,
+    Move1Cache must not be reused with pre-Phase-1 cube state (#134)."""
+    base = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+    )
+    # 2-away / 3-away with cube=1 centered: player is behind on a volatile race/contact board,
+    # so after move 0 the opponent (3-away) doubles immediately at move_num==1!
+    opp_strong = neongammon.flip_board(CONTACT)
+    ro_full = bgbot_cpp.create_rollout_from_base(
+        base, n_trials=36, truncation_depth=4, decision_ply=1, n_threads=1, seed=42,
+        enable_vr=True, cubeful_trial_moves=True, ultra_late_threshold=9999,
+    )
+    res_1t = ro_full.cube_decision(
+        opp_strong, 1, bgbot_cpp.CubeOwner.CENTERED,
+        away1=2, away2=3, is_crawford=False, jacoby=False, beaver=False,
+    )
+    assert abs(res_1t["equity_nd"]) < 5.0
+    assert abs(res_1t["equity_dt"]) < 5.0
+
+    # Comparing serial vs multi-threaded rollout on the same move-1-double match position
+    # ensures Move1Cache invalidation produces identical deterministic results.
+    ro_mt = bgbot_cpp.create_rollout_from_base(
+        base, n_trials=36, truncation_depth=4, decision_ply=1, n_threads=4, seed=42,
+        enable_vr=True, cubeful_trial_moves=True, ultra_late_threshold=9999,
+    )
+    res_mt = ro_mt.cube_decision(
+        opp_strong, 1, bgbot_cpp.CubeOwner.CENTERED,
+        away1=2, away2=3, is_crawford=False, jacoby=False, beaver=False,
+    )
+    assert res_mt["equity_nd"] == pytest.approx(res_1t["equity_nd"], abs=1e-5)
+    assert res_mt["equity_dt"] == pytest.approx(res_1t["equity_dt"], abs=1e-5)

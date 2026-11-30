@@ -162,6 +162,7 @@ CheckerPosition checker_position_from_dict(const py::dict& inp) {
     validate_die(p.die1);
     validate_die(p.die2);
     p.cube_value = inp["cube_value"].cast<int>();
+    validate_cube_value(p.cube_value);
     p.owner = inp["cube_owner"].cast<CubeOwner>();
     if (inp.contains("away1") || inp.contains("away2")) {
         p.match.away1 = inp.contains("away1") ? inp["away1"].cast<int>() : 0;
@@ -288,6 +289,7 @@ py::list batch_evaluate_positions_impl(
         auto checkers = pos[0].cast<std::vector<int>>();
         inputs[i].board = list_to_board(checkers);
         inputs[i].cube_value = pos[1].cast<int>();
+        validate_cube_value(inputs[i].cube_value);
         inputs[i].owner = pos[2].cast<CubeOwner>();
         if (py::len(pos) >= 6) {
             inputs[i].match.away1 = pos[3].cast<int>();
@@ -395,6 +397,7 @@ py::list batch_evaluate_post_move_impl(
         const size_t plen = py::len(pos);
         if (plen >= 3) {
             inputs[i].cube_value = pos[2].cast<int>();
+            validate_cube_value(inputs[i].cube_value);
         }
         if (plen >= 5) {
             inputs[i].match.away1 = pos[3].cast<int>();
@@ -476,6 +479,7 @@ void bind_eval(py::module_& m) {
         .def(py::init<>())
         .def(py::init([](int value, CubeOwner owner, int away1, int away2, bool crawford,
                          bool jacoby, bool beaver, int max_cube, float contact_x, float slope) {
+            validate_cube_value(value);
             validate_met_away_scores(away1, away2);
             return CubeInfo{value, owner, {away1, away2, crawford}, -1.0f, jacoby, beaver,
                             max_cube, contact_x, slope};
@@ -483,7 +487,12 @@ void bind_eval(py::module_& m) {
             py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
             py::arg("jacoby") = false, py::arg("beaver") = false, py::arg("max_cube_value") = 0,
             py::arg("contact_x") = -1.0f, py::arg("contact_x_pip_slope") = 0.0f)
-        .def_readwrite("cube_value", &CubeInfo::cube_value)
+        .def_property("cube_value",
+            [](const CubeInfo& self) { return self.cube_value; },
+            [](CubeInfo& self, int value) {
+                validate_cube_value(value);
+                self.cube_value = value;
+            })
         .def_readwrite("owner", &CubeInfo::owner);
 
     py::class_<CubeDecision>(m, "CubeDecision")
@@ -492,7 +501,8 @@ void bind_eval(py::module_& m) {
         .def_readonly("equity_dp", &CubeDecision::equity_dp)
         .def_readonly("should_double", &CubeDecision::should_double)
         .def_readonly("should_take", &CubeDecision::should_take)
-        .def_readonly("optimal_equity", &CubeDecision::optimal_equity);
+        .def_readonly("optimal_equity", &CubeDecision::optimal_equity)
+        .def_readonly("is_beaver", &CubeDecision::is_beaver);
 
     m.def("cubeless_equity", [](const std::array<float, NUM_OUTPUTS>& probs) {
         return cubeless_equity(probs);
@@ -514,6 +524,7 @@ void bind_eval(py::module_& m) {
 
     m.def("can_double_match", [](int away1, int away2, int cube_value,
                                   CubeOwner owner, bool is_crawford, int max_cube_value) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         CubeInfo cube{cube_value, owner, {away1, away2, is_crawford}};
         cube.max_cube_value = max_cube_value;
@@ -524,18 +535,21 @@ void bind_eval(py::module_& m) {
 
     m.def("cubeless_mwc", [](const std::array<float, 5>& probs,
                               int away1, int away2, int cube_value, bool is_crawford) {
+        validate_cube_value(cube_value);
         return cubeless_mwc(probs, away1, away2, cube_value, is_crawford);
     }, "Cubeless MWC from NN probs and match state.",
        py::arg("probs"), py::arg("away1"), py::arg("away2"),
        py::arg("cube_value") = 1, py::arg("is_crawford") = false);
 
     m.def("eq2mwc", [](float equity, int away1, int away2, int cube_value, bool is_crawford) {
+        validate_cube_value(cube_value);
         return eq2mwc(equity, away1, away2, cube_value, is_crawford);
     }, "Convert cubeless equity to MWC.",
        py::arg("equity"), py::arg("away1"), py::arg("away2"),
        py::arg("cube_value") = 1, py::arg("is_crawford") = false);
 
     m.def("mwc2eq", [](float mwc, int away1, int away2, int cube_value, bool is_crawford) {
+        validate_cube_value(cube_value);
         return mwc2eq(mwc, away1, away2, cube_value, is_crawford);
     }, "Convert MWC to cubeless equity.",
        py::arg("mwc"), py::arg("away1"), py::arg("away2"),
@@ -552,6 +566,7 @@ void bind_eval(py::module_& m) {
     m.def("cl2cf", [](const std::array<float, NUM_OUTPUTS>& probs,
                        int cube_value, CubeOwner owner, float cube_x,
                        int away1, int away2, bool is_crawford, bool jacoby) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, -1.0f, jacoby};
         return cl2cf(probs, ci, cube_x);
@@ -617,16 +632,17 @@ void bind_eval(py::module_& m) {
     m.def("cube_decision_1ply", [](const std::array<float, NUM_OUTPUTS>& probs,
                                     int cube_value, CubeOwner owner, float cube_x,
                                     int away1, int away2, bool is_crawford,
-                                    bool jacoby) {
+                                    bool jacoby, bool beaver) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
-        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, -1.0f, jacoby};
+        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, -1.0f, jacoby, beaver};
         return cube_decision_1ply(probs, ci, cube_x);
     }, "Compute 1-ply cube decision from cubeless pre-roll probs (Janowski).\n"
-       "Returns CubeDecision with equity_nd, equity_dt, equity_dp, should_double, should_take, optimal_equity.",
+       "Returns CubeDecision with equity_nd, equity_dt, equity_dp, should_double, should_take, optimal_equity, is_beaver.",
        py::arg("probs"), py::arg("cube_value") = 1,
        py::arg("owner") = CubeOwner::CENTERED, py::arg("cube_x") = 0.68f,
        py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
-       py::arg("jacoby") = true);
+       py::arg("jacoby") = true, py::arg("beaver") = false);
 
     // Convenience: evaluate pre-roll probs + cube decision in one call
     m.def("evaluate_cube_decision", [](const std::vector<int>& checkers,
@@ -645,6 +661,7 @@ void bind_eval(py::module_& m) {
                                         float cube_x_override, bool jacoby,
                                         bool beaver, int max_cube_value,
                                         const BearoffDB* bearoff_db) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         Board board = list_to_board(checkers);
         auto gps = std::make_shared<GamePlanStrategy>(
@@ -738,6 +755,7 @@ void bind_eval(py::module_& m) {
             throw std::invalid_argument(
                 "incl_2ply_details requires n_plies >= 2 (analysis depth not deep enough)");
         }
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
 
         Board board = list_to_board(checkers);
@@ -974,6 +992,7 @@ void bind_eval(py::module_& m) {
         validate_die(pos.die1);
         validate_die(pos.die2);
         pos.cube_value = cube_value;
+        validate_cube_value(pos.cube_value);
         pos.owner = cube_owner;
         validate_met_away_scores(away1, away2);
         pos.match = MatchInfo{away1, away2, is_crawford};
@@ -1065,6 +1084,7 @@ void bind_eval(py::module_& m) {
             float contact_x_pip_slope) {
         Board board = list_to_board(board_vec);
         validate_search_depth(n_plies);
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         MoveFilter filter{filter_max_moves, filter_threshold};
         require_non_null(strategy, "strategy");
@@ -1104,6 +1124,7 @@ void bind_eval(py::module_& m) {
                                     const BearoffDB* bearoff_db, int max_cube_value) {
         Board board = list_to_board(board_vec);
         validate_search_depth(n_plies);
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         MoveFilter filter{filter_max_moves, filter_threshold};
         require_non_null(strategy, "strategy");
@@ -1152,6 +1173,7 @@ void bind_eval(py::module_& m) {
             float contact_x_pip_slope) {
         Board board = list_to_board(board_vec);
         validate_search_depth(n_plies);
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         MoveFilter filter{filter_max_moves, filter_threshold};
         require_non_null(strategy, "strategy");
@@ -1203,6 +1225,7 @@ void bind_eval(py::module_& m) {
                                                 bool beaver, int max_cube_value, float contact_x, float contact_x_pip_slope,
                                                 const BearoffDB* bearoff_db,
                                                 std::shared_ptr<Strategy> strategy) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         Board board = list_to_board(checkers);
         const CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, cube_x_override,
@@ -1236,6 +1259,7 @@ void bind_eval(py::module_& m) {
     m.def("score_checker_endpoints", [](const Board& board, const std::vector<Board>& endpoints,
              const CubeInfo& opponent_cube, const Strategy& strategy, int plies, int threads) {
         validate_search_depth(plies);
+        validate_cube_value(opponent_cube.cube_value);
         std::vector<ScoredMove> moves;
         {
             py::gil_scoped_release release;
@@ -1251,6 +1275,10 @@ void bind_eval(py::module_& m) {
         validate_search_depth(plies);
         validate_batch_move_filter(plies, max_moves, threshold, false);
         require_non_null(base, "base");
+        for (const auto& [board, ci] : positions) {
+            (void)board;
+            validate_cube_value(ci.cube_value);
+        }
         auto strategy = with_bearoff_db(base, db);
         std::vector<CubeEvaluation> results(positions.size());
         {
@@ -1309,6 +1337,7 @@ void bind_eval(py::module_& m) {
             throw std::invalid_argument(
                 "incl_2ply_details requires n_plies >= 2");
         }
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         Board board = list_to_board(checkers);
         std::shared_ptr<Strategy> base_strat;

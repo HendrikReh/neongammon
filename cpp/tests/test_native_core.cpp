@@ -10,12 +10,14 @@
 #include "bgbot/multipy.h"
 #include "bgbot/neural_net.h"
 #include "bgbot/pubeval.h"
+#include "bgbot/rollout.h"
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -343,7 +345,7 @@ void test_budget_forwarding_and_cache_raii() {
             "details path must match reference after budget abort");
 }
 
-void test_two_ply_details_weighted_average() {
+void test_two_ply_details_weighted_average(const std::string& bearoff_path) {
     const Board board = make_starting_board();
     auto pubeval = std::make_shared<PubEval>();
     CubeInfo ci{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true};
@@ -371,9 +373,38 @@ void test_two_ply_details_weighted_average() {
         }
         require(std::abs(nd_sum / 36.0 - cd.equity_nd) < 1e-4,
                 "ND weighted average must match equity_nd");
-        const double expected_dt = cd.is_beaver ? 2.0 * (dt_sum / 36.0) : (dt_sum / 36.0);
-        require(std::abs(expected_dt - cd.equity_dt) < 1e-4,
+        require(std::abs(dt_sum / 36.0 - cd.equity_dt) < 1e-4,
                 "DT weighted average must match equity_dt");
+    }
+
+    // Beaver position: player clearly behind in bearoff (opponent will beaver a double).
+    BearoffDB db;
+    require(db.load(bearoff_path), "load bearoff DB for beaver details test");
+    BearoffStrategy bearoff_strat(pubeval, &db);
+    Board losing{};
+    losing[4] = 2; losing[5] = 2; losing[6] = 2;
+    losing[24] = -2; losing[23] = -2;
+    for (int plies : {2, 3}) {
+        TwoPlyDetails details;
+        const auto cd = cube_decision_nply_with_details(
+            losing, ci, bearoff_strat, plies, MoveFilters::TINY, 1, details);
+        require(cd.is_beaver, "expected beaver on losing money position");
+        double dt_sum = 0.0;
+        for (const auto& dt : details.dt_player_rolls) {
+            const int w = (dt.die1 == dt.die2) ? 1 : 2;
+            dt_sum += w * dt.cubeful_equity;
+            if (plies == 3 && !dt.is_terminal && !dt.opponent_dp) {
+                double opp_sum = 0.0;
+                for (const auto& opp : dt.opponent_rolls) {
+                    const int ow = (opp.die1 == opp.die2) ? 1 : 2;
+                    opp_sum += ow * opp.cubeful_equity;
+                }
+                require(std::abs(opp_sum / 36.0 - dt.cubeful_equity) < 1e-3,
+                        "3-ply beaver DT opponent_rolls average must match dt.cubeful_equity");
+            }
+        }
+        require(std::abs(dt_sum / 36.0 - cd.equity_dt) < 1e-4,
+                "beaver DT weighted average must match equity_dt directly");
     }
 }
 
@@ -475,6 +506,255 @@ void test_bearoff_concurrent_indexing(const std::string& db_path) {
     require(ok.load(std::memory_order_relaxed), "concurrent BearoffDB indexing/lookup mismatch");
 }
 
+void test_cube_value_validation() {
+    const Board board = make_starting_board();
+    auto pubeval = std::make_shared<PubEval>();
+    const std::array<float, NUM_OUTPUTS> probs{0.55f, 0.12f, 0.01f, 0.10f, 0.01f};
+
+    for (int valid_cv = 1; valid_cv <= MAX_CUBE_VALUE; valid_cv *= 2) {
+        validate_cube_value(valid_cv);
+        CubeInfo ci{valid_cv, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true};
+        const auto cd = cube_decision_1ply(probs, ci, 0.68f);
+        require(std::isfinite(cd.equity_nd) && std::isfinite(cd.equity_dt),
+                "cube_decision_1ply must succeed for valid cube_value=" + std::to_string(valid_cv));
+    }
+
+    RolloutConfig rcfg;
+    rcfg.n_trials = 4;
+    rcfg.truncation_depth = 2;
+    rcfg.n_threads = 1;
+    RolloutStrategy rollout(pubeval, rcfg);
+
+    for (int bad_cv : {0, -1, -2, 3, 65536}) {
+        auto expect_invalid = [&](const std::string& label, auto&& fn) {
+            bool threw = false;
+            try {
+                fn();
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            require(threw, label + " must reject cube_value=" + std::to_string(bad_cv));
+        };
+
+        expect_invalid("validate_cube_value", [&] { validate_cube_value(bad_cv); });
+
+        float pcp = 0.0f, ocp = 0.0f;
+        expect_invalid("get_match_points", [&] {
+            get_match_points(5, 5, bad_cv, false, 0.2f, 0.01f, 0.2f, 0.01f, pcp, ocp);
+        });
+
+        CubeInfo ci{bad_cv, CubeOwner::CENTERED, {5, 5, false}};
+        if (bad_cv != 65536) {
+            expect_invalid("cl2cf_raw", [&] { (void)cl2cf_raw(probs, ci, 0.68f); });
+        }
+        expect_invalid("cube_decision_1ply", [&] { (void)cube_decision_1ply(probs, ci, 0.68f); });
+
+        float eq_out = 0.0f;
+        expect_invalid("cubeful_equity_nply_multi", [&] {
+            cubeful_equity_nply_multi(board, &ci, 1, *pubeval, 1, &eq_out);
+        });
+
+        CubeDecision cd_out{};
+        expect_invalid("cube_decision_nply_multi", [&] {
+            cube_decision_nply_multi(board, &ci, 1, *pubeval, 1, &cd_out);
+        });
+
+        TwoPlyDetails det;
+        expect_invalid("cube_decision_nply_with_details", [&] {
+            (void)cube_decision_nply_with_details(board, ci, *pubeval, 2, MoveFilters::TINY, 1, det);
+        });
+
+        expect_invalid("RolloutStrategy::cubeful_cube_decision", [&] {
+            (void)rollout.cubeful_cube_decision(board, ci);
+        });
+        expect_invalid("RolloutStrategy::cubeful_rollout_position", [&] {
+            (void)rollout.cubeful_rollout_position(board, ci);
+        });
+    }
+}
+
+void test_bearoff_db_safety_and_terminal_gammon(const std::string& db_path) {
+    namespace fs = std::filesystem;
+
+    // 1. Unloaded BearoffDB safety.
+    BearoffDB unloaded;
+    require(!unloaded.is_loaded(), "fresh BearoffDB must not be loaded");
+    require(unloaded.get_gammon_distribution(0) == nullptr,
+            "unloaded get_gammon_distribution must return nullptr");
+    Board simple{};
+    simple[1] = 1; simple[24] = -1;
+    require(!unloaded.is_bearoff(simple), "unloaded is_bearoff must be false");
+    {
+        bool threw = false;
+        try { (void)unloaded.lookup_probs(simple, false); }
+        catch (const std::runtime_error&) { threw = true; }
+        require(threw, "unloaded lookup_probs must throw runtime_error");
+    }
+    {
+        bool threw = false;
+        try { (void)unloaded.lookup_epc(simple, 0); }
+        catch (const std::runtime_error&) { threw = true; }
+        require(threw, "unloaded lookup_epc must throw runtime_error");
+    }
+
+    // 2. index_to_position & position_index bounds.
+    int chk[BearoffDB::POINTS]{};
+    for (unsigned int bad_idx : {static_cast<unsigned int>(BearoffDB::N_POSITIONS),
+                                 static_cast<unsigned int>(BearoffDB::N_POSITIONS + 1),
+                                 999999u}) {
+        bool threw = false;
+        try { BearoffDB::index_to_position(bad_idx, chk); }
+        catch (const std::invalid_argument&) { threw = true; }
+        require(threw, "index_to_position must reject out-of-range index " + std::to_string(bad_idx));
+    }
+    {
+        int too_many[BearoffDB::POINTS] = {16, 0, 0, 0, 0, 0};
+        bool threw = false;
+        try { (void)BearoffDB::position_index(too_many); }
+        catch (const std::invalid_argument&) { threw = true; }
+        require(threw, "position_index must reject > 15 checkers");
+    }
+    {
+        int neg[BearoffDB::POINTS] = {-1, 0, 0, 0, 0, 0};
+        bool threw = false;
+        try { (void)BearoffDB::position_index(neg); }
+        catch (const std::invalid_argument&) { threw = true; }
+        require(threw, "position_index must reject negative checker count");
+    }
+
+    // 3. Loaded DB: > 15 checkers rejected, corrupt loads preserve live state.
+    auto db = std::make_unique<BearoffDB>();
+    require(db->load(db_path), "load valid bearoff DB");
+    const uint64_t orig_id = db->identity();
+
+    Board too_many_p{};
+    too_many_p[1] = 16; too_many_p[24] = -1;
+    require(!db->is_bearoff(too_many_p), "is_bearoff must reject > 15 player checkers");
+    {
+        bool threw = false;
+        try { (void)db->lookup_probs(too_many_p, false); }
+        catch (const std::invalid_argument&) { threw = true; }
+        require(threw, "lookup_probs must reject > 15 player checkers");
+    }
+    Board too_many_o{};
+    too_many_o[1] = 1; too_many_o[24] = -16;
+    require(!db->is_bearoff(too_many_o), "is_bearoff must reject > 15 opponent checkers");
+
+    const auto tmp_dir = fs::temp_directory_path() / "neongammon_test_bearoff_corrupt";
+    fs::create_directories(tmp_dir);
+
+    // 3a. Truncated header.
+    const auto trunc_path = (tmp_dir / "truncated.db").string();
+    {
+        std::ofstream out(trunc_path, std::ios::binary);
+        const char bytes[10] = {'R', 'A', 'E', 'B', 1, 0, 0, 0, 6, 0};
+        out.write(bytes, sizeof(bytes));
+    }
+    require(!db->load(trunc_path), "load must fail on truncated header");
+    require(db->is_loaded() && db->identity() == orig_id,
+            "failed load must preserve existing loaded DB state");
+
+    // 3b. Header with n_gammon > N_POSITIONS.
+    const auto huge_ng_path = (tmp_dir / "huge_ngammon.db").string();
+    {
+        std::ofstream out(huge_ng_path, std::ios::binary);
+        uint32_t hdr[7] = {BearoffDB::MAGIC, BearoffDB::VERSION, BearoffDB::POINTS,
+                           BearoffDB::CHECKERS, BearoffDB::MAX_ROLLS, BearoffDB::N_POSITIONS,
+                           static_cast<uint32_t>(BearoffDB::N_POSITIONS + 1)};
+        out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    }
+    require(!db->load(huge_ng_path), "load must fail when n_gammon > N_POSITIONS");
+    require(db->is_loaded() && db->identity() == orig_id,
+            "failed load with bad n_gammon must preserve live state");
+
+    // 3c. Valid-sized file with corrupted gammon_index_ entry.
+    const auto bad_gi_path = (tmp_dir / "bad_gi.db").string();
+    fs::copy_file(db_path, bad_gi_path, fs::copy_options::overwrite_existing);
+    {
+        std::fstream rw(bad_gi_path, std::ios::binary | std::ios::in | std::ios::out);
+        const std::streamoff gi_offset =
+            28 + static_cast<std::streamoff>(BearoffDB::N_POSITIONS) * BearoffDB::MAX_ROLLS * sizeof(uint16_t)
+               + static_cast<std::streamoff>(BearoffDB::N_POSITIONS) * sizeof(float);
+        rw.seekp(gi_offset);
+        int bad_gi = BearoffDB::N_POSITIONS;
+        rw.write(reinterpret_cast<const char*>(&bad_gi), sizeof(bad_gi));
+    }
+    require(!db->load(bad_gi_path), "load must fail on out-of-range gammon_index_");
+    require(db->is_loaded() && db->identity() == orig_id,
+            "failed load with bad gammon_index_ must preserve live state");
+
+    fs::remove_all(tmp_dir);
+
+    // 4. All 4 terminal outcomes (#130).
+    Board win_single{};  win_single[24] = -5;
+    Board win_gammon{};  win_gammon[24] = -15;
+    Board loss_single{}; loss_single[1] = 5;
+    Board loss_gammon{}; loss_gammon[1] = 15;
+
+    for (bool post_move : {false, true}) {
+        require(db->lookup_probs(win_single, post_move) ==
+                std::array<float, NUM_OUTPUTS>{1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                "WIN_SINGLE terminal lookup mismatch");
+        require(db->lookup_probs(win_gammon, post_move) ==
+                std::array<float, NUM_OUTPUTS>{1.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+                "WIN_GAMMON terminal lookup mismatch");
+        require(db->lookup_probs(loss_single, post_move) ==
+                std::array<float, NUM_OUTPUTS>{0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                "LOSS_SINGLE terminal lookup mismatch");
+        require(db->lookup_probs(loss_gammon, post_move) ==
+                std::array<float, NUM_OUTPUTS>{0.0f, 0.0f, 0.0f, 1.0f, 0.0f},
+                "LOSS_GAMMON terminal lookup mismatch");
+    }
+
+    // 5. BearoffStrategy::best_move_index on mixed bearoff-entry roll (#132).
+    // Base strategy returns a low constant equity (0.10 win -> -0.80 equity) and always
+    // picks index 0; BearoffDB returns > 0.30 win (> -0.40 equity) for bearoff hits.
+    auto low_base = std::make_shared<ConstantStrategy>(
+        std::array<float, NUM_OUTPUTS>{0.10f, 0.0f, 0.0f, 0.0f, 0.0f});
+    BearoffStrategy mixed_strat(low_base, db.get());
+    Board pre{};
+    pre[7] = 1; pre[6] = 1; pre[3] = 2; pre[2] = 2;
+    pre[21] = -3; pre[20] = -3; pre[19] = -3;
+    std::vector<Board> cands;
+    possible_boards(pre, 2, 1, cands);
+    bool any_bo = false, any_non_bo = false;
+    for (const auto& c : cands) {
+        if (db->is_bearoff(c)) any_bo = true;
+        else any_non_bo = true;
+    }
+    require(any_bo && any_non_bo, "mixed bearoff-entry test must have both bearoff and non-bearoff moves");
+    const int idx_board = mixed_strat.best_move_index(cands, pre);
+    const int idx_race = mixed_strat.best_move_index(cands, true);
+    require(db->is_bearoff(cands[idx_board]),
+            "BearoffStrategy::best_move_index(board) must select bearoff move on mixed roll");
+    require(db->is_bearoff(cands[idx_race]),
+            "BearoffStrategy::best_move_index(race) must select bearoff move on mixed roll");
+    require(idx_board == idx_race,
+            "both BearoffStrategy::best_move_index overloads must agree on mixed roll");
+}
+
+void test_rollout_seed_max_uint32() {
+    const Board board = make_starting_board();
+    auto pubeval = std::make_shared<PubEval>();
+
+    RolloutConfig cfg;
+    cfg.n_trials = 36;
+    cfg.truncation_depth = 4;
+    cfg.decision_ply = 1;
+    cfg.n_threads = 1;
+    cfg.seed = 0xFFFFFFFFu;
+
+    RolloutStrategy rollout(pubeval, cfg);
+    const auto cl = rollout.rollout_position(board);
+    require(std::isfinite(cl.equity) && std::isfinite(cl.std_error),
+            "rollout_position with seed=0xFFFFFFFFu must produce finite results");
+
+    CubeInfo ci{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true};
+    const auto cf = rollout.cubeful_cube_decision(board, ci);
+    require(std::isfinite(cf.nd_equity) && std::isfinite(cf.dt_equity),
+            "cubeful_cube_decision with seed=0xFFFFFFFFu must produce finite results");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -498,16 +778,19 @@ int main(int argc, char** argv) {
     if (!bearoff_path.empty()) {
         test_multipy_set_bearoff_db_detach_and_swap(bearoff_path);
         test_bearoff_concurrent_indexing(bearoff_path);
+        test_bearoff_db_safety_and_terminal_gammon(bearoff_path);
     } else {
         throw std::runtime_error("bearoff_1sided.db not found; pass its path as argv[1]");
     }
     test_routed_strategy_small_manifest_and_pin_bounds();
     test_neural_network_inputs_above_256();
     test_budget_forwarding_and_cache_raii();
-    test_two_ply_details_weighted_average();
+    test_two_ply_details_weighted_average(bearoff_path);
     test_cube_nply_multi_bounds();
     test_dead_cube_efficiency_skip_predicates_and_eval();
+    test_cube_value_validation();
+    test_rollout_seed_max_uint32();
 
-    std::cout << "test_native_core: all 9 test groups passed\n";
+    std::cout << "test_native_core: all 12 test groups passed\n";
     return 0;
 }

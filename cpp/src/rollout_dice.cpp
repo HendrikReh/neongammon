@@ -22,7 +22,7 @@ const std::array<RolloutStrategy::DiceRoll, 21> RolloutStrategy::ALL_ROLLS = {{
 // ======================== Stratified Dice (GNUbg-style) ========================
 
 void RolloutStrategy::PerArray::init(uint32_t s) {
-    if (seed == static_cast<int>(s)) return;
+    if (initialized && seed == s) return;
 
     // Use a simple PRNG to generate permutations (equivalent to GNUbg's ISAAC)
     std::mt19937 rng(s);
@@ -41,7 +41,8 @@ void RolloutStrategy::PerArray::init(uint32_t s) {
             }
         }
     }
-    seed = static_cast<int>(s);
+    seed = s;
+    initialized = true;
 }
 
 void RolloutStrategy::generate_stratified_dice(
@@ -52,7 +53,6 @@ void RolloutStrategy::generate_stratified_dice(
 
     // Initialize hierarchical permutation array
     PerArray pa;
-    pa.seed = -1;
     pa.init(seed);
 
     for (int t = 0; t < n_trials; ++t) {

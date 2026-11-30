@@ -10,8 +10,25 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <stdexcept>
+#include <string>
 
 namespace bgbot {
+
+constexpr int MAX_CUBE_VALUE = 32768;
+
+// Validate an externally supplied cube_value: must be a power of 2 in [1, MAX_CUBE_VALUE].
+void validate_cube_value(int cube_value);
+
+// Validate an internal (possibly doubled/beavered during search or rollout) cube value.
+inline void validate_internal_cube_value(int cube_value) {
+    if (cube_value < 1 || cube_value > (1 << 28) ||
+        (cube_value & (cube_value - 1)) != 0) {
+        throw std::invalid_argument(
+            "cube_value must be a positive power of 2, got " +
+            std::to_string(cube_value));
+    }
+}
 
 // Who owns the doubling cube.
 // CENTERED: either player can double (initial state).
@@ -75,6 +92,8 @@ inline CubeInfo flip_cube_perspective(const CubeInfo& cube) {
 
 // Can the player on roll legally double?
 inline bool can_double(const CubeInfo& ci) {
+    if (ci.cube_value < 1 || ci.cube_value > (1 << 27))
+        return false;
     // Cube at or above max → cannot double (max_cube_value=1 means cubeless)
     if (ci.max_cube_value > 0 && ci.cube_value >= ci.max_cube_value)
         return false;
@@ -88,6 +107,7 @@ inline bool can_double(const CubeInfo& ci) {
 // A beaver would quadruple the cube in force before the offer.
 inline bool can_beaver_after_double(const CubeInfo& ci) {
     return ci.is_money() && ci.beaver
+        && ci.cube_value >= 1 && ci.cube_value <= (1 << 26)
         && (ci.max_cube_value == 0 || ci.cube_value <= ci.max_cube_value / 4);
 }
 

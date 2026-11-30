@@ -84,6 +84,16 @@ const std::array<float, MAX_MATCH_LENGTH> MET_POST_CRAWFORD = {{
 // MET lookup functions
 // ---------------------------------------------------------------------------
 
+void validate_cube_value(int cube_value) {
+    if (cube_value < 1 || cube_value > MAX_CUBE_VALUE ||
+        (cube_value & (cube_value - 1)) != 0) {
+        throw std::invalid_argument(
+            "cube_value must be a power of 2 in [1, " +
+            std::to_string(MAX_CUBE_VALUE) + "], got " +
+            std::to_string(cube_value));
+    }
+}
+
 void validate_met_away_scores(int away1, int away2) {
     if (away1 == 0 && away2 == 0) return;
     if (away1 < 1 || away2 < 1) {

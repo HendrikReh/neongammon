@@ -154,7 +154,7 @@ py::dict cubeful_rollout_to_dict(
             static_cast<float>(cfr.dt_se), dt_raw, a1, a2, cv, craw);
     } else {
         equity_nd_se = static_cast<float>(cfr.nd_se);
-        equity_dt_se = static_cast<float>(cfr.dt_se);
+        equity_dt_se = static_cast<float>(cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se);
     }
 
     const auto& cl = cfr.cubeless;
@@ -287,6 +287,7 @@ void bind_rollout(py::module_& m) {
                                            bool beaver,
                                            int max_cube_value,
                                            py::object progress_callback) {
+            validate_cube_value(cube_value);
             validate_met_away_scores(away1, away2);
             auto b = list_to_board(board_vec);
             CubeInfo ci{cube_value, owner, {away1, away2, is_crawford},
@@ -307,6 +308,7 @@ void bind_rollout(py::module_& m) {
             result["scalar_vr_se"] = cl.scalar_vr_se;
             result["cubeful_equity"] = static_cast<float>(cpr.cubeful_equity);
             result["cubeful_se"] = static_cast<float>(cpr.cubeful_se);
+            result["is_beaver"] = cpr.is_beaver;
             return result;
         }, "Rollout-level cubeful equity of a post-move position, including "
            "the opponent's optimal cube action at the start of their turn. "
@@ -338,6 +340,7 @@ void bind_rollout(py::module_& m) {
                                   bool beaver,
                                   int max_cube_value,
                                   py::object progress_callback) {
+            validate_cube_value(cube_value);
             validate_met_away_scores(away1, away2);
             Board board = list_to_board(checkers);
             bool race = is_race(board);
@@ -639,6 +642,7 @@ void bind_cube_rollout(py::module_& m) {
                                        py::object progress_callback,
                                        double target_se,
                                        int max_batches) {
+        validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
         Board board = list_to_board(checkers);
         bool race = is_race(board);

@@ -36,7 +36,7 @@ public:
     static constexpr uint32_t MAGIC = 0x42454152;  // "BEAR"
     static constexpr uint32_t VERSION = 1;
 
-    BearoffDB() = default;
+    BearoffDB() { gammon_index_.fill(-1); }
 
     // Load database from binary file. Returns true on success.
     bool load(const std::string& path);
