@@ -296,11 +296,6 @@ depths by including the requested depth in `cubeful_filtered_plies`. The
 width and window then apply to that root alone. Inside each candidate's
 recursive search the engine selects one checker reply per roll.
 
-The legacy mobile C ABI is outside the supported API. To compare its 1-ply
-and 2-ply JSON results with the desktop engine from the same checkout, run
-`python -m pytest -q mobile/check_build_parity.py` in the development build
-environment.
-
 **Python batch wrapper** — `batch_checker_play()` (`python/neongammon/batch.py`):
 ```python
 from neongammon import batch_checker_play
@@ -641,7 +636,7 @@ w = WeightConfig.from_model("stage5")
 # IMPORTANT: C++ defaults ultra_late_threshold=2 (drops to 1-ply at move 2+);
 # pass ultra_late_threshold=9999 for accurate full rollouts (BgBotAnalyzer defaults to 9999).
 result = bgbot_cpp.cube_decision_rollout(
-    checkers=board,
+    board,
     *w.weight_args[:5],   # 5 weight paths
     **dict(zip(['n_hidden_purerace','n_hidden_racing','n_hidden_attacking',
                 'n_hidden_priming','n_hidden_anchoring'], w.hidden_sizes)),
@@ -657,7 +652,7 @@ result = bgbot_cpp.cube_decision_rollout(
 
 # Full rollout, 3-ply checker, 1T cube (XG Roller-style cube decisions)
 result = bgbot_cpp.cube_decision_rollout(
-    checkers=board, *w.weight_args[:5],
+    board, *w.weight_args[:5],
     **dict(zip(['n_hidden_purerace','n_hidden_racing','n_hidden_attacking',
                 'n_hidden_priming','n_hidden_anchoring'], w.hidden_sizes)),
     n_trials=1296, truncation_depth=0, decision_ply=1,

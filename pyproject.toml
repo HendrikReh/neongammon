@@ -80,7 +80,6 @@ sdist.exclude = [
     "scripts/",
     "tests/",
     "logs/",
-    "mobile/",
     "docs/",
     "docs-theme/",
     "zensical.toml",

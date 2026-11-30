@@ -121,7 +121,7 @@ def read_weights(path: str):
         output_bytes = no * (nh + 1) * 4
         remaining = os.fstat(f.fileno()).st_size - f.tell()
         required = hidden_bytes + output_bytes
-        if min(nh, ni, no) <= 0 or remaining < required or (versioned and remaining != required):
+        if min(nh, ni, no) <= 0 or remaining != required:
             raise ValueError("Weight file size does not match its topology")
         hidden = np.frombuffer(f.read(hidden_bytes), dtype="<f4").reshape(nh, ni + 1)
         output = np.frombuffer(f.read(output_bytes), dtype="<f4").reshape(no, nh + 1)

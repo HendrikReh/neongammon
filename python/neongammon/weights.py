@@ -9,6 +9,7 @@ use by default.  Change it here — and only here — to promote a new model.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -163,6 +164,72 @@ _BACKGAME_PAIR_PLANS_PHASED_MASSIVE = _BACKGAME_PAIR_PLANS_PHASED_SNAKE + ("bg_m
 
 # Bearoff database filename (stored in data/ directory)
 BEAROFF_DB_FILENAME = "bearoff_1sided.db"
+
+# Pinned SHA-256 digests for all bundled model weights (24 files) and the
+# one-sided bearoff database.  Keyed by filename so verification works across
+# source-tree checkouts (models/, data/) and installed wheels (_assets/).
+BUNDLED_ASSET_SHA256: dict[str, str] = {
+    "bearoff_1sided.db": "907bbe0042dadfa14840a9f470b6b5adac213d5b2c17dc0e41aec27b087e3fe6",
+    "sl_s11_bg_containment.weights.best": "6c9b8aad4b6694cba7aa1b83c616020b6e8aa922b7b7b99cf27b7558ffe964a1",
+    "sl_s11_bg_deep.weights.best": "621031738d7def6186a98c5944bacbdcf1cc912588bac3aad7bb99d00f3a7a80",
+    "sl_s11_bg_double.weights.best": "84f4a48e7393fdf5774295d66c0c8c90d90723f46eeb83135a750dc9a9bf600b",
+    "sl_s11_bg_massive.weights.best": "d8960a41f2fd62467644546cbf9385b326e23da8cbc8e4577010aaa6bd8a0ce0",
+    "sl_s11_bg_middle.weights.best": "e2c01a4caf321a96ea85d1bb706a94deeb5facb6a3f38285e38eb41087921059",
+    "sl_s11_bg_p3.weights.best": "f793cc34fa20f5de29d0564e95d6c9408f4632e47ef9f4d502483a8a97a82268",
+    "sl_s11_bg_snake.weights.best": "4604df0029736b1117c92291fe1d0735120d9699237fb86c13b029ed13ac1ba6",
+    "sl_s5_purerace.weights.best": "4f3bedb89abe0fc0fa9550eea2a3dafb263ef124c0cb10f7dd6bdef415505d3d",
+    "sl_s9_anch_att.weights.best": "94345949736aed37fad339d56f7c3c5a386da3303e4c975bc20fe31de4b3c3b1",
+    "sl_s9_anch_race.weights.best": "522e1de2d65d7d8c0b2f571b9cfab8b5f3113c68d194b0ad3414025a86d065bf",
+    "sl_s9_att_anch.weights.best": "58bdecf6930f4c1897a47c85a4f9863e533641b0029a5593bc0b6ac498dfd801",
+    "sl_s9_att_att.weights.best": "239447eb28eb48ce0800c395a0f066568cf863eb15241552264a751f2150b243",
+    "sl_s9_att_prim.weights.best": "fb112487b9ff4f4cc810f8f88f3ffab357c9f7ce8a900dd0aa45374189c2ae05",
+    "sl_s9_att_race.weights.best": "cd40466951c3a78b4f7b22d98664aab66258857c6e7ff6f15d51f2222543ecb9",
+    "sl_s9_opponent_bg.weights.best": "26fed902a4d4380059e9bb1676252de276c9dc638ac87e3577d01cf61a2ea2c6",
+    "sl_s9_player_bg.weights.best": "c39a3eeefe0a5dbda3309515faa422c47995b2f8bc3443465b7f4e3ea56bc6cd",
+    "sl_s9_prim_anch.weights.best": "453fa330381d33480b6720e14ed189f08a156394d6e4ad965b283e8fd45b7b04",
+    "sl_s9_prim_att.weights.best": "002d3486dc279ca0da611de325400deed58c9162ff147e710b6ddbe4b26d53f6",
+    "sl_s9_prim_race.weights.best": "6a466f82c474175a5a3f04e11568426c0b86538a08c99e2990c49af49c6d7ae4",
+    "sl_s9_purerace.weights.best": "9c5e64afa4b2d826b4af54ce3eb5c87e13de75f7a43e27ef812231451ce85545",
+    "sl_s9_race_anch.weights.best": "137d9da64e17898ba954a677d58bfed62d144d5de99431c5462ea0a55d7e90e0",
+    "sl_s9_race_att.weights.best": "aa13ecc8dcfb7c2a46e00bff83947bfbacbc6832b625515dcea6a0582300e1e7",
+    "sl_s9_race_prim.weights.best": "ea4252b68134a5eea8fbdc5149a9b2e197a7d9f4025fea0432b7a296dc4e3754",
+    "sl_s9_race_race.weights.best": "e1bd7faa62adc6a87012357f3773fae89eec15f387200062e717af07506354f9",
+}
+
+
+def sha256_file(path: str | os.PathLike[str]) -> str:
+    """Compute the hex SHA-256 digest of a file."""
+    h = hashlib.sha256()
+    with open(os.fspath(path), "rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_file_sha256(
+    path: str | os.PathLike[str],
+    expected_sha256: str | None = None,
+) -> str:
+    """Verify a file's SHA-256 digest against *expected_sha256* or :data:`BUNDLED_ASSET_SHA256`.
+
+    Returns the computed hex digest. Raises :class:`FileNotFoundError` if *path*
+    does not exist, or :class:`ValueError` if an expected digest is known and
+    does not match.
+    """
+    file_path = os.fspath(path)
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Asset file not found: {file_path}")
+    actual = sha256_file(file_path)
+    expected = (
+        expected_sha256
+        if expected_sha256 is not None
+        else BUNDLED_ASSET_SHA256.get(os.path.basename(file_path))
+    )
+    if expected is not None and actual != expected:
+        raise ValueError(
+            f"SHA-256 mismatch for {file_path}: expected {expected}, got {actual}"
+        )
+    return actual
 
 
 def _models_dir() -> str:
@@ -375,11 +442,20 @@ class WeightConfig:
         """Build a WeightConfig from parsed argparse args (expects ``args.model``)."""
         return cls.from_model(args.model)
 
-    def validate(self) -> None:
-        """Check that all weight files exist. Raises FileNotFoundError if not."""
+    def validate(self, *, verify_hashes: bool = False) -> None:
+        """Check that all weight files exist, and optionally verify SHA-256 digests.
+
+        Raises :class:`FileNotFoundError` if any file is missing, or
+        :class:`ValueError` if ``verify_hashes=True`` and a bundled file's
+        SHA-256 digest does not match :data:`BUNDLED_ASSET_SHA256`.
+        """
+        seen: set[str] = set()
         for plan, path in self.weight_paths.items():
             if not os.path.exists(path):
                 raise FileNotFoundError(f"{plan} weights not found: {path}")
+            if verify_hashes and path not in seen:
+                seen.add(path)
+                verify_file_sha256(path)
 
     def print_summary(self, label: str | None = None) -> None:
         """Print a short summary of the model configuration."""
@@ -485,11 +561,20 @@ class WeightConfigPair:
         return cls(paths=paths, hiddens=hidden, strategy_type=strategy_type,
                    routing=dict(routing) if routing is not None else None)
 
-    def validate(self) -> None:
-        """Check that all weight files exist."""
+    def validate(self, *, verify_hashes: bool = False) -> None:
+        """Check that all weight files exist, and optionally verify SHA-256 digests.
+
+        Raises :class:`FileNotFoundError` if any file is missing, or
+        :class:`ValueError` if ``verify_hashes=True`` and a bundled file's
+        SHA-256 digest does not match :data:`BUNDLED_ASSET_SHA256`.
+        """
+        seen: set[str] = set()
         for name, path in zip(self.plan_names, self.paths):
             if not os.path.exists(path):
                 raise FileNotFoundError(f"{name} weights not found: {path}")
+            if verify_hashes and path not in seen:
+                seen.add(path)
+                verify_file_sha256(path)
 
     def print_summary(self, label: str | None = None) -> None:
         """Print a short summary of the model configuration."""

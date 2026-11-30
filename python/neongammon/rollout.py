@@ -354,6 +354,11 @@ class _RolloutAnalyzer(_CubelessBase):
         away1=0, away2=0, is_crawford=False, jacoby=True, beaver=True, max_cube_value=0,
         incl_2ply_details=False,
     ) -> dict:
+        if incl_2ply_details:
+            raise ValueError(
+                "incl_2ply_details is not supported for rollout evaluation; "
+                "use a 2-ply, 3-ply, or 4-ply analyzer"
+            )
         self._check_cancel()
         owner = resolve_owner(cube_owner)
 

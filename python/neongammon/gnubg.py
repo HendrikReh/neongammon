@@ -22,12 +22,13 @@ import tempfile
 from . import settings
 from ._primitives import (
     _normalize_cube_context,
+    _validate_analysis_board,
+    _validate_dice,
     cubeless_equity,
     flip_board as _flip_board,
     flip_owner as _flip_cube_owner,
     invert_probs,
     resolve_owner as _resolve_owner_name,
-    validate_board,
 )
 from .types import (
     CheckerPlayResult,
@@ -210,6 +211,7 @@ def _parse_cube_section_full(lines):
     # "2. Double, pass        +1.000  (+0.535)"
     # "3. Double, take        +0.394  (-0.071)"
     nd = dt = dp = None
+    is_beaver = False
     optimal_action = ""
     for line in lines[3:]:
         line = line.strip()
@@ -223,11 +225,15 @@ def _parse_cube_section_full(lines):
             elif ('Double, take' in act_name or 'Redouble, take' in act_name
                     or 'Double, beaver' in act_name or 'Redouble, beaver' in act_name):
                 dt = val
+                if 'beaver' in act_name.lower():
+                    is_beaver = True
             elif 'Double, pass' in act_name or 'Redouble, pass' in act_name:
                 dp = val
         elif 'Proper cube action' in line:
             if ':' in line:
                 optimal_action = line.split(':', 1)[1].strip()
+                if 'beaver' in optimal_action.lower():
+                    is_beaver = True
             break
 
     return {
@@ -241,6 +247,7 @@ def _parse_cube_section_full(lines):
         'equity_dt': dt,
         'equity_dp': dp,
         'optimal_action': optimal_action,
+        'is_beaver': is_beaver,
     }
 
 
@@ -329,6 +336,7 @@ def _parse_eval_section(section, n_plies=0):
     dp = None
     optimal_action = ""
     can_double = False
+    is_beaver = False
     optimal_equity = nd
 
     if cube_idx != -1:
@@ -338,6 +346,7 @@ def _parse_eval_section(section, n_plies=0):
         dt = cube['equity_dt']
         dp = cube['equity_dp']
         optimal_action = cube['optimal_action']
+        is_beaver = bool(cube.get('is_beaver', False))
         if dt is not None and dp is not None:
             can_double = True
             should_double = min(dt, dp) > nd
@@ -359,6 +368,7 @@ def _parse_eval_section(section, n_plies=0):
         'optimal_equity': optimal_equity,
         'optimal_action': optimal_action,
         'can_double': can_double,
+        'is_beaver': is_beaver,
     }
 
 
@@ -412,7 +422,7 @@ def post_move_analytics(checkers, n_plies=0, timeout=60, jacoby=True, gnubg_path
             probs: [P(win), P(gw), P(bw), P(gl), P(bl)] from mover's perspective
             equity: cubeless equity from mover's perspective
     """
-    checkers = list(validate_board(checkers))
+    checkers = _validate_analysis_board(checkers)
 
     # Check for game-over: if the mover has no checkers left, they've won
     n_mover = sum(c for c in checkers[1:25] if c > 0) + checkers[25]
@@ -498,6 +508,9 @@ def post_move_analytics_many(checkers_list, n_plies=0, max_workers=None, timeout
     from concurrent.futures import ThreadPoolExecutor, as_completed
     import multiprocessing
 
+    if not checkers_list:
+        return []
+
     if max_workers is None:
         max_workers = min(multiprocessing.cpu_count(), len(checkers_list))
 
@@ -519,6 +532,19 @@ def post_move_analytics_many(checkers_list, n_plies=0, max_workers=None, timeout
 # ---------------------------------------------------------------------------
 # GnuBgAnalyzer class
 # ---------------------------------------------------------------------------
+
+def _match_dp_equity(away1: int, away2: int, cube_value: int, is_crawford: bool) -> float:
+    """Compute MET-accurate Double/Pass EMG equity when ``can_double`` is False."""
+    if away1 == 0 and away2 == 0:
+        return 1.0
+    try:
+        from ._native import load_native
+        bgbot_cpp = load_native()
+        dp_mwc = bgbot_cpp._get_met_after(away1, away2, cube_value, True, is_crawford)
+        return float(bgbot_cpp.mwc2eq(dp_mwc, away1, away2, cube_value, is_crawford))
+    except ImportError:
+        return 1.0
+
 
 class GnuBgAnalyzer:
     """GNUbg-backed analyzer with the same interface as BgBotAnalyzer.
@@ -562,7 +588,7 @@ class GnuBgAnalyzer:
             jacoby: Override the instance default. None = use self.jacoby.
                 Auto-disabled for match play.
         """
-        board = list(validate_board(board))
+        board = _validate_analysis_board(board)
 
         j, _ = _normalize_cube_context(
             cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,
@@ -581,17 +607,22 @@ class GnuBgAnalyzer:
         if r['can_double']:
             dt = r['equity_dt']
             dp = r['equity_dp']
+            is_beaver = bool(r.get('is_beaver', False))
             should_double = min(dt, dp) > nd
             should_take = dt <= dp
             if should_double:
-                optimal_action = "Double/Take" if should_take else "Double/Pass"
+                if is_beaver:
+                    optimal_action = "Double/Beaver"
+                else:
+                    optimal_action = "Double/Take" if should_take else "Double/Pass"
                 optimal_equity = dt if should_take else dp
             else:
                 optimal_action = "No Double"
                 optimal_equity = nd
         else:
             dt = nd
-            dp = 1.0
+            dp = _match_dp_equity(away1, away2, cube_value, is_crawford)
+            is_beaver = False
             should_double = False
             should_take = dt <= dp
             optimal_action = "No Double"
@@ -608,6 +639,7 @@ class GnuBgAnalyzer:
             optimal_equity=optimal_equity,
             optimal_action=optimal_action,
             eval_level=self.eval_level_str,
+            is_beaver=is_beaver,
         )
 
     # -- post_move_analytics ------------------------------------------------
@@ -624,7 +656,7 @@ class GnuBgAnalyzer:
             jacoby: Override the instance default. None = use self.jacoby.
                 Auto-disabled for match play.
         """
-        board = list(validate_board(board))
+        board = _validate_analysis_board(board)
 
         j, _ = _normalize_cube_context(
             cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,
@@ -675,7 +707,8 @@ class GnuBgAnalyzer:
         """
         from .board import possible_moves
 
-        board = list(validate_board(board))
+        board = _validate_analysis_board(board)
+        die1, die2 = _validate_dice(die1, die2)
 
         j, _ = _normalize_cube_context(
             cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,

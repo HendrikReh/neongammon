@@ -38,7 +38,6 @@ FORBIDDEN_TOP_DIRS: frozenset[str] = frozenset((
     "scripts",
     "tests",
     "logs",
-    "mobile",
     "docs",
     "docs-theme",
     ".github",

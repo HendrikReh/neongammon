@@ -22,7 +22,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ._native import load_native
-from ._primitives import _normalize_cube_context, _validate_analysis_board
+from ._primitives import _normalize_cube_context, _validate_analysis_board, _validate_dice
 from .cubeful import _CubefulAnalyzer
 from .luck import roll_luck as _roll_luck
 from .rollout import RolloutCancelled, _RolloutAnalyzer
@@ -522,6 +522,7 @@ class BgBotAnalyzer:
                 player actually made is always scored at the expert level.
         """
         board = _validate_analysis_board(board)
+        die1, die2 = _validate_dice(die1, die2)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
@@ -872,6 +873,7 @@ class BgBotAnalyzer:
         not 21). Returns ``None`` on a degenerate position. See
         :func:`neongammon.luck.roll_luck` for the meaning of the result.
         """
+        die1, die2 = _validate_dice(die1, die2)
         cube = self.cube_action(
             board, cube_value, cube_owner,
             away1=away1, away2=away2, is_crawford=is_crawford,
