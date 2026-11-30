@@ -54,6 +54,7 @@ TSAVEREC_SIZE = 2560
 ROLLOUT_CONTEXT_SIZE = 2184
 ARCHIVE_TRAILER_SIZE = 36
 REGISTRY_ENTRY_SIZE = 532
+MAX_ENTRY_BYTES = 128 * 1024 * 1024  # 128 MiB per-entry decompression cap
 
 TS_HEADER_MATCH = 0
 TS_HEADER_GAME = 1
@@ -94,7 +95,37 @@ class ArchiveEntry:
     compressed: bool  # Status field: fsCompressed(0) / fsStored(1)
 
     def data(self) -> bytes:
-        return zlib.decompress(self.blob) if (self.compressed and self.blob) else self.blob
+        if self.osize < 0 or self.osize > MAX_ENTRY_BYTES:
+            raise ValueError(
+                f"{self.name}: entry uncompressed size {self.osize} out of range [0, {MAX_ENTRY_BYTES}]"
+            )
+        if self.compressed and self.blob:
+            dobj = zlib.decompressobj()
+            out = dobj.decompress(self.blob, self.osize + 1)
+            if not dobj.eof:
+                if dobj.unconsumed_tail:
+                    raise ValueError(
+                        f"{self.name}: decompressed entry exceeds declared size {self.osize}"
+                    )
+                out += dobj.flush(self.osize + 1 - len(out))
+            if len(out) > self.osize or dobj.unconsumed_tail:
+                raise ValueError(
+                    f"{self.name}: decompressed entry exceeds declared size {self.osize}"
+                )
+            if not dobj.eof:
+                raise ValueError(f"{self.name}: truncated zlib stream")
+        else:
+            out = self.blob
+        if len(out) != self.osize:
+            raise ValueError(
+                f"{self.name}: entry size mismatch (expected {self.osize}, got {len(out)})"
+            )
+        actual_crc = _crc32_signed(out)
+        if actual_crc != self.crc:
+            raise ValueError(
+                f"{self.name}: entry CRC mismatch ({self.crc} != {actual_crc})"
+            )
+        return out
 
 
 def _crc32_signed(data: bytes) -> int:
@@ -136,11 +167,19 @@ class XgArchive:
             raise ValueError(f"{source}: archive CRC mismatch ({crc} != {calc})")
 
         reg_raw = raw_bytes[reg_start:trailer_off]
-        index = (
-            zlib.decompress(reg_raw)
-            if ((comp_reg_i & 0xFF) and reg_size > 0)
-            else reg_raw
-        )
+        if (comp_reg_i & 0xFF) and reg_size > 0:
+            dobj = zlib.decompressobj()
+            index = dobj.decompress(reg_raw, MAX_ENTRY_BYTES + 1)
+            if dobj.unconsumed_tail or len(index) > MAX_ENTRY_BYTES:
+                raise ValueError(f"{source}: archive registry exceeds maximum size")
+            if not dobj.eof:
+                index += dobj.flush(MAX_ENTRY_BYTES + 1 - len(index))
+                if len(index) > MAX_ENTRY_BYTES or dobj.unconsumed_tail:
+                    raise ValueError(f"{source}: archive registry exceeds maximum size")
+                if not dobj.eof:
+                    raise ValueError(f"{source}: truncated archive registry stream")
+        else:
+            index = reg_raw
 
         entries = []
         for i in range(file_count):
@@ -150,6 +189,16 @@ class XgArchive:
             rec = index[rec_off:rec_off + REGISTRY_ENTRY_SIZE]
             name = rec[1:1 + rec[0]].decode('ascii', errors='replace')
             osize, csize, start, fcrc = struct.unpack_from('<iiii', rec, 512)
+            if start < 0 or csize < 0 or data_start + start + csize > reg_start:
+                raise ValueError(
+                    f"{source}: entry {name!r} has out-of-bounds offset/size "
+                    f"(start={start}, csize={csize})"
+                )
+            if osize < 0 or osize > MAX_ENTRY_BYTES:
+                raise ValueError(
+                    f"{source}: entry {name!r} uncompressed size {osize} out of range "
+                    f"[0, {MAX_ENTRY_BYTES}]"
+                )
             compressed = (rec[528] == 0)
             blob = raw_bytes[data_start + start:data_start + start + csize]
             entries.append(ArchiveEntry(name, osize, fcrc, blob, compressed))
@@ -183,6 +232,10 @@ class XgArchive:
             blobs += e.blob
             rec = bytearray(REGISTRY_ENTRY_SIZE)
             name_b = e.name.encode('ascii')
+            if len(name_b) > 255:
+                raise ValueError(
+                    f"Archive entry name exceeds 255 bytes ({len(name_b)}): {e.name!r}"
+                )
             rec[0] = len(name_b)
             rec[1:1 + len(name_b)] = name_b
             # path shortstring at 256 stays empty

@@ -172,6 +172,23 @@ def _validate_cube_limit(cube_value: int, max_cube_value: int) -> None:
         raise ValueError("cube_value exceeds max_cube_value")
 
 
+def _validate_bool_flag(value: object, name: str) -> bool:
+    """Require an explicit ``bool`` flag (rejecting ints, strings, etc.)."""
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a bool, got {type(value).__name__}")
+    return value
+
+
+def _validate_dice(die1: int, die2: int) -> tuple[int, int]:
+    """Validate two dice values as integers between 1 and 6 (rejecting booleans)."""
+    for name, value in (("die1", die1), ("die2", die2)):
+        if isinstance(value, bool) or not isinstance(value, Integral):
+            raise ValueError(f"{name} must be an integer between 1 and 6")
+        if not 1 <= int(value) <= 6:
+            raise ValueError(f"{name} must be between 1 and 6, got {int(value)}")
+    return int(die1), int(die2)
+
+
 def _validate_crawford_context(
     away1: int,
     away2: int,
@@ -185,6 +202,7 @@ def _validate_crawford_context(
     ``away2 > 0``) with at least one player 1-away (``1 in (away1, away2)``),
     and the cube must be centered at 1.
     """
+    is_crawford = _validate_bool_flag(is_crawford, "is_crawford")
     if not is_crawford:
         return
     owner = (
@@ -217,6 +235,8 @@ def _normalize_cube_context(
     _validate_away_scores(away1, away2)
     _validate_cube_limit(cube_value, max_cube_value)
     _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+    jacoby = _validate_bool_flag(jacoby, "jacoby")
+    beaver = _validate_bool_flag(beaver, "beaver")
     if away1 > 0:
         return False, False
-    return bool(jacoby), bool(beaver)
+    return jacoby, beaver

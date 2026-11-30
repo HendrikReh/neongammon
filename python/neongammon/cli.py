@@ -102,7 +102,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         raise ValueError(f"--threads must be >= 0, got {args.threads}")
 
     from .facade import BgBotAnalyzer
-    from .weights import default_weights
+    from .weights import bearoff_db_path, default_weights, verify_file_sha256
 
     info = runtime_info()
     if not info["native_available"]:
@@ -115,7 +115,10 @@ def _cmd_probe(args: argparse.Namespace) -> int:
 
     try:
         weights = default_weights()
-        weights.validate()
+        weights.validate(verify_hashes=True)
+        db_path = bearoff_db_path()
+        if db_path is not None:
+            verify_file_sha256(db_path)
         analyzer = BgBotAnalyzer(
             weights=weights,
             eval_level=args.level,

@@ -7,7 +7,13 @@ import sysconfig
 
 import bgbot_cpp
 import neongammon as ng
-from neongammon.weights import available_models, bearoff_db_path
+from neongammon.sl_train import read_weights
+from neongammon.weights import (
+    BUNDLED_ASSET_SHA256,
+    available_models,
+    bearoff_db_path,
+    verify_file_sha256,
+)
 
 
 def test_modules_and_model_files_belong_to_the_installed_wheel():
@@ -26,6 +32,7 @@ def test_modules_and_model_files_belong_to_the_installed_wheel():
     db = bearoff_db_path()
     assert db is not None
     assert Path(db).resolve() in installed
+    verify_file_sha256(db)
 
     # A positive EPC requires the bundled bearoff database to load successfully.
     one_checker_each = [0, 1] + [0] * 22 + [-1, 0]
@@ -41,7 +48,7 @@ def test_wheel_bundles_exact_weights_for_supported_models():
     required = set()
     for model in (ng.PRODUCTION_MODEL, "stage9"):
         weights = ng.WeightConfig.from_model(model)
-        weights.validate()
+        weights.validate(verify_hashes=True)
         required.update(Path(path).resolve() for path in weights.weight_paths_list)
         analyzer = ng.BgBotAnalyzer(weights=weights, eval_level="1ply")
         result = analyzer.checker_play(ng.STARTING_BOARD, 3, 1)
@@ -54,5 +61,13 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         for entry in dist.files if model_dir in entry.parents
     }
     assert bundled == required
+    assert len(bundled) == 24
+    for weight_path in sorted(bundled):
+        assert weight_path.name in BUNDLED_ASSET_SHA256
+        verify_file_sha256(weight_path)
+        w_h, _, _, _ = read_weights(str(weight_path))
+        nh, ni = w_h.shape
+        net = bgbot_cpp.NeuralNetwork(int(nh), int(ni))
+        assert net.load_weights(str(weight_path)), f"Failed to load NN weights: {weight_path}"
     assert set(available_models()) == {ng.PRODUCTION_MODEL, "stage9"}
     assert set(ng.runtime_info()["available_models"]) == {ng.PRODUCTION_MODEL, "stage9"}

@@ -49,7 +49,9 @@ from ._native import load_native
 from ._primitives import (
     _validate_analysis_board,
     _validate_away_scores,
+    _validate_bool_flag,
     _validate_crawford_context,
+    _validate_dice,
 )
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .facade import BgBotAnalyzer, _optimal_action
@@ -162,10 +164,16 @@ class BatchModels:
     """
 
     def __init__(self, weights: WeightConfig | WeightConfigPair | None = None,
-                 bearoff_db: bool | str = True):
+                 bearoff_db: bool | str | os.PathLike[str] = True):
         self.weights = default_weights() if weights is None else weights
-        self._db_path = bearoff_db if isinstance(bearoff_db, str) else (
-            bearoff_db_path() if bearoff_db else None)
+        if isinstance(bearoff_db, bool):
+            self._db_path = bearoff_db_path() if bearoff_db else None
+        elif isinstance(bearoff_db, (str, os.PathLike)):
+            self._db_path = os.fspath(bearoff_db)
+        else:
+            raise TypeError(
+                f"bearoff_db must be a bool, str, or os.PathLike, got {type(bearoff_db).__name__}"
+            )
         self._lock = threading.Lock()
         self._raw_base = None
         self._base = None
@@ -300,6 +308,8 @@ def batch_evaluate(
     """
     n_plies = _check_level(eval_level)
     n_threads = _validate_thread_count(n_threads, "n_threads")
+    jacoby = _validate_bool_flag(jacoby, "jacoby")
+    beaver = _validate_bool_flag(beaver, "beaver")
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
         return []
@@ -318,8 +328,10 @@ def batch_evaluate(
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
         _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
+        row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
         if away1 == 0 and away2 == 0:
-            rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
+            rule_keys.append((row_jacoby, row_beaver))
         else:
             rule_keys.append(None)
         if max_cube_value:
@@ -429,6 +441,7 @@ def batch_post_move_evaluate(
     """
     n_plies = _check_level(eval_level)
     n_threads = _validate_thread_count(n_threads, "n_threads")
+    jacoby = _validate_bool_flag(jacoby, "jacoby")
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
         return []
@@ -447,8 +460,9 @@ def batch_post_move_evaluate(
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
         _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
         if away1 == 0 and away2 == 0:
-            rule_keys.append((bool(p.get("jacoby", jacoby)),))
+            rule_keys.append((row_jacoby,))
         else:
             rule_keys.append(None)
         if max_cube_value:
@@ -620,6 +634,8 @@ def batch_cube_action_nply(
     """
     ply = _check_level(eval_level)
     n_threads = _validate_thread_count(n_threads, "n_threads")
+    jacoby = _validate_bool_flag(jacoby, "jacoby")
+    beaver = _validate_bool_flag(beaver, "beaver")
     bgbot_cpp._validate_batch_move_filter(ply, filter_max_moves, filter_threshold, False)
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
@@ -730,6 +746,8 @@ def batch_checker_play(
     """
     n_plies = _check_level(eval_level)
     n_threads = _validate_thread_count(n_threads, "n_threads")
+    jacoby = _validate_bool_flag(jacoby, "jacoby")
+    beaver = _validate_bool_flag(beaver, "beaver")
     bgbot_cpp._validate_batch_move_filter(n_plies, filter_max_moves, filter_threshold,
                                          n_plies in CUBEFUL_FILTERED_PLIES)
     models = _resolve_models(weights, models, bearoff_db)
@@ -741,13 +759,14 @@ def batch_checker_play(
     rule_keys: list[tuple[bool, bool] | None] = []
     for p in positions:
         board = _validate_analysis_board(p["board"])
+        die1, die2 = _validate_dice(p["die1"], p["die2"])
         cube_value = p.get("cube_value", 1)
         max_cube_value = p.get("max_cube_value", 0)
         _validate_cube_limit(cube_value, max_cube_value)
         d = {
             "board": board,
-            "die1": p["die1"],
-            "die2": p["die2"],
+            "die1": die1,
+            "die2": die2,
             "cube_value": cube_value,
             "cube_owner": resolve_owner(p.get("cube_owner", "centered")),
         }
@@ -756,8 +775,10 @@ def batch_checker_play(
         is_crawford = p.get("is_crawford", False)
         _validate_away_scores(away1, away2)
         _validate_crawford_context(away1, away2, cube_value, d["cube_owner"], is_crawford)
+        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
+        row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
         if away1 == 0 and away2 == 0:
-            rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
+            rule_keys.append((row_jacoby, row_beaver))
         else:
             rule_keys.append(None)
         if away1 != 0 or away2 != 0:
@@ -823,10 +844,10 @@ def batch_checker_play(
 
     results = []
     for i, raw in enumerate(raw_results):
-        p = positions[i]
+        inp = cpp_inputs[i]
         moves = [
             MoveAnalysis(
-                board=list(m["board"]),
+                board=[int(v) for v in m["board"]],
                 equity=m["equity"],
                 cubeless_equity=m["cubeless_equity"],
                 probs=Probabilities.from_list(list(m["probs"])),
@@ -837,9 +858,9 @@ def batch_checker_play(
         ]
         results.append(CheckerPlayResult(
             moves=moves,
-            board=list(p["board"]),
-            die1=p["die1"],
-            die2=p["die2"],
+            board=list(inp["board"]),
+            die1=inp["die1"],
+            die2=inp["die2"],
             eval_level=level_label,
         ))
     return results
