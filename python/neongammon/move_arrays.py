@@ -4,14 +4,18 @@
 import importlib.util
 from pathlib import Path
 
-import bgbot_cpp
 import numpy as np
 
 if __package__:
+    from ._native import load_native
     from ._primitives import validate_board
+
+    bgbot_cpp = load_native()
 else:
     # Support isolated spec_from_file_location loading (tests/test_move_arrays.py
     # and scripts/benchmark_move_arrays.py) without importing the package root.
+    import bgbot_cpp
+
     _prim_spec = importlib.util.spec_from_file_location(
         "_neongammon_primitives", Path(__file__).with_name("_primitives.py")
     )

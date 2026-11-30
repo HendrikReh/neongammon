@@ -146,3 +146,45 @@ def test_mlx_benchmarks_in_memory_and_keeps_file_scoring_parity(monkeypatch, use
     assert result["best_score"] == expected
     assert result["best_epoch"] == 0
     assert result["epochs_completed"] == 2
+
+
+def test_mlx_available_handles_missing_spec_sigabrt_and_caching(monkeypatch):
+    import importlib.util
+    import subprocess
+    import sys
+
+    monkeypatch.delitem(sys.modules, "mlx.core", raising=False)
+    sl_train.mlx_available.cache_clear()
+    try:
+        # 1. Missing package: returns False without spawning a subprocess.
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda *a, **kw: pytest.fail("subprocess.run should not be called when mlx is absent"),
+        )
+        assert sl_train.mlx_available() is False
+
+        # 2. Subprocess SIGABRT (returncode -6): returns False cleanly.
+        sl_train.mlx_available.cache_clear()
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda *a, **kw: subprocess.CompletedProcess(a[0], -6, "", "SIGABRT"),
+        )
+        assert sl_train.mlx_available() is False
+
+        # 3. Subprocess reports Metal available ("1\n"): returns True and caches result.
+        sl_train.mlx_available.cache_clear()
+        calls = 0
+
+        def fake_ok(*a, **kw):
+            nonlocal calls
+            calls += 1
+            return subprocess.CompletedProcess(a[0], 0, "1\n", "")
+
+        monkeypatch.setattr(subprocess, "run", fake_ok)
+        assert sl_train.mlx_available() is True
+        assert sl_train.mlx_available() is True
+        assert calls == 1
+    finally:
+        sl_train.mlx_available.cache_clear()

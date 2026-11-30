@@ -80,6 +80,11 @@ sdist.exclude = [
     "scripts/",
     "tests/",
     "logs/",
+    "mobile/",
+    "docs/",
+    "docs-theme/",
+    "zensical.toml",
+    ".github/",
     "**/*_tdinit*",
 ]
 # Exact weight manifest shared with the CMake wheel install. Stage 11 uses
@@ -124,13 +129,15 @@ build-verbosity = 1
 # cibuildwheel copies these tests outside the checkout and installs each wheel
 # in a fresh environment. Isolated Python ignores inherited PYTHONPATH entries.
 test-requires = ["pytest"]
-test-sources = ["tests"]
+test-sources = ["tests", "pyproject.toml"]
 test-command = """\
 python -I -m pytest -q tests/wheel_contents.py tests/test_lazy_imports.py tests/test_simulation.py \
 tests/test_batch.py tests/test_batch_checker_play.py tests/test_batch_cube_action_nply.py \
 tests/test_luck.py tests/test_text_export.py tests/test_game_pr_stats.py \
 tests/test_routing_manifest.py tests/test_weight_format.py \
-tests/test_move_dice.py::test_high_branching_1_1_moves_above_2048_exact_parity"""
+tests/test_runtime_and_cli.py tests/test_encoding_golden.py tests/test_native_safety.py \
+tests/test_move_dice.py::test_high_branching_1_1_moves_above_2048_exact_parity \
+&& neongammon info --json && neongammon probe --json && neongammon eval --level 1ply --json"""
 
 [tool.cibuildwheel.macos]
 # Apple Silicon only (NEON + Accelerate).

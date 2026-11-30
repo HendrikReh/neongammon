@@ -91,7 +91,15 @@ def test_n_ply_cube_action_does_not_depend_on_thread_budget():
 
 @pytest.mark.parametrize(
     "requested,env,expected",
-    [(1, "6", 1), (3, "6", 3), (0, None, 8), (0, "1", 1), (0, "invalid", 1)],
+    [
+        (1, "6", 1),
+        (3, "6", 3),
+        (0, None, 8),
+        (0, "1", 1),
+        (0, "invalid", 8),
+        (0, "0", 8),
+        (0, "-2", 8),
+    ],
 )
 def test_truncated2_checker_prefilter_uses_rollout_budget(monkeypatch, requested, env, expected):
     import bgbot_cpp
@@ -103,3 +111,36 @@ def test_truncated2_checker_prefilter_uses_rollout_budget(monkeypatch, requested
     ) as prefilter:
         BgBotAnalyzer(eval_level="truncated2", parallel_threads=requested)
     assert prefilter.call_args.kwargs["parallel_threads"] == expected
+
+
+@pytest.mark.parametrize("level", ["1ply", "2ply", "truncated1", "rollout"])
+def test_analyzer_rejects_negative_parallel_threads(level):
+    with pytest.raises(ValueError, match="parallel_threads"):
+        BgBotAnalyzer(eval_level=level, parallel_threads=-1)
+
+
+def test_batch_functions_reject_negative_n_threads():
+    from neongammon import (
+        batch_checker_play,
+        batch_cube_action,
+        batch_cube_action_nply,
+        batch_evaluate,
+        batch_post_move_evaluate,
+    )
+
+    for fn in (
+        batch_evaluate,
+        batch_post_move_evaluate,
+        batch_cube_action,
+        batch_cube_action_nply,
+        batch_checker_play,
+    ):
+        with pytest.raises(ValueError, match="n_threads"):
+            fn([], eval_level="1ply", n_threads=-1)
+
+
+def test_resolved_thread_budget_maps_zero_to_host_cpu_count():
+    from neongammon.strategies import _resolved_thread_budget
+
+    assert _resolved_thread_budget(0) == 8
+    assert _resolved_thread_budget(3) == 3

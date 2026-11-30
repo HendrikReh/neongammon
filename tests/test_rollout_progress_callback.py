@@ -242,3 +242,75 @@ def test_cancel_and_rerun_full_game_with_vr_cache():
     parallel.reset_cancel()
     expected = BgBotAnalyzer(parallel_threads=1, **options).cube_action(_RACE)
     assert parallel.cube_action(_RACE) == expected
+
+
+def test_cubeful_rollout_promotes_stale_runner_up(monkeypatch):
+    from neongammon import BgBotAnalyzer
+    from neongammon import cubeful as cubeful_mod
+
+    analyzer = BgBotAnalyzer(
+        eval_level="rollout", cubeful=True, parallel_threads=1,
+        n_trials=36, truncation_depth=2, decision_ply=1, seed=42,
+    )
+    wrapper = analyzer._analyzer
+    inner = wrapper._inner
+
+    b1 = list(_BOARD)
+    b2 = list(_RACE)
+    b3 = list(_BOARD)
+    b3[1] += 1
+
+    # Inner rollout returns #1 rolled out, #2 NOT rolled out (higher fallback eq), #3 rolled out.
+    fake_inner_results = [
+        {
+            "board": b1,
+            "equity": 0.50,
+            "probs": [0.65, 0.1, 0.0, 0.05, 0.0],
+            "eval_level": "Rollout",
+            "rollout_cubeful_equity": 0.60,
+            "rollout_cubeful_se": 0.01,
+        },
+        {
+            "board": b2,
+            "equity": 0.45,
+            "probs": [0.62, 0.1, 0.0, 0.05, 0.0],
+            "eval_level": "1-ply",
+            "is_1ply_only": True,
+        },
+        {
+            "board": b3,
+            "equity": 0.10,
+            "probs": [0.52, 0.05, 0.0, 0.05, 0.0],
+            "eval_level": "Rollout",
+            "rollout_cubeful_equity": 0.10,
+            "rollout_cubeful_se": 0.01,
+        },
+    ]
+
+    monkeypatch.setattr(inner, "checker_play_analytics", lambda *a, **kw: [dict(r) for r in fake_inner_results])
+    # Fallback cubeful equity puts stale b2 into #2 (between 0.60 and 0.10).
+    monkeypatch.setattr(wrapper, "_cubeful_equity", lambda *a, **kw: 0.55)
+
+    promoted_boards = []
+
+    def fake_rollout_eval(inner_ro, b, board_ref, **kw):
+        promoted_boards.append(list(b))
+        return {
+            "probs": [0.60, 0.08, 0.0, 0.05, 0.0],
+            "prob_std_errors": [0.01] * 5,
+            "equity": 0.40,
+            "std_error": 0.01,
+            "rollout_cubeful_equity": 0.42,
+            "rollout_cubeful_se": 0.01,
+        }
+
+    monkeypatch.setattr(cubeful_mod, "_rollout_eval_candidate", fake_rollout_eval)
+    ranked = wrapper.checker_play_analytics(_BOARD, 3, 1)
+
+    assert promoted_boards == [b2]
+    assert all("rollout_cubeful_equity" in r for r in ranked[:2])
+    assert ranked[0]["board"] == b1
+    assert ranked[1]["board"] == b2
+    assert ranked[1]["eval_level"] == "Rollout"
+    assert ranked[1]["equity"] == pytest.approx(0.42)
+    assert ranked[1]["equity_diff"] == pytest.approx(0.42 - 0.60)

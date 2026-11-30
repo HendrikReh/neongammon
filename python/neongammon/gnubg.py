@@ -60,14 +60,15 @@ def _run_gnubg(cmd, timeout=60, gnubg_path=None):
     :func:`neongammon.settings.gnubg_path` on every call.
     """
     exe = gnubg_path or settings.gnubg_path()
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
-        f.write(cmd)
-        cmd_file = f.name
-
-    try:
+    with tempfile.TemporaryDirectory(prefix='neongammon_gnubg_') as tmpdir:
+        cmd_file = os.path.join(tmpdir, 'cmd.txt')
+        with open(cmd_file, 'w', encoding='utf-8') as f:
+            f.write(cmd)
+        env = dict(os.environ)
+        env['HOME'] = tmpdir
         result = subprocess.run(
             [exe, '-q', '-t', '--no-rc', '-c', cmd_file],
-            capture_output=True, text=True, timeout=timeout
+            capture_output=True, text=True, timeout=timeout, env=env,
         )
         if result.returncode != 0:
             raise RuntimeError(
@@ -75,8 +76,6 @@ def _run_gnubg(cmd, timeout=60, gnubg_path=None):
                 f"stderr: {result.stderr}\nstdout: {result.stdout}\n"
                 f"command:\n{cmd}")
         return result.stdout
-    finally:
-        os.remove(cmd_file)
 
 
 def _board_simple_str(checkers):

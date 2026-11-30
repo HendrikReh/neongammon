@@ -39,7 +39,7 @@ def _run_isolated(script: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 def test_pure_python_lazy_exports_and_sl_train_do_not_load_native(tmp_path):
     root = _import_root()
-    weights_file = Path(__file__).resolve().parent.parent / "models" / "sl_s9_race_race.weights.best"
+    weights_file = Path(ng.WeightConfig.from_model("stage9").weight_paths_list[1])
     out_file = tmp_path / "copy.weights"
     script = """
 import sys
@@ -93,6 +93,7 @@ def test_abi_version_mismatch_produces_actionable_error_everywhere():
         "from neongammon.matchinfo import take_points_dead_cube; take_points_dead_cube(5, 3)",
         "from neongammon.matchinfo import gammon_prices; gammon_prices(5, 3)",
         "from neongammon.cube_points import cube_action_points; cube_action_points((0.5, 0.1, 0.01, 0.1, 0.01), 'centered', 1, 5, 3)",
+        "import neongammon.move_arrays",
     ):
         script = f"""
 import sys
@@ -238,11 +239,21 @@ def test_cli_info_probe_and_eval():
             timeout=30,
         )
 
+    version_proc = run_cli("--version")
+    assert version_proc.returncode == 0, version_proc.stderr
+    assert ng.__version__ in version_proc.stdout
+
     info_proc = run_cli("info", "--json")
     assert info_proc.returncode == 0, info_proc.stderr
     info_json = json.loads(info_proc.stdout)
     assert info_json["version"] == ng.__version__
     assert info_json["native_available"] is True
+    assert ng.PRODUCTION_MODEL in info_json["available_models"]
+    assert "stage9" in info_json["available_models"]
+
+    info_text = run_cli("info")
+    assert info_text.returncode == 0, info_text.stderr
+    assert "available:" in info_text.stdout
 
     probe_proc = run_cli("probe", "--level", "2ply", "--threads", "2", "--json")
     assert probe_proc.returncode == 0, probe_proc.stderr
@@ -262,6 +273,50 @@ def test_cli_info_probe_and_eval():
     checker_json = json.loads(eval_checker.stdout)
     assert checker_json["board"] == STARTING_BOARD
     assert len(checker_json["moves"]) == 3
+    assert checker_json["moves"][0]["move"] == "8/5 6/5"
+    assert all(isinstance(m["move"], str) and m["move"] for m in checker_json["moves"])
+
+    eval_checker_text = run_cli(
+        "eval", "--gnubg-id", "4HPwATDgc/ABMA", "--dice", "3", "1", "--level", "1ply", "--top", "3"
+    )
+    assert eval_checker_text.returncode == 0, eval_checker_text.stderr
+    assert "8/5 6/5" in eval_checker_text.stdout
+
+    eval_cubeless_checker = run_cli(
+        "eval", "--dice", "3", "1", "--level", "1ply", "--cubeless", "--top", "2", "--json"
+    )
+    assert eval_cubeless_checker.returncode == 0, eval_cubeless_checker.stderr
+    assert json.loads(eval_cubeless_checker.stdout)["moves"][0]["move"] == "8/5 6/5"
+
+    # Invalid arguments and runtime errors emit structured JSON with rc=2 when --json is set.
+    for bad_args in (
+        ("probe", "--level", "rollout", "--json"),
+        ("probe", "--threads", "-1", "--json"),
+        ("eval", "--threads", "-5", "--json"),
+        ("eval", "--top", "-2", "--json"),
+        ("eval", "--level", "invalid", "--json"),
+        ("eval", "--dice", "7", "1", "--json"),
+        ("eval", "--gnubg-id", "AAAAAAAAAAAAAAAAAAAA", "--json"),
+        ("eval", "--cubeless", "--json"),
+    ):
+        err_proc = run_cli(*bad_args)
+        assert err_proc.returncode == 2, (bad_args, err_proc.stdout, err_proc.stderr)
+        err_json = json.loads(err_proc.stdout)
+        assert err_json["ok"] is False
+        assert isinstance(err_json["error"], str) and err_json["error"]
+
+
+def test_available_models_filters_missing_weights(tmp_path, monkeypatch):
+    from neongammon import weights
+
+    avail = weights.available_models()
+    assert ng.PRODUCTION_MODEL in avail
+    assert "stage9" in avail
+    assert set(avail) <= set(weights.MODELS)
+
+    # With an empty models dir, no models are reported available.
+    monkeypatch.setattr(weights, "_models_dir", lambda: str(tmp_path))
+    assert weights.available_models() == []
 
 
 def test_sdist_contents_verifier_enforces_allowlist_and_bounds(tmp_path):
@@ -303,6 +358,15 @@ def test_sdist_contents_verifier_enforces_allowlist_and_bounds(tmp_path):
     leaked_tests = write_tar("leaked_tests.tar.gz", extra_files=["tests/test_x.py"])
     with pytest.raises(AssertionError, match="leaked excluded directories"):
         sdist_contents.verify_sdist(leaked_tests, pyproject_path)
+
+    for leaked_dir in ("mobile/foo.txt", "docs/index.md", "docs-theme/x.css", ".github/workflows/ci.yml"):
+        leaked_tar = write_tar(f"leaked_{Path(leaked_dir).parts[0]}.tar.gz", extra_files=[leaked_dir])
+        with pytest.raises(AssertionError, match="leaked excluded directories"):
+            sdist_contents.verify_sdist(leaked_tar, pyproject_path)
+
+    leaked_file = write_tar("leaked_zensical.tar.gz", extra_files=["zensical.toml"])
+    with pytest.raises(AssertionError, match="leaked excluded files"):
+        sdist_contents.verify_sdist(leaked_file, pyproject_path)
 
     leaked_tdinit = write_tar("leaked_tdinit.tar.gz", extra_files=["foo_tdinit.bin"])
     with pytest.raises(AssertionError, match="leaked tdinit"):

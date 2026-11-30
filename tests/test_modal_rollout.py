@@ -122,18 +122,26 @@ def test_local_rollout_runs_without_modal_installed(tmp_path):
     assert "modal is required" in remote.stderr
 
 
-def test_provenance_ignores_untracked_cpp_files():
+def test_provenance_ignores_untracked_cpp_files(tmp_path, monkeypatch):
     mod = _load_modal_rollout_module()
+    cpp = tmp_path / "cpp"
+    cpp.mkdir()
+    tracked = cpp / "engine.cpp"
+    tracked.write_text("int main() { return 0; }\n", encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "cpp/engine.cpp"], cwd=tmp_path, check=True, capture_output=True)
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(mod, "_PROJECT_ROOT", tmp_path)
+
     cfg = dict(model="stage11", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
     before = mod._provenance(cfg, threads=1, local=False)
 
-    untracked = ROOT / "cpp" / "_tmp_untracked_provenance_probe.txt"
-    try:
-        untracked.write_text("untracked scratch file\n")
-        after = mod._provenance(cfg, threads=1, local=False)
-    finally:
-        untracked.unlink(missing_ok=True)
+    untracked = cpp / "_tmp_untracked_provenance_probe.txt"
+    untracked.write_text("untracked scratch file\n", encoding="utf-8")
+    after = mod._provenance(cfg, threads=1, local=False)
 
+    assert mod._cpp_source_files(tmp_path) == [tracked]
     assert after == before
 
 

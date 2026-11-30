@@ -63,15 +63,28 @@ def _dead_cube_equity(probs, cube_value, away1, away2, is_crawford):
     return cubeless_equity(probs)
 
 
+def _validate_thread_count(value: int, name: str = "parallel_threads") -> int:
+    """Validate a non-negative integer thread budget (0 = auto-detect)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+    return value
+
+
+def _resolved_thread_budget(n_threads: int) -> int:
+    """Resolve 0 (auto) to the host core count for thread-budget observers."""
+    return n_threads if n_threads > 0 else (os.cpu_count() or 1)
+
+
 def _default_parallel_threads() -> int:
-    env_threads = os.getenv("BGBOT_MULTIPLY_THREADS", "")
+    default = max(2, os.cpu_count() or 2)
+    env_threads = os.getenv("BGBOT_MULTIPLY_THREADS", "").strip()
     if not env_threads:
-        return max(2, os.cpu_count() or 2)
+        return default
     try:
         parsed = int(env_threads)
     except ValueError:
-        return 0
-    return max(parsed, 0)
+        return default
+    return parsed if parsed > 0 else default
 
 
 @functools.lru_cache(maxsize=None)
@@ -336,6 +349,7 @@ class _OnePlyAnalyzer(_CubelessBase):
 
     def __init__(self, models, parallel_threads=0):
         super().__init__(models)
+        parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
         self._parallel_threads = (
             parallel_threads if parallel_threads > 0 else _default_parallel_threads()
         )
@@ -399,10 +413,11 @@ class _MultiPlyAnalyzer(_CubelessBase):
 
     def __init__(self, models, n_plies, parallel_evaluate=True, parallel_threads=0):
         super().__init__(models)
+        parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
         self._n_plies = n_plies
         self._parallel_evaluate = parallel_evaluate
         requested_threads = parallel_threads
-        if parallel_threads <= 0 and n_plies > 1:
+        if parallel_threads == 0 and n_plies > 1:
             requested_threads = _default_parallel_threads()
         # An explicit budget is kept as given, one included: a caller that
         # parallelises across positions (the benchmarks) asks for one thread
@@ -491,7 +506,7 @@ class _MultiPlyAnalyzer(_CubelessBase):
     ) -> dict:
         owner = resolve_owner(cube_owner)
         _notify_thread_budget(
-            "cube_decision_nply", self._parallel_threads or 1,
+            "cube_decision_nply", _resolved_thread_budget(self._parallel_threads),
             plies=self._n_plies, cubeful=True,
         )
         r = bgbot_cpp.cube_decision_nply_unified(

@@ -30,7 +30,7 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BUILD_DIR = _REPO_ROOT / "build"
 _PY_PKG = _REPO_ROOT / "python"
-_REFPOS_DEFAULT = _REPO_ROOT.parent / "refpos.txt"
+_REFPOS_DEFAULT = _REPO_ROOT / "data" / "refpos.txt"
 _DICE_FILE = _REPO_ROOT / "scripts" / "bench_checker_dice.json"
 _DICE_SEED = 20260610
 

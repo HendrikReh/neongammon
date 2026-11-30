@@ -21,8 +21,9 @@ with ng.observe_thread_budgets() as events:
 ```
 
 A lean CLI is exposed as both `python -m neongammon` and the `neongammon` console script:
+- `neongammon --version` — print the installed NeonGammon version
 - `neongammon info [--json]` — print version, ABI, model, bearoff DB, and Accelerate status
-- `neongammon probe [--level 1ply|2ply] [--threads N] [--json]` — verify native extension, weights, and live evaluation
+- `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, and live evaluation
 - `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--json]` — evaluate cube action or checker play
 
 For game/match simulation (`simulate_game`, `simulate_match`, `PureTDPolicy`, `DifficultyPolicy`), see [docs/simulation.md](simulation.md) and [docs/engine.md](engine.md). For algorithmic details of multi-ply search and rollouts, see [docs/multi-ply.md](multi-ply.md) and [docs/rollout.md](rollout.md).

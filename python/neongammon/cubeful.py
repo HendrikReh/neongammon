@@ -24,6 +24,7 @@ from .strategies import (
     _extension_constant,
     _janowski_1ply_equity,
     _move_order_key,
+    _resolved_thread_budget,
     resolve_owner,
 )
 
@@ -84,7 +85,7 @@ class _CubefulAnalyzer:
         db = getattr(self._inner, '_bearoff_db', None)
         n_threads = getattr(self._inner, '_parallel_threads', 1)
         _notify_thread_budget(
-            "cubeful_equity_nply", n_threads or 1, plies=ply, cubeful=True,
+            "cubeful_equity_nply", _resolved_thread_budget(n_threads), plies=ply, cubeful=True,
         )
         if is_match:
             opp_eq = bgbot_cpp.cubeful_equity_nply(
@@ -137,7 +138,7 @@ class _CubefulAnalyzer:
         """
         inner = self._inner
         ply = self._cubeful_ply
-        n_threads = getattr(inner, "_parallel_threads", 1) or 1
+        n_threads = _resolved_thread_budget(getattr(inner, "_parallel_threads", 1))
         _notify_thread_budget(
             "checker_play_nply", n_threads, plies=ply, cubeful=True,
         )
@@ -279,8 +280,14 @@ class _CubefulAnalyzer:
         trial_total = n_trials_ro * sum(
             1 for r in results if r.get("eval_level") == "Rollout"
         )
+        def _first_stale_rollout_top_two(items: list[dict]) -> dict | None:
+            for item in items[:2]:
+                if "rollout_cubeful_equity" not in item:
+                    return item
+            return None
+
         promoted = 0
-        while results and "rollout_cubeful_equity" not in results[0]:
+        while (m := _first_stale_rollout_top_two(results)) is not None:
             promoted += 1
             if progress_callback:
                 progress_callback(trial_total + promoted, trial_total, results)
@@ -289,7 +296,6 @@ class _CubefulAnalyzer:
                 # drops to 0 as this move's rollout starts rather than
                 # sitting at the previous promotion's 100%.
                 finalize_progress(0, n_trials_ro)
-            m = results[0]
             pr = _rollout_eval_candidate(
                 inner_ro, m["board"], m["board"],
                 owner=owner, cube_value=cube_value,
