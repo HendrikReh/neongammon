@@ -390,9 +390,28 @@ void eval_groups_pair(const S& s, const std::vector<Board>& cands,
                 }
             }
         }
-        group_out.resize(m);
-        nn.forward_group(encoded.data(), m, group_out.data());
-        for (int g = 0; g < m; ++g) out[members[g]] = group_out[g];
+        if (m < 4) {
+            if (m == 1) {
+                out[members[0]] = nn.forward(encoded.data());
+            } else {
+                thread_local std::vector<float> saved_base, saved_inputs;
+                if (static_cast<int>(saved_base.size()) < nn.n_hidden())
+                    saved_base.resize(nn.n_hidden());
+                if (static_cast<int>(saved_inputs.size()) < ni)
+                    saved_inputs.resize(ni);
+                out[members[0]] = nn.forward_save_base(
+                    encoded.data(), saved_base.data(), saved_inputs.data());
+                for (int g = 1; g < m; ++g) {
+                    out[members[g]] = nn.forward_from_base(
+                        &encoded[static_cast<size_t>(g) * ni],
+                        saved_base.data(), saved_inputs.data());
+                }
+            }
+        } else {
+            group_out.resize(m);
+            nn.forward_group(encoded.data(), m, group_out.data());
+            for (int g = 0; g < m; ++g) out[members[g]] = group_out[g];
+        }
     }
 #else
     thread_local std::vector<std::vector<DiceNetworkBase>> by_depth;
@@ -589,7 +608,7 @@ void leaf_from_post_probs(
             continue;
         }
         float x = (aci[i].cube_x_override >= 0.0f) ? aci[i].cube_x_override
-                   : (!race && aci[i].contact_x >= 0.0f)
+                   : (aci[i].is_money() && !race && aci[i].contact_x >= 0.0f)
                        ? contact_cube_x(aci[i], leaf_pp, leaf_op)
                    : default_x;
         arCf[i] = cl2cf_raw(pre_roll_probs, aci[i], x);

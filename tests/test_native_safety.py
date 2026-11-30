@@ -428,3 +428,45 @@ def test_rollout_config_returns_copy_and_cannot_corrupt_cached_dice():
     r2 = ro.rollout_position(list(STARTING_BOARD))
     assert r2.equity == pytest.approx(r1.equity, abs=1e-9)
 
+
+def test_scenario_validation_rejects_mismatched_lengths_and_bad_dice():
+    """Issue #153: ScenarioSet.add and make_scenario validate dice and array sizes."""
+    b = list(STARTING_BOARD)
+    ss = bgbot_cpp.ScenarioSet()
+
+    with pytest.raises(ValueError, match="ranked_boards"):
+        ss.add(b, 3, 1, [b, b], [0.0])
+    with pytest.raises(ValueError, match="ranked_boards"):
+        bgbot_cpp.make_scenario(b, 3, 1, [b], [0.0, 0.1])
+
+    for d1, d2 in ((0, 1), (1, 0), (7, 2), (2, 7), (-1, 3)):
+        with pytest.raises(ValueError, match="dice"):
+            ss.add(b, d1, d2, [b], [0.0])
+        with pytest.raises(ValueError, match="dice"):
+            bgbot_cpp.make_scenario(b, d1, d2, [b], [0.0])
+
+
+def test_score_benchmark_pr_rejects_non_positive_max_moves():
+    """Issue #153: score_benchmark_pr rejects filter.max_moves < 1."""
+    base = _load_base()
+    with pytest.raises(ValueError, match="max_moves"):
+        bgbot_cpp.score_benchmark_pr_strategy([], base, base, filter_max_moves=0)
+    with pytest.raises(ValueError, match="max_moves"):
+        bgbot_cpp.score_benchmark_pr_strategy([], base, base, filter_max_moves=-1)
+
+
+def test_td_train_zero_benchmark_interval_does_not_divide_by_zero(tmp_path):
+    """Issue #153: benchmark_interval=0 must not trigger % 0 UB."""
+    res = bgbot_cpp.td_train(
+        n_games=1,
+        alpha=0.1,
+        n_hidden=4,
+        eps=0.1,
+        seed=42,
+        benchmark_interval=0,
+        model_name="td_zero_interval",
+        models_dir=str(tmp_path),
+    )
+    assert res.games_played == 1
+
+

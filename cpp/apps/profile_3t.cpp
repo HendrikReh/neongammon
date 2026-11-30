@@ -117,8 +117,7 @@ int main(int argc, char* argv[]) {
         auto t0 = Clock::now();
         for (int i = 0; i < 100; ++i) {
             std::vector<double> eq(candidates.size());
-            auto gps = dynamic_cast<GamePlanStrategy*>(base.get());
-            gps->batch_evaluate_candidates_equity(candidates, flipped, eq.data());
+            base->batch_evaluate_candidates_equity(candidates, flipped, eq.data());
         }
         auto t1 = Clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();

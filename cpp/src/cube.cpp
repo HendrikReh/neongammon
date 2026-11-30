@@ -168,7 +168,8 @@ void get_match_points(
     float rG0, float rBG0,        // gammon/bg ratios for player's wins
     float rG1, float rBG1,        // gammon/bg ratios for player's losses
     float& player_cp,             // out: player's cash point
-    float& opp_cp)                // out: opponent's cash point
+    float& opp_cp,                // out: opponent's cash point
+    int max_cube_value)           // 0 = unlimited, >0 = structural cap
 {
     validate_met_away_scores(away1, away2);
     validate_cube_value(cv);
@@ -181,9 +182,11 @@ void get_match_points(
     float arBG[2] = {rBG0, rBG1};
 
     // Find the dead cube level: highest cube where both can survive a recube
+    // without exceeding max_cube_value (when capped).
     int nDead = cv;
     int nMax = 0;
-    while (idx0 >= 2 * nDead && idx1 >= 2 * nDead) {
+    while (idx0 >= 2 * nDead && idx1 >= 2 * nDead &&
+           (max_cube_value <= 0 || 2 * nDead < max_cube_value)) {
         nMax++;
         nDead *= 2;
     }
@@ -194,12 +197,19 @@ void get_match_points(
 
     for (int nCubeValue = nDead, n = nMax; nCubeValue >= cv;
          nCubeValue >>= 1, n--) {
-        // Auto-redouble primes at this cube level (0-indexed comparisons)
+        // Auto-redouble primes at this cube level (0-indexed comparisons).
+        // Auto-redouble raises the effective cube to dp = 2 * prime = 4 * nCubeValue,
+        // so suppress it when 4 * nCubeValue would exceed max_cube_value.
+        const bool can_auto_redouble =
+            (max_cube_value <= 0 || nCubeValue <= max_cube_value / 4);
         int prime[2];
-        prime[0] = (idx0 < 2*nCubeValue && idx1 >= 2*nCubeValue)
+        prime[0] = (can_auto_redouble && idx0 < 2*nCubeValue && idx1 >= 2*nCubeValue)
                    ? 2*nCubeValue : nCubeValue;
-        prime[1] = (idx1 < 2*nCubeValue && idx0 >= 2*nCubeValue)
+        prime[1] = (can_auto_redouble && idx1 < 2*nCubeValue && idx0 >= 2*nCubeValue)
                    ? 2*nCubeValue : nCubeValue;
+
+        const bool capped_dead =
+            (max_cube_value > 0 && nCubeValue >= max_cube_value / 2);
 
         for (int k = 0; k < 2; k++) {
             // k=0: player doubles, k=1: opponent doubles
@@ -211,7 +221,7 @@ void get_match_points(
             float gW = arG[k], bgW = arBG[k];       // doubler's wins
             float gL = arG[1-k], bgL = arBG[1-k];   // doubler's losses
 
-            if (id < 2*nCubeValue || it < 2*nCubeValue) {
+            if (capped_dead || id < 2*nCubeValue || it < 2*nCubeValue) {
                 // Dead cube: at least one player can't survive a recube.
                 // Use doubler's own prime for BOTH DTW and DTL.
                 // The effective cube after DT (with possible auto-redouble) is
@@ -323,7 +333,7 @@ static float cl2cf_match_live(
     // Compute live-cube cash points using recursive algorithm (GNUbg GetPoints).
     float player_cp, opp_cp;
     get_match_points(away1, away2, cv, craw, rG0, rBG0, rG1, rBG1,
-                     player_cp, opp_cp);
+                     player_cp, opp_cp, cube.max_cube_value);
 
     float opp_tg = 1.0f - opp_cp;   // Below this P(win), opponent is too good
     float player_tg = player_cp;    // Above this P(win), player is too good
@@ -507,7 +517,7 @@ float resolve_cube_x(
     int opponent_pips)
 {
     if (cube.cube_x_override >= 0.0f) return cube.cube_x_override;
-    if (!is_race_pos && cube.contact_x >= 0.0f)
+    if (cube.is_money() && !is_race_pos && cube.contact_x >= 0.0f)
         return contact_cube_x(cube, player_pips, opponent_pips);
     return cube_efficiency(probs, is_race_pos, player_pips, opponent_pips);
 }

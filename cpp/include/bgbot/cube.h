@@ -335,7 +335,8 @@ void get_match_points(
     float rG0, float rBG0,        // gammon/bg ratios for player's wins
     float rG1, float rBG1,        // gammon/bg ratios for player's losses
     float& player_cp,             // out: player's cash point
-    float& opp_cp);               // out: opponent's cash point
+    float& opp_cp,                // out: opponent's cash point
+    int max_cube_value = 0);      // 0 = unlimited, >0 = structural cap
 
 // Cubeless-to-cubeful for match play (returns MWC).
 // Uses Janowski interpolation in MWC space with MET-based anchor points.

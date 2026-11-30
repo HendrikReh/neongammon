@@ -34,36 +34,13 @@ namespace bgbot {
 
 // ======================== Utility ========================
 
-// Fast sigmoid via lookup table with linear interpolation.
-// Covers [-8, 8] with 4096 entries (512 per unit). Outside this range,
-// sigmoid saturates to 0 or 1 (sigmoid(±8) ≈ 0.9997/0.0003).
-// Max error with linear interpolation: < 1e-5 (negligible for play quality).
-// Speed: ~3-5 cycles vs ~75 cycles for std::exp.
-static constexpr int SIGMOID_TABLE_SIZE = 4096;
-static constexpr float SIGMOID_RANGE = 8.0f;
-static constexpr float SIGMOID_SCALE = SIGMOID_TABLE_SIZE / (2.0f * SIGMOID_RANGE);
-static constexpr float SIGMOID_OFFSET = SIGMOID_RANGE;  // maps [-8,8] to [0, TABLE_SIZE]
-
-struct SigmoidTable {
-    float table[SIGMOID_TABLE_SIZE + 1];  // +1 for interpolation at upper bound
-
-    SigmoidTable() {
-        for (int i = 0; i <= SIGMOID_TABLE_SIZE; ++i) {
-            float x = (static_cast<float>(i) / SIGMOID_SCALE) - SIGMOID_OFFSET;
-            table[i] = 1.0f / (1.0f + std::exp(-x));
-        }
-    }
-};
-
-static const SigmoidTable sigmoid_lut;
-
-static inline float fast_sigmoid(float x) {
-    if (x >= SIGMOID_RANGE) return 1.0f;
-    if (!(x > -SIGMOID_RANGE)) return 0.0f;  // also guards NaN against static_cast<int> UB
-    float idx_f = (x + SIGMOID_OFFSET) * SIGMOID_SCALE;
-    int idx = static_cast<int>(idx_f);
-    float frac = idx_f - static_cast<float>(idx);
-    return sigmoid_lut.table[idx] + frac * (sigmoid_lut.table[idx + 1] - sigmoid_lut.table[idx]);
+// Exact scalar sigmoid without ±8 LUT clamping.
+// Clamps only at ±88 (float32 exp overflow/underflow boundary) and maps NaN to 0.
+static inline float exact_sigmoid(float x) {
+    if (!(x == x)) return 0.0f;  // NaN guard -> finite output in [0, 1]
+    if (x >= 88.0f) return 1.0f;
+    if (x <= -88.0f) return 0.0f;
+    return 1.0f / (1.0f + std::exp(-x));
 }
 
 // ======================== AVX2 Vectorized Sigmoid ========================
@@ -172,77 +149,6 @@ static inline void sigmoid_inplace_neon(float* v, size_t n) {
 }
 #endif
 
-// SIMD dot product: compute sum of a[i]*b[i] for i=0..n-1
-// Both a and b must be at least n floats. No alignment required.
-__attribute__((always_inline)) inline
-float simd_dot(const float* __restrict a, const float* __restrict b, int n) {
-#if defined(BGBOT_USE_AVX2)
-    __m256 sum0 = _mm256_setzero_ps();
-    __m256 sum1 = _mm256_setzero_ps();
-
-    int i = 0;
-    // Process 16 floats per iteration (2 x 8-wide FMA)
-    for (; i + 15 < n; i += 16) {
-        sum0 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i), sum0);
-        sum1 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i + 8), _mm256_loadu_ps(b + i + 8), sum1);
-    }
-    sum0 = _mm256_add_ps(sum0, sum1);
-    // Process remaining 8-wide chunks
-    for (; i + 7 < n; i += 8) {
-        sum0 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i), sum0);
-    }
-
-    // Horizontal reduction: sum all 8 lanes
-    __m128 hi = _mm256_extractf128_ps(sum0, 1);
-    __m128 lo = _mm256_castps256_ps128(sum0);
-    __m128 s = _mm_add_ps(lo, hi);
-    s = _mm_hadd_ps(s, s);
-    s = _mm_hadd_ps(s, s);
-    float dot = _mm_cvtss_f32(s);
-
-    // Handle remaining elements (< 8)
-    for (; i < n; ++i) {
-        dot += a[i] * b[i];
-    }
-    return dot;
-#elif defined(BGBOT_USE_NEON)
-    float32x4_t sum0 = vdupq_n_f32(0.0f);
-    float32x4_t sum1 = vdupq_n_f32(0.0f);
-
-    int i = 0;
-    // Process 8 floats per iteration (2 x 4-wide FMA)
-    for (; i + 7 < n; i += 8) {
-        sum0 = vfmaq_f32(sum0, vld1q_f32(a + i),     vld1q_f32(b + i));
-        sum1 = vfmaq_f32(sum1, vld1q_f32(a + i + 4), vld1q_f32(b + i + 4));
-    }
-    sum0 = vaddq_f32(sum0, sum1);
-    // Process remaining 4-wide chunk
-    for (; i + 3 < n; i += 4) {
-        sum0 = vfmaq_f32(sum0, vld1q_f32(a + i), vld1q_f32(b + i));
-    }
-
-    // Horizontal reduction: sum all 4 lanes
-    float dot = vaddvq_f32(sum0);
-
-    // Handle remaining elements (< 4)
-    for (; i < n; ++i) {
-        dot += a[i] * b[i];
-    }
-    return dot;
-#else
-    // Scalar fallback
-    float dot = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        dot += a[i] * b[i];
-    }
-    return dot;
-#endif
-}
-
-// Keep old name as alias for compatibility within this file
-#define avx2_dot simd_dot
-
-
 #if defined(BGBOT_USE_NEON)
 static inline std::array<float, NN_OUTPUTS> output_layer_neon(
     const float* hiddens, const float* output_weights, int nh)
@@ -281,8 +187,8 @@ static inline std::array<float, NN_OUTPUTS> output_layer_neon(
         o3 += w3[h] * z;
         o4 += w4[h] * z;
     }
-    return {fast_sigmoid(o0), fast_sigmoid(o1), fast_sigmoid(o2),
-            fast_sigmoid(o3), fast_sigmoid(o4)};
+    return {exact_sigmoid(o0), exact_sigmoid(o1), exact_sigmoid(o2),
+            exact_sigmoid(o3), exact_sigmoid(o4)};
 }
 #endif
 
@@ -484,7 +390,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
         h = nh;
 #endif
         for (; h < nh; ++h) {
-            hiddens[h] = fast_sigmoid(hiddens[h]);
+            hiddens[h] = exact_sigmoid(hiddens[h]);
         }
     }
 
@@ -555,11 +461,11 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
     }
 #endif
 
-    outputs[0] = fast_sigmoid(o0);
-    outputs[1] = fast_sigmoid(o1);
-    outputs[2] = fast_sigmoid(o2);
-    outputs[3] = fast_sigmoid(o3);
-    outputs[4] = fast_sigmoid(o4);
+    outputs[0] = exact_sigmoid(o0);
+    outputs[1] = exact_sigmoid(o1);
+    outputs[2] = exact_sigmoid(o2);
+    outputs[3] = exact_sigmoid(o3);
+    outputs[4] = exact_sigmoid(o4);
 
     return outputs;
 #endif
@@ -744,7 +650,7 @@ void NeuralNetwork::forward_batch(
             h = nh;
 #endif
             for (; h < nh; ++h) {
-                hiddens[h] = fast_sigmoid(hiddens[h]);
+                hiddens[h] = exact_sigmoid(hiddens[h]);
             }
         }
 
@@ -813,11 +719,11 @@ void NeuralNetwork::forward_batch(
             o4 += w4[h] * z;
         }
 #endif
-        outputs[0] = fast_sigmoid(o0);
-        outputs[1] = fast_sigmoid(o1);
-        outputs[2] = fast_sigmoid(o2);
-        outputs[3] = fast_sigmoid(o3);
-        outputs[4] = fast_sigmoid(o4);
+        outputs[0] = exact_sigmoid(o0);
+        outputs[1] = exact_sigmoid(o1);
+        outputs[2] = exact_sigmoid(o2);
+        outputs[3] = exact_sigmoid(o3);
+        outputs[4] = exact_sigmoid(o4);
 #endif
     }
 }
@@ -885,7 +791,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
         h = nh;
 #endif
         for (; h < nh; ++h) {
-            hiddens[h] = fast_sigmoid(saved_base[h]);
+            hiddens[h] = exact_sigmoid(saved_base[h]);
         }
     }
 
@@ -954,11 +860,11 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
         o4 += w4[h] * z;
     }
 #endif
-    outputs[0] = fast_sigmoid(o0);
-    outputs[1] = fast_sigmoid(o1);
-    outputs[2] = fast_sigmoid(o2);
-    outputs[3] = fast_sigmoid(o3);
-    outputs[4] = fast_sigmoid(o4);
+    outputs[0] = exact_sigmoid(o0);
+    outputs[1] = exact_sigmoid(o1);
+    outputs[2] = exact_sigmoid(o2);
+    outputs[3] = exact_sigmoid(o3);
+    outputs[4] = exact_sigmoid(o4);
     return outputs;
 #endif
 }
@@ -1173,7 +1079,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
         h = nh;
 #endif
         for (; h < nh; ++h) {
-            hiddens[h] = fast_sigmoid(hiddens[h]);
+            hiddens[h] = exact_sigmoid(hiddens[h]);
         }
     }
 
@@ -1242,11 +1148,11 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
         o4 += w4[h] * z;
     }
 #endif
-    outputs[0] = fast_sigmoid(o0);
-    outputs[1] = fast_sigmoid(o1);
-    outputs[2] = fast_sigmoid(o2);
-    outputs[3] = fast_sigmoid(o3);
-    outputs[4] = fast_sigmoid(o4);
+    outputs[0] = exact_sigmoid(o0);
+    outputs[1] = exact_sigmoid(o1);
+    outputs[2] = exact_sigmoid(o2);
+    outputs[3] = exact_sigmoid(o3);
+    outputs[4] = exact_sigmoid(o4);
     return outputs;
 #endif
 }
@@ -1269,12 +1175,24 @@ void NeuralNetwork::forward_group(const float* inputs, int count,
     const int nh = n_hidden_;
     const int ni = n_inputs_;
 
+    // Gate Accelerate SME/AMX GEMM at count >= 4; for tiny batches (m = 2, 3),
+    // NEON delta evaluation avoids streaming-mode entry/exit overhead.
+    if (count < 4) {
+        thread_local std::vector<float> saved_base, saved_inputs;
+        if (static_cast<int>(saved_base.size()) < nh) saved_base.resize(nh);
+        if (static_cast<int>(saved_inputs.size()) < ni) saved_inputs.resize(ni);
+        outputs[0] = forward_save_base(inputs, saved_base.data(), saved_inputs.data());
+        for (int b = 1; b < count; ++b) {
+            outputs[b] = forward_from_base(inputs + static_cast<size_t>(b) * ni,
+                                           saved_base.data(), saved_inputs.data());
+        }
+        return;
+    }
+
     ensure_transposed_weights();
 
     thread_local std::vector<float> hidden;
-    thread_local std::vector<float> out;
     hidden.resize(static_cast<size_t>(count) * nh);
-    out.resize(static_cast<size_t>(count) * NN_OUTPUTS);
 
     // Hidden layer: seed every row with the biases, then accumulate X · W_hᵀ
     // (hidden_weights_T_ is W_hᵀ, [ni x nh] row-major).
@@ -1289,23 +1207,11 @@ void NeuralNetwork::forward_group(const float* inputs, int count,
                 1.0f, hidden.data(), nh);
     sigmoid_inplace_neon(hidden.data(), hidden.size());
 
-    // Output layer: output_weights_ is [NN_OUTPUTS x (nh+1)] row-major with the
-    // bias in the last column, so it is W_o with leading dimension nh+1.
-    const int hid_stride = nh + 1;
+    // Output layer (N = 5): direct NEON dot products avoid a second cblas_sgemm
+    // SME/AMX dispatch for a 5-column matrix and match single-board forward().
     for (int b = 0; b < count; ++b) {
-        for (int o = 0; o < NN_OUTPUTS; ++o) {
-            out[b * NN_OUTPUTS + o] = output_weights_[o * hid_stride + nh];
-        }
-    }
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
-                count, NN_OUTPUTS, nh,
-                1.0f, hidden.data(), nh,
-                output_weights_.data(), hid_stride,
-                1.0f, out.data(), NN_OUTPUTS);
-    for (int b = 0; b < count; ++b) {
-        for (int o = 0; o < NN_OUTPUTS; ++o) {
-            outputs[b][o] = fast_sigmoid(out[b * NN_OUTPUTS + o]);
-        }
+        outputs[b] = output_layer_neon(&hidden[static_cast<size_t>(b) * nh],
+                                       output_weights_.data(), nh);
     }
 }
 
@@ -1411,7 +1317,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_gradients(const float*
         for (int i = 0; i < ni; ++i) {
             sum += w[i] * inputs[i];
         }
-        cached_hiddens_[h] = fast_sigmoid(sum);
+        cached_hiddens_[h] = exact_sigmoid(sum);
     }
     cached_hiddens_[nh] = 1.0f;
 
@@ -1421,7 +1327,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_gradients(const float*
         for (int h = 0; h < nh; ++h) {
             sum += w[h] * cached_hiddens_[h];
         }
-        cached_outputs_[o] = fast_sigmoid(sum);
+        cached_outputs_[o] = exact_sigmoid(sum);
     }
 
     for (int o = 0; o < NN_OUTPUTS; ++o) {

@@ -295,3 +295,23 @@ def test_match_play_move1_double_invalidates_move1_cache(weights):
     )
     assert res_mt["equity_nd"] == pytest.approx(res_1t["equity_nd"], abs=1e-5)
     assert res_mt["equity_dt"] == pytest.approx(res_1t["equity_dt"], abs=1e-5)
+
+
+def test_cubeful_equity_nply_ignores_contact_x_in_match_play(weights):
+    """Issue #152: resolve_cube_x must enforce cube.is_money(), so match-play
+    cubeful_equity_nply with contact_x=0.95 equals contact_x=-1.0 bit-for-bit."""
+    base = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+    )
+    eq_default = bgbot_cpp.cubeful_equity_nply(
+        CONTACT, bgbot_cpp.CubeOwner.CENTERED, base, n_plies=2,
+        cube_value=1, away1=7, away2=7, is_crawford=False,
+        contact_x=-1.0,
+    )
+    eq_with_cx = bgbot_cpp.cubeful_equity_nply(
+        CONTACT, bgbot_cpp.CubeOwner.CENTERED, base, n_plies=2,
+        cube_value=1, away1=7, away2=7, is_crawford=False,
+        contact_x=0.95, contact_x_pip_slope=0.002,
+    )
+    assert eq_with_cx == eq_default
+

@@ -72,7 +72,8 @@ struct RolloutStrategy::VarianceReductionCache {
     using Probabilities = std::array<std::array<float, NUM_OUTPUTS>, Move0Cache::N_ROLLS>;
     using Picks = std::array<int, Move0Cache::N_ROLLS>;
 
-    struct Entry {
+    struct alignas(kCacheLineSize) Entry {
+        std::atomic<uint8_t> state{0};
         Board board;
         std::array<CubeInfo, 4> cubes;
         int cube_count;
@@ -80,11 +81,12 @@ struct RolloutStrategy::VarianceReductionCache {
         Probabilities probabilities;
         Picks picks;
     };
-    std::array<std::atomic<uint8_t>, capacity> state;
+    static_assert(alignof(Entry) == kCacheLineSize,
+                  "VarianceReductionCache::Entry must be cache-line aligned");
     std::array<Entry, capacity> entries;
 
     VarianceReductionCache() {
-        for (auto& slot : state) slot.store(0, std::memory_order_relaxed);
+        for (auto& entry : entries) entry.state.store(0, std::memory_order_relaxed);
     }
 
     static size_t slot_for(const Board& board) {
@@ -103,8 +105,8 @@ struct RolloutStrategy::VarianceReductionCache {
 
     const Entry* lookup(size_t slot, const Board& board, const CubeInfo* cubes,
                         int cube_count, float cube_x) const {
-        if (state[slot].load(std::memory_order_acquire) != 2) return nullptr;
         const Entry& entry = entries[slot];
+        if (entry.state.load(std::memory_order_acquire) != 2) return nullptr;
         if (entry.board != board || entry.cube_count != cube_count || entry.cube_x != cube_x)
             return nullptr;
         for (int b = 0; b < cube_count; ++b) {
@@ -117,16 +119,16 @@ struct RolloutStrategy::VarianceReductionCache {
                  float cube_x, const Probabilities& probabilities, const Picks& picks) {
         // Every slot has a single writer; a concurrent fill or a collision
         // leaves the original evaluation intact. Published data is immutable.
-        uint8_t empty = 0;
-        if (!state[slot].compare_exchange_strong(empty, 1, std::memory_order_relaxed)) return;
         Entry& entry = entries[slot];
+        uint8_t empty = 0;
+        if (!entry.state.compare_exchange_strong(empty, 1, std::memory_order_relaxed)) return;
         entry.board = board;
         entry.cube_count = cube_count;
         for (int b = 0; b < cube_count; ++b) entry.cubes[b] = cubes[b];
         entry.cube_x = cube_x;
         entry.probabilities = probabilities;
         entry.picks = picks;
-        state[slot].store(2, std::memory_order_release);
+        entry.state.store(2, std::memory_order_release);
     }
 };
 

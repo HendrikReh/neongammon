@@ -129,16 +129,8 @@ void bind_core(py::module_& m) {
                                int die1, int die2,
                                const std::vector<std::vector<int>>& ranked_boards,
                                const std::vector<double>& ranked_errors) {
-        BenchmarkScenario s;
-        s.start_board = list_to_board(start_board);
-        s.die1 = die1;
-        s.die2 = die2;
-        s.ranked_boards.reserve(ranked_boards.size());
-        for (const auto& rb : ranked_boards) {
-            s.ranked_boards.push_back(list_to_board(rb));
-        }
-        s.ranked_errors = ranked_errors;
-        return s;
+        return make_validated_scenario(
+            start_board, die1, die2, ranked_boards, ranked_errors);
     }, "Create a BenchmarkScenario from Python data");
 
     // --- BenchmarkResult ---

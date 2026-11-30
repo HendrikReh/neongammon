@@ -110,3 +110,36 @@ def test_valid_power_of_two_cube_values_accepted():
         ci.cube_value = cv
         cd = bgbot_cpp.cube_decision_1ply(probs, cv, owner, 0.68)
         assert cd.equity_nd == pytest.approx(cd.equity_nd)
+
+
+def test_match_live_cash_points_and_cl2cf_honor_max_cube_value():
+    """Issue #152: get_match_points must honor max_cube_value (dead-2-cube at 7a/7a)."""
+    cp_unlim, ocp_unlim = bgbot_cpp.match_live_cash_points(
+        7, 7, 1, False, 0.2, 0.01, 0.2, 0.01, max_cube_value=0,
+    )
+    cp_cap2, ocp_cap2 = bgbot_cpp.match_live_cash_points(
+        7, 7, 1, False, 0.2, 0.01, 0.2, 0.01, max_cube_value=2,
+    )
+    assert abs(cp_cap2 - cp_unlim) > 1e-3
+    assert cp_cap2 == pytest.approx(ocp_cap2, abs=1e-6)
+
+    probs = [0.65, 0.13, 0.0065, 0.07, 0.0035]
+    eq_unlim = bgbot_cpp.cl2cf(
+        probs, 1, bgbot_cpp.CubeOwner.CENTERED, 0.68,
+        away1=7, away2=7, is_crawford=False, jacoby=False, max_cube_value=0,
+    )
+    eq_cap2 = bgbot_cpp.cl2cf(
+        probs, 1, bgbot_cpp.CubeOwner.CENTERED, 0.68,
+        away1=7, away2=7, is_crawford=False, jacoby=False, max_cube_value=2,
+    )
+    assert abs(eq_cap2 - eq_unlim) > 1e-3
+
+    # Auto-redouble suppression: at 2a/5a cv=1, max_cube_value=2 blocks auto-redouble to 4.
+    cp_2a5a_unlim, _ = bgbot_cpp.match_live_cash_points(
+        2, 5, 1, False, 0.2, 0.0, 0.2, 0.0, max_cube_value=0,
+    )
+    cp_2a5a_cap2, _ = bgbot_cpp.match_live_cash_points(
+        2, 5, 1, False, 0.2, 0.0, 0.2, 0.0, max_cube_value=2,
+    )
+    assert abs(cp_2a5a_cap2 - cp_2a5a_unlim) > 1e-3
+

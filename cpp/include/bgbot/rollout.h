@@ -388,8 +388,8 @@ private:
     // be claimed on demand by a trial using compare_exchange.
     struct Move0Cache {
         static constexpr int N_ROLLS = 21;
-        std::atomic<int> state[N_ROLLS];  // 0=empty, 1=computing, 2=ready
-        Board chosen[N_ROLLS];            // The best post-move board for each roll
+        AlignedAtomic<int> state[N_ROLLS];  // 0=empty, 1=computing, 2=ready
+        Board chosen[N_ROLLS];              // The best post-move board for each roll
 
         Move0Cache() {
             for (int i = 0; i < N_ROLLS; ++i)
@@ -415,7 +415,7 @@ private:
             std::array<Board, Move0Cache::N_ROLLS> chosen = {};
         };
 
-        std::atomic<int> state[Move0Cache::N_ROLLS];  // 0=empty, 1=computing, 2=ready
+        AlignedAtomic<int> state[Move0Cache::N_ROLLS];  // 0=empty, 1=computing, 2=ready
         std::array<Entry, Move0Cache::N_ROLLS> entries = {};
 
         // Per-first-roll cube-decision cache. At half-move 1 the board (one
@@ -423,7 +423,7 @@ private:
         // all trials, so the escalated N-ply cube decisions can be computed
         // once per first roll instead of once per trial. cd_fp stores each
         // branch's cube fingerprint for defensive validation.
-        std::atomic<int> cd_state[Move0Cache::N_ROLLS];  // 0=empty,1=computing,2=ready
+        AlignedAtomic<int> cd_state[Move0Cache::N_ROLLS];  // 0=empty,1=computing,2=ready
         uint8_t cd_mask[Move0Cache::N_ROLLS] = {};       // bit b: cd[r][b] valid
         uint64_t cd_fp[Move0Cache::N_ROLLS][2] = {};
         CubeDecision cd[Move0Cache::N_ROLLS][2] = {};
