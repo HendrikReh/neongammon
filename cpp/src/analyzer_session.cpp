@@ -142,8 +142,8 @@ static std::vector<ScoredMove> score_checker_1ply(
     const CubeInfo ci{pos.cube_value, pos.owner, pos.match, -1.0f,
                       money && jacoby, money && beaver,
                       pos.max_cube_value,
-                      money ? contact_x_1ply : -1.0f,
-                      money ? contact_x_pip_slope_1ply : 0.0f};
+                      contact_x_1ply,
+                      contact_x_pip_slope_1ply};
 
     out.reserve(n);
     for (size_t j = 0; j < n; ++j) {

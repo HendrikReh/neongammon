@@ -27,6 +27,16 @@ inline constexpr std::size_t kCacheLineSize = 128;
 inline constexpr std::size_t kCacheLineSize = 64;
 #endif
 
+// Cache-line-aligned atomic wrapper to prevent false sharing across cores
+// (128-byte cache lines on Apple Silicon M-series).
+template<typename T>
+struct alignas(kCacheLineSize) AlignedAtomic : std::atomic<T> {
+    using std::atomic<T>::atomic;
+};
+static_assert(alignof(AlignedAtomic<int>) == kCacheLineSize &&
+              sizeof(AlignedAtomic<int>) == kCacheLineSize,
+              "AlignedAtomic<int> must occupy its own cache line");
+
 // Lock-free shared position cache for cross-thread sharing during rollouts.
 // Multiple threads read/write concurrently using a per-entry state machine:
 // 0=empty, 1=claimed (CAS-protected), 2=computing, 3=ready (safe to read),
@@ -42,13 +52,15 @@ struct SharedPosCache {
     static constexpr int STATE_ABANDONED = 4;
     static constexpr int WAIT_SPINS = 256;
 
-    struct Entry {
+    struct alignas(kCacheLineSize) Entry {
         std::atomic<int> state{STATE_EMPTY};
         std::size_t hash = 0;
         int plies = 0;
         Board board = {};  // verified on lookup to detect hash collisions
         std::array<float, NUM_OUTPUTS> probs = {};
     };
+    static_assert(alignof(Entry) == kCacheLineSize,
+                  "SharedPosCache::Entry must be cache-line aligned");
 
     struct LookupResult {
         const std::array<float, NUM_OUTPUTS>* probs = nullptr;

@@ -3,14 +3,17 @@
 // ASan/UBSan in < 2s).
 #include "bgbot/analyzer_session.h"
 #include "bgbot/bearoff.h"
+#include "bgbot/benchmark.h"
 #include "bgbot/board.h"
 #include "bgbot/cube.h"
 #include "bgbot/encoding.h"
 #include "bgbot/moves.h"
 #include "bgbot/multipy.h"
+#include "bgbot/neongammon_c.h"
 #include "bgbot/neural_net.h"
 #include "bgbot/pubeval.h"
 #include "bgbot/rollout.h"
+#include "bgbot/training.h"
 
 #include <atomic>
 #include <chrono>
@@ -922,6 +925,242 @@ void test_wave2_safety_perf_and_cube_caps() {
     }
 }
 
+void test_p2_wave_152_153_154_155() {
+    auto expect_invalid = [](const std::string& label, auto&& fn) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        require(threw, label + " must throw std::invalid_argument");
+    };
+
+    // --- #152: get_match_points honors max_cube_value ---
+    {
+        float cp_unlim = 0.0f, ocp_unlim = 0.0f;
+        float cp_cap2 = 0.0f, ocp_cap2 = 0.0f;
+        get_match_points(7, 7, 1, false, 0.2f, 0.01f, 0.2f, 0.01f, cp_unlim, ocp_unlim, 0);
+        get_match_points(7, 7, 1, false, 0.2f, 0.01f, 0.2f, 0.01f, cp_cap2, ocp_cap2, 2);
+        require(std::abs(cp_cap2 - cp_unlim) > 1e-3f,
+                "7a/7a max_cube_value=2 cash point must differ from unlimited");
+        // Verify exact dead-2-cube cash point formula: (rDTL - rDP) / (rDTL - rDTW)
+        const float rG = 0.2f, rBG = 0.01f;
+        const float rDP = get_met_after(7, 7, 1, true, false);
+        const float rDTW = (1.0f - rG - rBG) * get_met_after(7, 7, 2, true, false)
+                         + rG * get_met_after(7, 7, 4, true, false)
+                         + rBG * get_met_after(7, 7, 6, true, false);
+        const float rDTL = (1.0f - rG - rBG) * get_met_after(7, 7, 2, false, false)
+                         + rG * get_met_after(7, 7, 4, false, false)
+                         + rBG * get_met_after(7, 7, 6, false, false);
+        const float expected_dead2 = (rDTL - rDP) / (rDTL - rDTW);
+        require(std::abs(cp_cap2 - expected_dead2) < 1e-6f,
+                "7a/7a max_cube_value=2 must match dead-2-cube Janowski cash point");
+        require(std::abs(ocp_cap2 - expected_dead2) < 1e-6f,
+                "7a/7a symmetric max_cube_value=2 opp_cp must match player_cp");
+
+        // Auto-redouble suppression at 2a/5a when max_cube_value=2 (cannot auto-redouble to 4)
+        float cp_2a5a_unlim = 0.0f, ocp_2a5a_unlim = 0.0f;
+        float cp_2a5a_cap2 = 0.0f, ocp_2a5a_cap2 = 0.0f;
+        get_match_points(2, 5, 1, false, 0.2f, 0.0f, 0.2f, 0.0f,
+                         cp_2a5a_unlim, ocp_2a5a_unlim, 0);
+        get_match_points(2, 5, 1, false, 0.2f, 0.0f, 0.2f, 0.0f,
+                         cp_2a5a_cap2, ocp_2a5a_cap2, 2);
+        require(std::abs(cp_2a5a_cap2 - cp_2a5a_unlim) > 1e-3f,
+                "2a/5a max_cube_value=2 must suppress auto-redouble to 4");
+    }
+
+    // --- #152: resolve_cube_x enforces cube.is_money() ---
+    {
+        const Board start = make_starting_board();
+        const std::array<float, NUM_OUTPUTS> probs = {0.55f, 0.15f, 0.01f, 0.12f, 0.01f};
+        CubeInfo match_default{1, CubeOwner::CENTERED, {7, 7, false}, -1.0f, false, false, 0, -1.0f, 0.0f};
+        CubeInfo match_with_cx{1, CubeOwner::CENTERED, {7, 7, false}, -1.0f, false, false, 0, 0.95f, 0.002f};
+        auto [pp, op] = pip_counts(start);
+        require(resolve_cube_x(probs, match_with_cx, false, pp, op) ==
+                resolve_cube_x(probs, match_default, false, pp, op),
+                "resolve_cube_x must ignore contact_x in match play");
+
+        auto pubeval = std::make_shared<PubEval>(PubEval::WeightSource::TESAURO);
+        clear_cubeful_eval_cache();
+        const float eq_default = cubeful_equity_nply(start, match_default, *pubeval, 2, MoveFilters::TINY, 1);
+        clear_cubeful_eval_cache();
+        const float eq_with_cx = cubeful_equity_nply(start, match_with_cx, *pubeval, 2, MoveFilters::TINY, 1);
+        require(eq_with_cx == eq_default,
+                "cubeful_equity_nply in match play with contact_x=0.95 must equal contact_x=-1.0 bit-for-bit");
+    }
+
+    // --- #153: benchmark filter.max_moves and TD training validation ---
+    {
+        auto pubeval = std::make_shared<PubEval>(PubEval::WeightSource::TESAURO);
+        std::vector<PRDecision> decs;
+        MoveFilter bad_filter{0, 0.08};
+        expect_invalid("score_benchmark_pr max_moves=0", [&] {
+            (void)score_benchmark_pr(*pubeval, pubeval.get(), decs, bad_filter, 1);
+        });
+        MoveFilter neg_filter{-2, 0.08};
+        expect_invalid("score_benchmark_pr max_moves=-2", [&] {
+            (void)score_benchmark_pr(*pubeval, pubeval.get(), decs, neg_filter, 1);
+        });
+
+        // TD training with benchmark_interval=0 must not perform % 0 UB.
+        namespace fs = std::filesystem;
+        const fs::path tmp_dir = fs::temp_directory_path() / "ng_p2_td_test";
+        fs::create_directories(tmp_dir);
+        TDTrainConfig td_cfg;
+        td_cfg.n_games = 1;
+        td_cfg.n_hidden = 4;
+        td_cfg.benchmark_interval = 0;
+        td_cfg.model_name = "td_zero_interval";
+        td_cfg.models_dir = tmp_dir.string();
+        const TDTrainResult td_res = td_train(td_cfg);
+        require(td_res.games_played == 1, "td_train with benchmark_interval=0 must complete");
+
+        // td_train_gameplan_pair canonical_map bounds & non-canonical target validation.
+        GamePlanPairTDTrainConfig pair_cfg;
+        pair_cfg.n_games = 0;
+        pair_cfg.benchmark_interval = 0;
+        pair_cfg.models_dir = tmp_dir.string();
+        pair_cfg.model_name = "pair_bad_map";
+        pair_cfg.hidden_sizes.fill(4);
+        pair_cfg.canonical_map[1] = -1;
+        expect_invalid("td_train_gameplan_pair canonical_map=-1", [&] {
+            (void)td_train_gameplan_pair(pair_cfg);
+        });
+        pair_cfg.canonical_map[1] = NUM_PAIR_NNS;
+        expect_invalid("td_train_gameplan_pair canonical_map=NUM_PAIR_NNS", [&] {
+            (void)td_train_gameplan_pair(pair_cfg);
+        });
+        // Chained alias (1 -> 2 -> 3) must be rejected.
+        pair_cfg.canonical_map[1] = 2;
+        pair_cfg.canonical_map[2] = 3;
+        expect_invalid("td_train_gameplan_pair chained canonical_map", [&] {
+            (void)td_train_gameplan_pair(pair_cfg);
+        });
+        // Forward alias (1 -> 2 where 2 is canonical) must succeed via 2-pass allocation.
+        pair_cfg.canonical_map[1] = 2;
+        pair_cfg.canonical_map[2] = 2;
+        const TDTrainResult pair_res = td_train_gameplan_pair(pair_cfg);
+        require(pair_res.games_played == 0,
+                "td_train_gameplan_pair forward alias (canonical > i) must not dereference null");
+        fs::remove_all(tmp_dir);
+    }
+
+    // --- #154: exact output sigmoid (no ±8 LUT snap) & small-batch forward_group ---
+    {
+        NeuralNetwork nn(4, 16, 0.0f, 1);
+        // Set all hidden weights/biases to 0 -> hidden = 0.5, and set output biases
+        // to extreme logits ±10.0f via direct weight save/load or raw construction.
+        // Even simpler: zero weights + non-zero inputs tests exact_sigmoid via output bias.
+        std::vector<float> zero_in(16, 0.0f);
+        namespace fs = std::filesystem;
+        const fs::path wpath = fs::temp_directory_path() / "ng_p2_sigmoid.weights";
+        {
+            std::ofstream out(wpath, std::ios::binary);
+            int32_t magic = 0x42474E4E;  // check format? Use save_weights + mutate!
+            (void)magic;
+        }
+        // Use a random network with large init eps so output logits exceed ±8,
+        // and verify forward vs forward_group(m=2,3,4,8) parity AND no snap to 1.0/0.0.
+        NeuralNetwork nn_big(16, 196, 1.5f, 77);
+        std::vector<float> batch_in(8 * 196, 0.0f);
+        for (int b = 0; b < 8; ++b) {
+            batch_in[b * 196 + b] = 1.0f;
+            batch_in[b * 196 + 20 + b] = 0.5f;
+        }
+        for (int m : {2, 3, 4, 8}) {
+            std::vector<std::array<float, NN_OUTPUTS>> grp(m);
+            nn_big.forward_group(batch_in.data(), m, grp.data());
+            for (int b = 0; b < m; ++b) {
+                const auto ref = nn_big.forward(batch_in.data() + b * 196);
+                for (int o = 0; o < NN_OUTPUTS; ++o) {
+                    require(std::abs(grp[b][o] - ref[o]) <= 1e-6f,
+                            "forward_group(m=" + std::to_string(m) + ") must match forward()");
+                }
+            }
+        }
+        // Exact sigmoid check: save weights, set output[0] bias = +10.0f, output[1] bias = -10.0f.
+        NeuralNetwork nn_ext(1, 4, 0.0f, 1);
+        require(nn_ext.save_weights(wpath.string()), "save_weights must succeed");
+        {
+            // Weight file format: [uint32 n_hidden][uint32 n_inputs][hidden_weights][output_weights]
+            std::fstream f(wpath, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(0, std::ios::end);
+            const auto sz = f.tellp();
+            // Last 5 * (1 + 1) = 10 floats are output_weights_ (row-major [5 x 2], bias at col 1).
+            const std::streamoff out_off = static_cast<std::streamoff>(sz) - static_cast<std::streamoff>(10 * sizeof(float));
+            float ow[10] = {0.0f, 10.0f, 0.0f, -10.0f, 0.0f, 0.0f, 0.0f, 8.5f, 0.0f, -8.5f};
+            f.seekp(out_off);
+            f.write(reinterpret_cast<const char*>(ow), sizeof(ow));
+        }
+        require(nn_ext.load_weights(wpath.string()), "load_weights must succeed");
+        fs::remove(wpath);
+        const float z4[4] = {0, 0, 0, 0};
+        const auto ext_out = nn_ext.forward(z4);
+        const float sig_p10 = 1.0f / (1.0f + std::exp(-10.0f));
+        const float sig_m10 = 1.0f / (1.0f + std::exp(10.0f));
+        require(ext_out[0] < 1.0f && std::abs(ext_out[0] - sig_p10) < 1e-6f,
+                "exact output sigmoid(+10) must not clamp to 1.0");
+        require(ext_out[1] > 0.0f && std::abs(ext_out[1] - sig_m10) < 1e-6f,
+                "exact output sigmoid(-10) must not clamp to 0.0");
+    }
+
+    // --- #155: C-ABI facade smoke test ---
+    {
+        require(neongammon_abi_version() == NEONGAMMON_C_ABI_VERSION,
+                "neongammon_abi_version must match header macro");
+        require(ng_status_string(NG_OK) != nullptr, "ng_status_string(NG_OK) must be non-null");
+        require(ng_engine_create_pubeval(nullptr) == NG_ERR_NULL_ARG,
+                "ng_engine_create_pubeval(nullptr) must return NG_ERR_NULL_ARG");
+
+        ng_engine_t* eng = nullptr;
+        require(ng_engine_create_pubeval(&eng) == NG_OK && eng != nullptr,
+                "ng_engine_create_pubeval must succeed");
+
+        const Board start = make_starting_board();
+        int32_t raw_board[26];
+        for (int i = 0; i < 26; ++i) raw_board[i] = static_cast<int32_t>(start[i]);
+
+        ng_cube_info_t cube{};
+        cube.cube_value = 1;
+        cube.owner = NG_CUBE_CENTERED;
+        cube.away1 = 0;
+        cube.away2 = 0;
+        cube.is_crawford = 0;
+        cube.jacoby = 1;
+        cube.beaver = 1;
+        cube.max_cube_value = 0;
+        cube.contact_x = -1.0f;
+        cube.contact_x_pip_slope = 0.0f;
+
+        ng_eval_result_t eval_res{};
+        require(ng_eval_position(eng, raw_board, &cube, 0, &eval_res) == NG_ERR_INVALID_ARG,
+                "ng_eval_position with plies=0 must return NG_ERR_INVALID_ARG");
+        require(ng_eval_position(eng, raw_board, &cube, 1, &eval_res) == NG_OK,
+                "ng_eval_position(1-ply) must return NG_OK");
+        require(std::isfinite(eval_res.cubeless_equity) && std::isfinite(eval_res.cubeful_equity),
+                "ng_eval_position equities must be finite");
+        for (int i = 0; i < 5; ++i) {
+            require(eval_res.probs[i] >= 0.0f && eval_res.probs[i] <= 1.0f,
+                    "ng_eval_position probs must be in [0, 1]");
+        }
+
+        ng_cube_decision_t cd{};
+        require(ng_cube_decision(eng, raw_board, &cube, 1, &cd) == NG_OK,
+                "ng_cube_decision(1-ply) must return NG_OK");
+        require(std::isfinite(cd.equity_nd) && std::isfinite(cd.equity_dt) &&
+                std::isfinite(cd.equity_dp) && std::isfinite(cd.optimal_equity),
+                "ng_cube_decision equities must be finite");
+
+        cube.cube_value = 3;
+        require(ng_cube_decision(eng, raw_board, &cube, 1, &cd) == NG_ERR_INVALID_ARG,
+                "ng_cube_decision with invalid cube_value=3 must return NG_ERR_INVALID_ARG");
+
+        ng_engine_destroy(eng);
+        ng_engine_destroy(nullptr);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -958,7 +1197,8 @@ int main(int argc, char** argv) {
     test_cube_value_validation();
     test_rollout_seed_max_uint32();
     test_wave2_safety_perf_and_cube_caps();
+    test_p2_wave_152_153_154_155();
 
-    std::cout << "test_native_core: all 13 test groups passed\n";
+    std::cout << "test_native_core: all 14 test groups passed\n";
     return 0;
 }

@@ -7,6 +7,7 @@
 #include "bgbot/neural_net.h"
 #include <thread>
 #include <algorithm>
+#include <stdexcept>
 
 namespace bgbot {
 
@@ -236,10 +237,19 @@ static PRResult score_pr_slice(const Strategy& strategy,
 
         // Generate all legal moves
         possible_boards(dec.board, dec.die1, dec.die2, all_moves);
+        if (all_moves.empty()) {
+            result.n_skipped++;
+            continue;
+        }
 
         Board best_move;
 
         if (base_strategy != nullptr) {
+            if (filter.max_moves < 1) {
+                throw std::invalid_argument(
+                    "MoveFilter.max_moves must be >= 1, got " +
+                    std::to_string(filter.max_moves));
+            }
             // N-ply mode: pre-filter at 1-ply, then score survivors at full depth
 
             // Score all moves at 1-ply
@@ -264,6 +274,9 @@ static PRResult score_pr_slice(const Strategy& strategy,
                 if (best_1ply - me.eq > filter.threshold)
                     break;
                 survivor_indices.push_back(me.idx);
+            }
+            if (survivor_indices.empty()) {
+                survivor_indices.push_back(move_eqs[0].idx);
             }
 
             // Full-depth eval on survivors
@@ -324,6 +337,11 @@ PRResult score_benchmark_pr(const Strategy& strategy,
                             const std::vector<PRDecision>& decisions,
                             const MoveFilter& filter,
                             int n_threads) {
+    if (filter.max_moves < 1) {
+        throw std::invalid_argument(
+            "MoveFilter.max_moves must be >= 1, got " +
+            std::to_string(filter.max_moves));
+    }
     const int n = static_cast<int>(decisions.size());
     if (n == 0) return {};
 

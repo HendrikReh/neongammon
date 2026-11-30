@@ -180,7 +180,7 @@ TDTrainResult run_td_loop(
     std::array<float, EXTENDED_CONTACT_INPUTS> post_buf;
 
     for (int game_idx = 0; game_idx < n_games; ++game_idx) {
-        if (game_idx % benchmark_interval == 0) {
+        if (benchmark_interval > 0 && game_idx % benchmark_interval == 0) {
             double elapsed = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - t_start).count();
             on_checkpoint(game_idx, elapsed, false);
@@ -599,6 +599,21 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
     std::cout << "  Seed:      " << config.seed << std::endl;
     std::cout << std::endl;
 
+    for (int i = 0; i < NUM_PAIR_NNS; ++i) {
+        int canonical = config.canonical_map[i];
+        if (canonical < 0 || canonical >= NUM_PAIR_NNS) {
+            throw std::invalid_argument(
+                "canonical_map[" + std::to_string(i) + "] out of range: " +
+                std::to_string(canonical) + " (must be in [0, " +
+                std::to_string(NUM_PAIR_NNS - 1) + "])");
+        }
+        if (config.canonical_map[canonical] != canonical) {
+            throw std::invalid_argument(
+                "canonical_map[" + std::to_string(i) + "] -> " +
+                std::to_string(canonical) + " must reference a canonical entry");
+        }
+    }
+
     bool has_sharing = false;
     for (int i = 0; i < NUM_PAIR_NNS; ++i) {
         if (config.canonical_map[i] != i) { has_sharing = true; break; }
@@ -614,13 +629,18 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
     }
 
     std::array<std::shared_ptr<NeuralNetwork>, NUM_PAIR_NNS> nns;
+    // Pass 1: allocate all canonical networks.
     for (int i = 0; i < NUM_PAIR_NNS; ++i) {
-        int canonical = config.canonical_map[i];
-        if (canonical == i) {
+        if (config.canonical_map[i] == i) {
             int n_inp = (i == 0) ? TESAURO_INPUTS : EXTENDED_CONTACT_INPUTS;
             nns[i] = std::make_shared<NeuralNetwork>(
                 config.hidden_sizes[i], n_inp, config.weight_init_eps, config.seed + i);
-        } else {
+        }
+    }
+    // Pass 2: alias non-canonical entries to their already-allocated canonical NN.
+    for (int i = 0; i < NUM_PAIR_NNS; ++i) {
+        int canonical = config.canonical_map[i];
+        if (canonical != i) {
             nns[i] = nns[canonical];
         }
     }

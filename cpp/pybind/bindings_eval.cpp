@@ -342,8 +342,8 @@ py::list batch_evaluate_positions_impl(
             auto [_pp, _op] = pip_counts(inp.board);
             CubeInfo ci{inp.cube_value, inp.owner, inp.match, -1.0f,
                         money && jacoby, money && beaver,
-                        inp.max_cube_value, money ? contact_x : -1.0f,
-                        money ? contact_x_pip_slope : 0.0f};
+                        inp.max_cube_value, contact_x,
+                        contact_x_pip_slope};
             float x = resolve_cube_x(out.probs, ci, race, _pp, _op);
             out.cubeful_equity = cl2cf(out.probs, ci, x);
 
@@ -452,8 +452,8 @@ py::list batch_evaluate_post_move_impl(
             auto [_pp, _op] = pip_counts(inp.board);
             CubeInfo ci{inp.cube_value, inp.owner, inp.match, -1.0f,
                         money && jacoby, false,
-                        inp.max_cube_value, money ? contact_x : -1.0f,
-                        money ? contact_x_pip_slope : 0.0f};
+                        inp.max_cube_value, contact_x,
+                        contact_x_pip_slope};
             float x = resolve_cube_x(out.probs, ci, race, _pp, _op);
             out.cubeful_equity = cl2cf(out.probs, ci, x);
         });
@@ -584,15 +584,17 @@ void bind_eval(py::module_& m) {
     // Unified cl2cf: money or match play
     m.def("cl2cf", [](const std::array<float, NUM_OUTPUTS>& probs,
                        int cube_value, CubeOwner owner, float cube_x,
-                       int away1, int away2, bool is_crawford, bool jacoby) {
+                       int away1, int away2, bool is_crawford, bool jacoby,
+                       int max_cube_value) {
         validate_cube_value(cube_value);
         validate_met_away_scores(away1, away2);
-        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, -1.0f, jacoby};
+        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, -1.0f, jacoby,
+                    false, max_cube_value};
         return cl2cf(probs, ci, cube_x);
     }, "Cubeless-to-cubeful conversion (money or match). Returns cubeful equity.",
        py::arg("probs"), py::arg("cube_value"), py::arg("owner"), py::arg("cube_x"),
        py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
-       py::arg("jacoby") = true);
+       py::arg("jacoby") = true, py::arg("max_cube_value") = 0);
 
     // Live-cube cash points for match play (GNUbg GetPoints recursion).
     // Returns (player_cp, opp_cp) each in the respective player's P(win) space.
@@ -600,17 +602,20 @@ void bind_eval(py::module_& m) {
     m.def("match_live_cash_points", [](int away1, int away2, int cube_value,
                                         bool is_crawford,
                                         float rG0, float rBG0,
-                                        float rG1, float rBG1) {
+                                        float rG1, float rBG1,
+                                        int max_cube_value) {
         float player_cp = 0.0f, opp_cp = 0.0f;
         get_match_points(away1, away2, cube_value, is_crawford,
-                         rG0, rBG0, rG1, rBG1, player_cp, opp_cp);
+                         rG0, rBG0, rG1, rBG1, player_cp, opp_cp,
+                         max_cube_value);
         return std::make_tuple(player_cp, opp_cp);
     }, "Live-cube cash points for match play (recursive GetPoints). "
        "Returns (player_cp, opp_cp) in each player's P(win) space.",
        py::arg("away1"), py::arg("away2"), py::arg("cube_value"),
        py::arg("is_crawford") = false,
        py::arg("rG0") = 0.0f, py::arg("rBG0") = 0.0f,
-       py::arg("rG1") = 0.0f, py::arg("rBG1") = 0.0f);
+       py::arg("rG1") = 0.0f, py::arg("rBG1") = 0.0f,
+       py::arg("max_cube_value") = 0);
 
     m.def("contact_cube_x",
           [](float contact_x, float contact_x_pip_slope,

@@ -54,6 +54,34 @@ inline std::vector<int> board_to_list(const Board& b) {
     return std::vector<int>(b.begin(), b.end());
 }
 
+inline BenchmarkScenario make_validated_scenario(
+    const std::vector<int>& start_board,
+    int die1, int die2,
+    const std::vector<std::vector<int>>& ranked_boards,
+    const std::vector<double>& ranked_errors) {
+    if (die1 < 1 || die1 > 6 || die2 < 1 || die2 > 6) {
+        throw std::invalid_argument(
+            "dice must be in [1, 6], got (" + std::to_string(die1) + ", " +
+            std::to_string(die2) + ")");
+    }
+    if (ranked_boards.size() != ranked_errors.size()) {
+        throw std::invalid_argument(
+            "ranked_boards size (" + std::to_string(ranked_boards.size()) +
+            ") must match ranked_errors size (" +
+            std::to_string(ranked_errors.size()) + ")");
+    }
+    BenchmarkScenario s;
+    s.start_board = list_to_board(start_board);
+    s.die1 = die1;
+    s.die2 = die2;
+    s.ranked_boards.reserve(ranked_boards.size());
+    for (const auto& rb : ranked_boards) {
+        s.ranked_boards.push_back(list_to_board(rb));
+    }
+    s.ranked_errors = ranked_errors;
+    return s;
+}
+
 // C++ container for benchmark scenarios — avoids pybind11 vector copy issues
 // with large datasets. Scenarios are built and stored entirely in C++.
 struct ScenarioSet {
@@ -66,16 +94,8 @@ struct ScenarioSet {
              int die1, int die2,
              const std::vector<std::vector<int>>& ranked_boards,
              const std::vector<double>& ranked_errors) {
-        BenchmarkScenario s;
-        s.start_board = list_to_board(start_board);
-        s.die1 = die1;
-        s.die2 = die2;
-        s.ranked_boards.reserve(ranked_boards.size());
-        for (const auto& rb : ranked_boards) {
-            s.ranked_boards.push_back(list_to_board(rb));
-        }
-        s.ranked_errors = ranked_errors;
-        scenarios.push_back(std::move(s));
+        scenarios.push_back(make_validated_scenario(
+            start_board, die1, die2, ranked_boards, ranked_errors));
     }
 };
 

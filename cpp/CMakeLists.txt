@@ -13,7 +13,6 @@ option(BGBOT_BUILD_APPS "Build benchmark/profiler executables" ON)
 option(BGBOT_BUILD_TESTS "Build standalone C++ unit tests" OFF)
 option(BGBOT_ENABLE_SANITIZERS "Enable ASan and UBSan on C++ targets" OFF)
 option(BGBOT_BUILD_EXPERIMENTS "Build experimental benchmark and profiler programs" OFF)
-option(BGBOT_BUILD_MOVE_ARRAY_PROBE "Build the private move generator comparison module" OFF)
 
 # Paths are written relative to this listfile's directory so the file can be
 # either used as the top-level CMakeLists (cmake -S cpp) or include()'d from
@@ -62,9 +61,38 @@ add_library(bgbot_lib STATIC
     ${BGBOT_CPU_ROOT}/src/match_equity.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_strategy.cpp
+    ${BGBOT_CPU_ROOT}/src/neongammon_c.cpp
 )
 target_include_directories(bgbot_lib PUBLIC ${BGBOT_CPU_ROOT}/include)
 target_compile_options(bgbot_lib PRIVATE ${BGBOT_OPT_FLAGS})
+if(NOT BGBOT_BUILD_PYTHON)
+    # Standalone C++ / C-ABI builds disable RTTI across bgbot_lib and its C++ consumers.
+    target_compile_options(bgbot_lib PUBLIC -fno-rtti)
+else()
+    # pybind11 requires RTTI typeinfo for the 6 TUs that own key virtual functions
+    # of bound Strategy subclasses; disable RTTI on all remaining core TUs.
+    set_source_files_properties(
+        ${BGBOT_CPU_ROOT}/src/analyzer_session.cpp
+        ${BGBOT_CPU_ROOT}/src/board.cpp
+        ${BGBOT_CPU_ROOT}/src/moves.cpp
+        ${BGBOT_CPU_ROOT}/src/game.cpp
+        ${BGBOT_CPU_ROOT}/src/benchmark.cpp
+        ${BGBOT_CPU_ROOT}/src/encoding.cpp
+        ${BGBOT_CPU_ROOT}/src/game_plan.cpp
+        ${BGBOT_CPU_ROOT}/src/neural_net_kernels.cpp
+        ${BGBOT_CPU_ROOT}/src/neural_net_io.cpp
+        ${BGBOT_CPU_ROOT}/src/training.cpp
+        ${BGBOT_CPU_ROOT}/src/rollout_dice.cpp
+        ${BGBOT_CPU_ROOT}/src/rollout_cache.cpp
+        ${BGBOT_CPU_ROOT}/src/rollout_trial.cpp
+        ${BGBOT_CPU_ROOT}/src/cube.cpp
+        ${BGBOT_CPU_ROOT}/src/cube_eval.cpp
+        ${BGBOT_CPU_ROOT}/src/match_equity.cpp
+        ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
+        ${BGBOT_CPU_ROOT}/src/neongammon_c.cpp
+        PROPERTIES COMPILE_OPTIONS "-fno-rtti"
+    )
+endif()
 if(BGBOT_ENABLE_SANITIZERS)
     target_compile_options(bgbot_lib PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bgbot_lib PUBLIC -fsanitize=address,undefined)
@@ -136,10 +164,6 @@ if(BGBOT_BUILD_EXPERIMENTS)
     endforeach()
     add_executable(bgbot_pubeval_demo ${BGBOT_CPU_ROOT}/apps/main.cpp)
     target_link_libraries(bgbot_pubeval_demo PRIVATE bgbot_lib)
-endif()
-
-if(BGBOT_BUILD_MOVE_ARRAY_PROBE)
-    add_subdirectory("${BGBOT_CPU_ROOT}/move_array_probe" move_array_probe)
 endif()
 
 if(BGBOT_BUILD_TESTS)

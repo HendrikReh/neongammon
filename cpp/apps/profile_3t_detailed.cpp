@@ -82,10 +82,8 @@ int main(int argc, char* argv[]) {
         auto t0 = Clock::now();
         for (int iter = 0; iter < 100; ++iter) {
             for (int r = 0; r < 21; ++r) {
-                auto gps = dynamic_cast<GamePlanStrategy*>(base.get());
-                int best_idx;
                 std::array<float, 5> best_probs;
-                gps->batch_evaluate_candidates_best_prob(
+                base->batch_evaluate_candidates_best_prob(
                     all_cands[r], test_board, nullptr, &best_probs);
             }
         }
@@ -203,10 +201,9 @@ int main(int argc, char* argv[]) {
 
             // VR mean (21 x 1-ply batch)
             t0 = Clock::now();
-            auto gps = dynamic_cast<GamePlanStrategy*>(base.get());
             for (int r = 0; r < 21; ++r) {
                 std::array<float, 5> best_probs;
-                gps->batch_evaluate_candidates_best_prob(
+                base->batch_evaluate_candidates_best_prob(
                     all_cands[r], cur, nullptr, &best_probs);
             }
             t1 = Clock::now();
