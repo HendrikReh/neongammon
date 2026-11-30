@@ -94,7 +94,8 @@ const RolloutStrategy::Move1Cache::Entry* RolloutStrategy::acquire_move1_entry(
         }
         populate_move1_cache_entry(*move0_cache, move0_roll_idx,
                                    move1_cache->entries[move0_roll_idx],
-                                   sel, n_sel);
+                                   sel, n_sel,
+                                   n_branches > 0 ? &branches[0].cube : nullptr);
     });
     if (st != 2) {
         if (is_cancelled()) throw RolloutCancelled();
@@ -115,6 +116,8 @@ bool RolloutStrategy::run_phase1_cube_check(
 {
     const TrialEvalConfig* cube_cfg = &cube_eval_config_;
     const bool use_cube_1ply = (cube_cfg->ply <= 1 && !cube_cfg->is_rollout());
+    const CubeInfo default_cube{};
+    const CubeInfo& ref_cube = (n_branches > 0) ? branches[0].cube : default_cube;
 
     if (use_cube_1ply) {
         std::array<float, NUM_OUTPUTS> mover_probs;
@@ -125,14 +128,14 @@ bool RolloutStrategy::run_phase1_cube_check(
         } else if (bearoff_db_ && bearoff_db_->is_bearoff(board)) {
             mover_probs = bearoff_db_->lookup_probs(board);
             auto [pp, op] = pip_counts(board);
-            cube_x = cube_efficiency(mover_probs, race, pp, op);
+            cube_x = resolve_cube_x(mover_probs, ref_cube, race, pp, op);
             cube_x_ready = true;
         } else {
             Board opp_board = flip(board);
             auto opp_probs = base_->evaluate_probs(opp_board, opp_board);
             mover_probs = invert_probs(opp_probs);
             auto [pp, op] = pip_counts(board);
-            cube_x = cube_efficiency(mover_probs, race, pp, op);
+            cube_x = resolve_cube_x(mover_probs, ref_cube, race, pp, op);
             cube_x_ready = true;
         }
         clamp_probs_to_board(mover_probs, board);
@@ -154,7 +157,7 @@ bool RolloutStrategy::run_phase1_cube_check(
             } else {
                 std::array<float, NUM_OUTPUTS> dummy_probs{};
                 auto [pp, op] = pip_counts(board);
-                cube_x = cube_efficiency(dummy_probs, race, pp, op);
+                cube_x = resolve_cube_x(dummy_probs, ref_cube, race, pp, op);
             }
             cube_x_ready = true;
         }
@@ -422,8 +425,8 @@ Board RolloutStrategy::run_phase4_select_move(
         } else if (candidates.size() == 1) {
             chosen = candidates[0];
         } else if (do_vr && using_base && !(move_num == 0 && move0_cache) &&
-                   (!base_bearoff_ || std::any_of(candidates.begin(), candidates.end(),
-                       [&](const Board& c) { return !bearoff_db_->is_bearoff(c); }))) {
+                   best_candidate_idx[actual_idx] >= 0 &&
+                   best_candidate_idx[actual_idx] < static_cast<int>(candidates.size())) {
             chosen = candidates[best_candidate_idx[actual_idx]];
         } else if (move0_cache && move_num == 0) {
             const int st = cas_claim_or_wait(move0_cache->state[actual_idx], [&]() {
@@ -498,7 +501,7 @@ Board RolloutStrategy::run_phase4_select_move(
                 best_candidate_idx[actual_idx] < static_cast<int>(candidates.size())) {
                 chosen = candidates[best_candidate_idx[actual_idx]];
             } else {
-                chosen = candidates[base_->best_move_index(candidates, board)];
+                chosen = candidates[current_strat.best_move_index(candidates, board)];
             }
         } else {
             chosen = candidates[current_strat.rollout_cubeless_move(candidates, board)];
@@ -753,8 +756,10 @@ RolloutStrategy::TrialResult RolloutStrategy::run_truncation_phase(
         vr_probs[k] = static_cast<float>(sp_probs[k] - cl_accumulated_luck[k]);
 
     if (!cubeful_done && cube_active) {
+        const CubeInfo default_cube{};
+        const CubeInfo& ref_cube = (n_branches > 0) ? branches[0].cube : default_cube;
         auto [last_pp, last_op] = pip_counts(last_mover_board);
-        float trunc_x = cube_efficiency(last_mover_probs, trunc_race, last_pp, last_op);
+        float trunc_x = resolve_cube_x(last_mover_probs, ref_cube, trunc_race, last_pp, last_op);
         for (int b = 0; b < n_branches; ++b) {
             if (branches[b].finished) continue;
             CubeInfo last_cube = flip_cube_perspective(branches[b].cube);
@@ -859,6 +864,11 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
 
         // Phase 1: Cube check (cubeful only, skip on move 0)
         if (cube_active && move_num > 0) {
+            const int pre_b0_cv = (n_branches > 0) ? branches[0].cube.cube_value : 0;
+            const CubeOwner pre_b0_owner =
+                (n_branches > 0) ? branches[0].cube.owner : CubeOwner::CENTERED;
+            const bool pre_b0_finished = (n_branches > 0) ? branches[0].finished : false;
+
             if (run_phase1_cube_check(board, move_num, move0_roll_idx,
                                       race, is_match, is_sp_turn,
                                       branches, n_branches,
@@ -866,6 +876,14 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
                                       cube_x, cube_x_ready)) {
                 return finalize_all_dp_early_exit(
                     board, is_sp_turn, cl_accumulated_luck, cl_scalar_eq_luck);
+            }
+
+            if (move1_entry && n_branches > 0 && use_cubeful_select &&
+                (move_num < cubeful_late_threshold) &&
+                (branches[0].finished != pre_b0_finished ||
+                 branches[0].cube.cube_value != pre_b0_cv ||
+                 branches[0].cube.owner != pre_b0_owner)) {
+                move1_entry = nullptr;
             }
         }
 
@@ -886,19 +904,22 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
         const bool use_cubeful_select_now =
             use_cubeful_select && (move_num < cubeful_late_threshold);
 
+        const Strategy& effective_base = base_bearoff_ ? *base_bearoff_ : *base_;
         const auto& current_strat =
-            (move_num >= config_.ultra_late_threshold ? *base_
+            (move_num >= config_.ultra_late_threshold ? effective_base
                 : (is_late ? *checker_late_strat_ : *checker_strat_));
-        const bool using_base = (&current_strat == base_.get());
+        const bool using_base = (&current_strat == &effective_base);
         const bool can_reuse_vr_idx = do_vr;
 
         if (cube_active && !cube_x_ready) {
             if (move1_entry) {
                 cube_x = move1_entry->cube_x;
             } else {
+                const CubeInfo default_cube{};
+                const CubeInfo& ref_cube = (n_branches > 0) ? branches[0].cube : default_cube;
                 std::array<float, NUM_OUTPUTS> dummy_probs{};
                 auto [pp, op] = pip_counts(board);
-                cube_x = cube_efficiency(dummy_probs, race, pp, op);
+                cube_x = resolve_cube_x(dummy_probs, ref_cube, race, pp, op);
             }
             cube_x_ready = true;
         }

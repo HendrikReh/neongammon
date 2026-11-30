@@ -171,6 +171,7 @@ void get_match_points(
     float& opp_cp)                // out: opponent's cash point
 {
     validate_met_away_scores(away1, away2);
+    validate_cube_value(cv);
     // 0-indexed away values (GNUbg convention)
     int idx0 = away1 - 1;
     int idx1 = away2 - 1;
@@ -447,6 +448,7 @@ float cl2cf_match(const std::array<float, NUM_OUTPUTS>& probs,
 float cl2cf_raw(const std::array<float, NUM_OUTPUTS>& probs,
                 const CubeInfo& cube, float cube_x)
 {
+    validate_internal_cube_value(cube.cube_value);
     if (cube_is_dead(cube)) {
         return cubeless_value(probs, cube);
     }
@@ -659,6 +661,7 @@ CubeDecision cube_decision_1ply(
     const CubeInfo& cube,
     float cube_x)
 {
+    validate_cube_value(cube.cube_value);
     if (cube_is_dead(cube)) {
         CubeDecision result{};
         if (cube.is_money()) {

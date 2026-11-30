@@ -36,15 +36,29 @@ void RolloutStrategy::clear_internal_caches() const {
 
 void RolloutStrategy::set_bearoff_db(const BearoffDB* db) {
     std::lock_guard<std::recursive_mutex> lock(rollout_mutex_);
+    const auto prev_effective_base = base_bearoff_ ? base_bearoff_ : base_;
     bearoff_db_ = db;
     if (db && db->is_loaded()) {
         base_bearoff_ = std::make_shared<BearoffStrategy>(base_, db);
     } else {
         base_bearoff_ = nullptr;
     }
-    if (checker_strat_) checker_strat_->set_bearoff_db(db);
-    if (checker_late_strat_) checker_late_strat_->set_bearoff_db(db);
-    if (truncation_strat_) truncation_strat_->set_bearoff_db(db);
+    const auto effective_base = base_bearoff_ ? base_bearoff_ : base_;
+    if (checker_strat_ == prev_effective_base) {
+        checker_strat_ = effective_base;
+    } else if (checker_strat_) {
+        checker_strat_->set_bearoff_db(db);
+    }
+    if (checker_late_strat_ == prev_effective_base) {
+        checker_late_strat_ = effective_base;
+    } else if (checker_late_strat_) {
+        checker_late_strat_->set_bearoff_db(db);
+    }
+    if (truncation_strat_ == prev_effective_base) {
+        truncation_strat_ = effective_base;
+    } else if (truncation_strat_) {
+        truncation_strat_->set_bearoff_db(db);
+    }
     if (cube_inner_rollout_) cube_inner_rollout_->set_bearoff_db(db);
 }
 
@@ -339,7 +353,8 @@ std::array<float, NUM_OUTPUTS> RolloutStrategy::best_move_probs_for_candidates(
 
     thread_local std::vector<double> eq_buf;
     eq_buf.resize(candidates.size());
-    base_->batch_evaluate_candidates_equity(candidates, board, eq_buf.data());
+    const Strategy& filter_base = base_bearoff_ ? *base_bearoff_ : *base_;
+    filter_base.batch_evaluate_candidates_equity(candidates, board, eq_buf.data());
 
     double best_1ply = -1e30;
     for (size_t i = 0; i < candidates.size(); ++i) {
@@ -411,8 +426,9 @@ Board RolloutStrategy::select_move0_for_roll(
     int n_select_cubes,
     float cube_x_stamp) const
 {
+    const Strategy& effective_base = base_bearoff_ ? *base_bearoff_ : *base_;
     const auto& current_strat = *checker_strat_;
-    const bool using_base = (&current_strat == base_.get());
+    const bool using_base = (&current_strat == &effective_base);
     const bool cube_aware = (select_cubes != nullptr && n_select_cubes > 0);
 
     TrialMoveScratch<std::vector<Board>> scratch;
@@ -438,7 +454,7 @@ Board RolloutStrategy::select_move0_for_roll(
         return candidates[picks[0]];
     }
     if (using_base) {
-        return candidates[base_->best_move_index(candidates, start_board)];
+        return candidates[effective_base.best_move_index(candidates, start_board)];
     }
     return candidates[current_strat.rollout_cubeless_move(candidates, start_board)];
 }
@@ -452,7 +468,7 @@ void RolloutStrategy::prefill_move0_cache(
     if (cube_aware) {
         std::array<float, NUM_OUTPUTS> dummy{};
         auto [pp, op] = pip_counts(start_board);
-        cube_x_stamp = cube_efficiency(dummy, is_race(start_board), pp, op);
+        cube_x_stamp = resolve_cube_x(dummy, select_cubes[0], is_race(start_board), pp, op);
     }
 
     auto compute_roll = [&](int roll_idx) {
@@ -475,7 +491,8 @@ void RolloutStrategy::prefill_move0_cache(
 
 void RolloutStrategy::populate_move1_cache_entry(
     const Move0Cache& move0_cache, int first_roll_idx, Move1Cache::Entry& entry,
-    const CubeInfo* select_cubes, int n_select_cubes) const
+    const CubeInfo* select_cubes, int n_select_cubes,
+    const CubeInfo* x_cube) const
 {
     const Board& move0_chosen = move0_cache.chosen[first_roll_idx];
     const Board move1_board = flip(move0_chosen);
@@ -498,8 +515,10 @@ void RolloutStrategy::populate_move1_cache_entry(
     }
     clamp_probs_to_board(entry.mover_probs, move1_board);
     {
+        const CubeInfo default_cube{};
+        const CubeInfo& ref_cube = x_cube ? *x_cube : (cube_aware ? m1_cubes[0] : default_cube);
         auto [pp, op] = pip_counts(move1_board);
-        entry.cube_x = cube_efficiency(entry.mover_probs, entry.race, pp, op);
+        entry.cube_x = resolve_cube_x(entry.mover_probs, ref_cube, entry.race, pp, op);
     }
 
     TrialMoveScratch<std::array<std::vector<Board>, 21>> scratch;

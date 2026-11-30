@@ -1280,7 +1280,16 @@ void bind_core(py::module_& m) {
            py::arg("board"), py::arg("player") = 0)
         .def("get_mean_rolls", [](const BearoffDB& self, const std::vector<int>& board_vec,
                                    int player) {
+            if (!self.is_loaded()) {
+                throw std::runtime_error("BearoffDB is not loaded");
+            }
+            if (player != 0 && player != 1) {
+                throw std::invalid_argument("player must be 0 or 1");
+            }
             Board board = list_to_board(board_vec);
+            if (!self.is_bearoff(board)) {
+                throw std::invalid_argument("Board is not a valid bearoff position");
+            }
             unsigned int idx = (player == 0)
                 ? BearoffDB::board_to_player_index(board)
                 : BearoffDB::board_to_opponent_index(board);

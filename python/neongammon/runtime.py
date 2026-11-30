@@ -118,6 +118,7 @@ def runtime_info() -> dict[str, Any]:
         "supports_shared_models": True,
         "supports_cube_decision": True,
         "supports_thread_budget_observer": True,
+        "beaver_se_scaled": True,
     }
 
     try:

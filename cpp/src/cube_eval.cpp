@@ -951,7 +951,7 @@ void eval_roll_node(
             float cube_x = fixed_cube_x;
             if (needs_cube_efficiency) {
                 auto [pp, op] = pip_counts(cand);
-                cube_x = cube_efficiency(cand_probs[c], is_race(cand), pp, op);
+                cube_x = resolve_cube_x(cand_probs[c], primary_cube, is_race(cand), pp, op);
             }
             cf_vals[c] = cl2cf(cand_probs[c], primary_cube, cube_x);
         }
@@ -1322,6 +1322,9 @@ static void cubeful_equity_nply_multi_impl(
             "cubeful_equity_nply_multi: n_cubes (" + std::to_string(n_cubes) +
             ") exceeds EVAL_MAX_CCI (" + std::to_string(EVAL_MAX_CCI) + ")");
     }
+    for (int i = 0; i < n_cubes; ++i) {
+        validate_cube_value(cubes[i].cube_value);
+    }
     const int pinned = root_board ? strategy.root_pin_for(*root_board) : -1;
 
     if (n_plies <= 1) {
@@ -1390,6 +1393,7 @@ std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
     const Board& before, const std::vector<Board>& endpoints, const CubeInfo& cube,
     const Strategy& strategy, int plies, int threads, const std::function<void()>& check_budget)
 {
+    validate_cube_value(cube.cube_value);
     const int count = static_cast<int>(endpoints.size());
     if (count <= 0) return {};
     const bool split_rolls = plies == 4 && count >= 2 && threads >= 8 && threads <= 21;
@@ -1450,6 +1454,9 @@ static void cube_decision_nply_multi_impl(
         throw std::invalid_argument(
             "cube_decision_nply_multi: n_cubes (" + std::to_string(n_cubes) +
             ") exceeds EVAL_MAX_CCI / 2 (" + std::to_string(EVAL_MAX_CCI / 2) + ")");
+    }
+    for (int i = 0; i < n_cubes; ++i) {
+        validate_cube_value(cubes[i].cube_value);
     }
     const int pinned = strategy.root_pin_for(board);  // a cube decision's root is the position itself
 
@@ -1535,14 +1542,15 @@ static void opponent_roll_equities(
         float rDP = is_money ? 1.0f
                              : dp_mwc(nd.match.away1, nd.match.away2,
                                       nd.cube_value, nd.match.is_crawford);
-        if (can_beaver_after_double(nd) && rDT < 0.0f) rDT = 2.0f * rDT;
+        const bool opp_beaver = is_money && can_beaver_after_double(nd) && rDT < 0.0f;
+        if (opp_beaver) rDT = 2.0f * rDT;
         const bool doubles = (rDT >= rND && rDP >= rND);
         if (doubles && rDT > rDP) {
             detail.opponent_dp = true;
             detail.opponent_rolls.clear();
             return;
         }
-        if (doubles) { idx = dt_idx; cv = redouble_cv; }
+        if (doubles) { idx = dt_idx; cv = opp_beaver ? 2 * redouble_cv : redouble_cv; }
     }
     const float scale = static_cast<float>(cv) / static_cast<float>(initial_cv);
     for (int o = 0; o < 21; ++o) {
@@ -1563,6 +1571,7 @@ CubeDecision cube_decision_nply_with_details(
     const Strategy* move_filter, const std::function<void()>& check_budget)
 {
     (void)filter;  // candidate selection inside the tree is single-pick
+    validate_cube_value(cube.cube_value);
     if (n_plies < 2) {
         throw std::invalid_argument("cube_decision_nply_with_details requires n_plies >= 2");
     }
@@ -1601,6 +1610,9 @@ CubeDecision cube_decision_nply_with_details(
     const int cv = cube.cube_value;
     const int a1 = cube.match.away1, a2 = cube.match.away2;
     const bool craw = cube.match.is_crawford;
+    const int dt_mult = (is_money && cd.is_beaver) ? 4 : 2;
+    const int dt_branch_cv = dt_mult * cv;
+    const int dt_redouble_cv = 2 * dt_branch_cv;
 
     details.nd_player_rolls.assign(21, PlayerRollDetail{});
     details.dt_player_rolls.assign(21, PlayerRollDetail{});
@@ -1620,7 +1632,7 @@ CubeDecision cube_decision_nply_with_details(
         }
         if (is_money) {
             nd.cubeful_equity = -rc.cf[0];
-            dt.cubeful_equity = -2.0f * rc.cf[2];
+            dt.cubeful_equity = -static_cast<float>(dt_mult) * rc.cf[2];
         } else {
             nd.cubeful_equity = mwc2eq(1.0f - rc.cf[0], a1, a2, cv, craw);
             dt.cubeful_equity = mwc2eq(1.0f - rc.cf[2], a1, a2, cv, craw);
@@ -1639,7 +1651,7 @@ CubeDecision cube_decision_nply_with_details(
             }
         }
         opponent_roll_equities(nd, opp, 0, 1, cv, 2 * cv, cv, a1, a2, craw, is_money);
-        opponent_roll_equities(dt, opp, 4, 5, 2 * cv, 4 * cv, cv, a1, a2, craw, is_money);
+        opponent_roll_equities(dt, opp, 4, 5, dt_branch_cv, dt_redouble_cv, cv, a1, a2, craw, is_money);
     }
     return cd;
 }

@@ -122,6 +122,10 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     int max_batches,
     double target_se) const
 {
+    validate_cube_value(cube.cube_value);
+    if (!cube.is_money()) {
+        validate_met_away_scores(cube.match.away1, cube.match.away2);
+    }
     std::lock_guard<std::recursive_mutex> instance_lock(rollout_mutex_);
     MultiPlyStrategy::get_cache().clear();
     clear_cubeful_eval_cache();
@@ -201,7 +205,8 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
             for (int i = 0; i < Move0Cache::N_ROLLS; ++i) {
                 if (is_cancelled()) throw RolloutCancelled();
                 populate_move1_cache_entry(move0_cache, i, move1_cache.entries[i],
-                                           select_cubes_ptr, n_select_cubes);
+                                           select_cubes_ptr, n_select_cubes,
+                                           &nd_template.cube);
                 move1_cache.state[i].store(2, std::memory_order_release);
             }
         }
@@ -211,7 +216,7 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     if (select_cubes_ptr) {
         std::array<float, NUM_OUTPUTS> dummy{};
         auto [pp, op] = pip_counts(pre_roll_board);
-        cube_x_stamp = cube_efficiency(dummy, is_race(pre_roll_board), pp, op);
+        cube_x_stamp = resolve_cube_x(dummy, select_cubes_ptr[0], is_race(pre_roll_board), pp, op);
     }
 
     const int report_interval = progress
@@ -292,7 +297,8 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
                             if (uses_move1_cache) {
                                 populate_move1_cache_entry(
                                     move0_cache, r, move1_cache.entries[r],
-                                    select_cubes_ptr, n_select_cubes);
+                                    select_cubes_ptr, n_select_cubes,
+                                    &nd_template.cube);
                                 move1_cache.state[r].store(2, std::memory_order_release);
                             }
                         } catch (...) {
@@ -370,6 +376,10 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
     const CubeInfo& cube,
     RolloutProgressCallback progress) const
 {
+    validate_cube_value(cube.cube_value);
+    if (!cube.is_money()) {
+        validate_met_away_scores(cube.match.away1, cube.match.away2);
+    }
     std::lock_guard<std::recursive_mutex> instance_lock(rollout_mutex_);
 
     {
@@ -417,7 +427,7 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
         if (cd.should_double && !cd.should_take) {
             opt_se = 0.0;
         } else if (cd.should_double) {
-            opt_se = cfr.dt_se;
+            opt_se = cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se;
         } else {
             opt_se = cfr.nd_se;
         }
@@ -440,6 +450,7 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
     CubefulPositionResult result;
     result.cubeful_equity = -static_cast<double>(cd.optimal_equity);
     result.cubeful_se = opt_se;
+    result.is_beaver = cd.is_beaver;
 
     result.cubeless.mean_probs = invert_probs(cfr.cubeless.mean_probs);
     result.cubeless.prob_std_errors[0] = cfr.cubeless.prob_std_errors[0];
@@ -498,7 +509,8 @@ int RolloutStrategy::best_move_index(const std::vector<Board>& candidates,
                                       bool pre_move_is_race) const
 {
     if (candidates.empty()) return 0;
-    return base_->best_move_index(candidates, pre_move_is_race);
+    const Strategy& effective_base = base_bearoff_ ? *base_bearoff_ : *base_;
+    return effective_base.best_move_index(candidates, pre_move_is_race);
 }
 
 int RolloutStrategy::best_move_index(const std::vector<Board>& candidates,
@@ -513,7 +525,8 @@ int RolloutStrategy::best_move_index(const std::vector<Board>& candidates,
     std::vector<double> equities(n);
     double best_1ply = -1e30;
 
-    base_->batch_evaluate_candidates_equity(
+    const Strategy& effective_base = base_bearoff_ ? *base_bearoff_ : *base_;
+    effective_base.batch_evaluate_candidates_equity(
         candidates, pre_move_board, equities.data());
     for (int i = 0; i < n; ++i) {
         if (equities[i] > best_1ply) best_1ply = equities[i];
@@ -581,8 +594,9 @@ void RolloutStrategy::best_move_index_cubeful_multi(
 
     // Shared per-cube 1-ply cubeful filter with deterministic cubeless_equity
     // tie-breaking (matching MultiPlyStrategy::best_move_index_cubeful_multi).
+    const Strategy& effective_base = base_bearoff_ ? *base_bearoff_ : *base_;
     std::vector<int> survivors = filter_candidates_cubeful_1ply(
-        *base_, candidates, pre_move_board, cubes, n_cubes, cube_x,
+        effective_base, candidates, pre_move_board, cubes, n_cubes, cube_x,
         config_.filter.max_moves, config_.filter.threshold);
 
     if (survivors.size() == 1) {

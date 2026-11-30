@@ -67,15 +67,22 @@ def _rollout_eval_candidate(
         raise RolloutCancelled()
 
     probs = list(r["probs"])
+    equity = r["equity"]
+    std_error = r.get("std_error") or 0
+    prob_std_errors = list(r.get("prob_std_errors", [0] * 5))
     if rollout_analyzer._bearoff_db is not None and rollout_analyzer._bearoff_db.is_bearoff(cand_board):
-        probs = rollout_analyzer._bearoff_db.lookup_probs(cand_board, post_move=True)
+        probs = list(rollout_analyzer._bearoff_db.lookup_probs(cand_board, post_move=True))
+        equity = cubeless_equity(probs)
+        prob_std_errors = [0.0] * 5
+        if not use_cubeful:
+            std_error = 0.0
 
     entry = {
         "board": cand_board,
-        "equity": r["equity"],          # cubeless equity
+        "equity": equity,               # cubeless equity
         "probs": probs,
-        "std_error": r.get("std_error") or 0,
-        "prob_std_errors": list(r.get("prob_std_errors", [0] * 5)),
+        "std_error": std_error,
+        "prob_std_errors": prob_std_errors,
         "eval_level": "Rollout",
     }
     if use_cubeful:
@@ -376,5 +383,6 @@ class _RolloutAnalyzer(_CubelessBase):
             pre_roll = self._bearoff_db.lookup_probs(board, post_move=False)
             result["probs"] = pre_roll
             result["cubeless_equity"] = cubeless_equity(pre_roll)
+            result["cubeless_se"] = 0.0
 
         return result

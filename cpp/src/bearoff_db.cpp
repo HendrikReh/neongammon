@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace bgbot {
@@ -53,10 +56,20 @@ float one_roll_gammon_loss(const Board& board) {
 
 unsigned int BearoffDB::position_index(const int checkers[POINTS]) {
     unsigned int index = 0;
-    int pos = POINTS - 1;
+    int total = 0;
     for (int i = 0; i < POINTS; ++i) {
-        pos += checkers[i];
+        if (checkers[i] < 0) {
+            throw std::invalid_argument("BearoffDB checker counts must be non-negative");
+        }
+        total += checkers[i];
     }
+    if (total > CHECKERS) {
+        throw std::invalid_argument(
+            "BearoffDB position cannot have more than " + std::to_string(CHECKERS) +
+            " checkers, got " + std::to_string(total));
+    }
+
+    int pos = (POINTS - 1) + total;
 
     int k = POINTS;
     for (int i = 0; i < POINTS; ++i) {
@@ -69,6 +82,11 @@ unsigned int BearoffDB::position_index(const int checkers[POINTS]) {
 }
 
 void BearoffDB::index_to_position(unsigned int index, int checkers[POINTS]) {
+    if (index >= static_cast<unsigned int>(N_POSITIONS)) {
+        throw std::invalid_argument(
+            "BearoffDB position index out of range: " + std::to_string(index) +
+            " (must be < " + std::to_string(N_POSITIONS) + ")");
+    }
     int positions[POINTS];
     unsigned int remaining = index;
 
@@ -123,6 +141,18 @@ bool BearoffDB::is_bearoff(const Board& board) const {
     for (int i = 1; i <= 18; ++i) {
         if (board[i] < 0) return false;
     }
+    int player_checkers = 0;
+    for (int i = 1; i <= 6; ++i) {
+        if (board[i] > 0) player_checkers += board[i];
+    }
+    if (player_checkers > CHECKERS) return false;
+
+    int opp_checkers = 0;
+    for (int i = 19; i <= 24; ++i) {
+        if (board[i] < 0) opp_checkers += -board[i];
+    }
+    if (opp_checkers > CHECKERS) return false;
+
     return true;
 }
 
@@ -131,6 +161,12 @@ bool BearoffDB::is_bearoff(const Board& board) const {
 std::array<float, NUM_OUTPUTS> BearoffDB::lookup_probs(
     const Board& board, bool post_move) const
 {
+    if (!loaded_) {
+        throw std::runtime_error("BearoffDB is not loaded");
+    }
+    if (!is_bearoff(board)) {
+        throw std::invalid_argument("Board is not a valid bearoff position");
+    }
     unsigned int p_idx = board_to_player_index(board);
     unsigned int o_idx = board_to_opponent_index(board);
 
@@ -189,6 +225,7 @@ std::array<float, NUM_OUTPUTS> BearoffDB::lookup_probs(
             }
         }
         if (player_gammon) {
+            p_gammon_loss += o_dist[0] * SCALE;
             for (int j = 1; j < MAX_ROLLS; ++j) {
                 float p_opp_j = o_dist[j] * SCALE;
                 if (p_opp_j == 0.0f) continue;
@@ -205,6 +242,7 @@ std::array<float, NUM_OUTPUTS> BearoffDB::lookup_probs(
             }
         }
         if (player_gammon) {
+            p_gammon_loss += o_dist[0] * SCALE;
             for (int j = 1; j < MAX_ROLLS; ++j) {
                 float p_opp_j = o_dist[j] * SCALE;
                 if (p_opp_j == 0.0f) continue;
@@ -219,6 +257,15 @@ std::array<float, NUM_OUTPUTS> BearoffDB::lookup_probs(
 }
 
 float BearoffDB::lookup_epc(const Board& board, int player) const {
+    if (!loaded_) {
+        throw std::runtime_error("BearoffDB is not loaded");
+    }
+    if (player != 0 && player != 1) {
+        throw std::invalid_argument("player must be 0 or 1");
+    }
+    if (!is_bearoff(board)) {
+        throw std::invalid_argument("Board is not a valid bearoff position");
+    }
     unsigned int idx = (player == 0)
         ? board_to_player_index(board)
         : board_to_opponent_index(board);
@@ -227,8 +274,9 @@ float BearoffDB::lookup_epc(const Board& board, int player) const {
 
 const std::array<uint16_t, BearoffDB::MAX_ROLLS>*
 BearoffDB::get_gammon_distribution(unsigned int index) const {
+    if (!loaded_ || index >= static_cast<unsigned int>(N_POSITIONS)) return nullptr;
     int gi = gammon_index_[index];
-    if (gi < 0) return nullptr;
+    if (gi < 0 || static_cast<size_t>(gi) >= gammon_distributions_.size()) return nullptr;
     return &gammon_distributions_[gi];
 }
 
@@ -496,7 +544,8 @@ bool BearoffDB::load(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
 
-    uint32_t magic, version, points, checkers_val, max_rolls, n_positions, n_gammon;
+    uint32_t magic = 0, version = 0, points = 0, checkers_val = 0;
+    uint32_t max_rolls = 0, n_positions = 0, n_gammon = 0;
     in.read(reinterpret_cast<char*>(&magic), 4);
     in.read(reinterpret_cast<char*>(&version), 4);
     in.read(reinterpret_cast<char*>(&points), 4);
@@ -504,27 +553,46 @@ bool BearoffDB::load(const std::string& path) {
     in.read(reinterpret_cast<char*>(&max_rolls), 4);
     in.read(reinterpret_cast<char*>(&n_positions), 4);
     in.read(reinterpret_cast<char*>(&n_gammon), 4);
+    if (!in) return false;
 
     if (magic != MAGIC || version != VERSION) return false;
     if (points != POINTS || checkers_val != CHECKERS) return false;
     if (max_rolls != MAX_ROLLS || n_positions != N_POSITIONS) return false;
+    if (n_gammon > static_cast<uint32_t>(N_POSITIONS)) return false;
 
-    in.read(reinterpret_cast<char*>(distributions_.data()),
+    auto tmp_distributions =
+        std::make_unique<std::array<std::array<uint16_t, MAX_ROLLS>, N_POSITIONS>>();
+    auto tmp_mean_rolls =
+        std::make_unique<std::array<float, N_POSITIONS>>();
+    auto tmp_gammon_index =
+        std::make_unique<std::array<int, N_POSITIONS>>();
+    std::vector<std::array<uint16_t, MAX_ROLLS>> tmp_gammon_distributions(n_gammon);
+
+    in.read(reinterpret_cast<char*>(tmp_distributions->data()),
             N_POSITIONS * MAX_ROLLS * sizeof(uint16_t));
-    in.read(reinterpret_cast<char*>(mean_rolls_.data()),
+    in.read(reinterpret_cast<char*>(tmp_mean_rolls->data()),
             N_POSITIONS * sizeof(float));
-    in.read(reinterpret_cast<char*>(gammon_index_.data()),
+    in.read(reinterpret_cast<char*>(tmp_gammon_index->data()),
             N_POSITIONS * sizeof(int));
-
-    gammon_distributions_.resize(n_gammon);
     if (n_gammon > 0) {
-        in.read(reinterpret_cast<char*>(gammon_distributions_.data()),
-                n_gammon * MAX_ROLLS * sizeof(uint16_t));
+        in.read(reinterpret_cast<char*>(tmp_gammon_distributions.data()),
+                static_cast<std::streamsize>(n_gammon) * MAX_ROLLS * sizeof(uint16_t));
+    }
+    if (!in) return false;
+
+    for (int gi : *tmp_gammon_index) {
+        if (gi < -1 || gi >= static_cast<int>(n_gammon)) {
+            return false;
+        }
     }
 
-    loaded_ = in.good();
-    identity_ = loaded_ ? next_identity() : 0;
-    return loaded_;
+    distributions_ = *tmp_distributions;
+    mean_rolls_ = *tmp_mean_rolls;
+    gammon_index_ = *tmp_gammon_index;
+    gammon_distributions_ = std::move(tmp_gammon_distributions);
+    loaded_ = true;
+    identity_ = next_identity();
+    return true;
 }
 
 uint64_t BearoffDB::next_identity() {

@@ -244,6 +244,7 @@ public:
     struct CubefulPositionResult {
         double cubeful_equity = 0.0;   // Cubeful equity (basis cube units, mover perspective)
         double cubeful_se = 0.0;       // Standard error of cubeful equity
+        bool is_beaver = false;        // True if opponent's double would be beavered
         RolloutResult cubeless;         // Cubeless probs/equity from same trials
     };
 
@@ -575,7 +576,8 @@ private:
     // For 36^N trials, the first N rolls are jointly stratified.
     struct PerArray {
         uint8_t perm[6][128][36];
-        int seed = -1;
+        bool initialized = false;
+        uint32_t seed = 0;
         void init(uint32_t s);
     };
 
@@ -644,7 +646,8 @@ private:
                                     int first_roll_idx,
                                     Move1Cache::Entry& entry,
                                     const CubeInfo* select_cubes = nullptr,
-                                    int n_select_cubes = 0) const;
+                                    int n_select_cubes = 0,
+                                    const CubeInfo* x_cube = nullptr) const;
 
     // Precompute all move-1 cache entries. This is especially important for
     // cubeful rollouts, where move 1 is the first expensive opponent turn.
