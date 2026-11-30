@@ -133,9 +133,9 @@ void test_shared_pos_cache_abandonment_and_probing() {
 }
 
 void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path) {
-    BearoffDB db_loaded;
-    require(db_loaded.load(bearoff_path), "failed to load bearoff DB at " + bearoff_path);
-    BearoffDB db_unloaded;
+    auto db_loaded = std::make_unique<BearoffDB>();
+    require(db_loaded->load(bearoff_path), "failed to load bearoff DB at " + bearoff_path);
+    auto db_unloaded = std::make_unique<BearoffDB>();
 
     const std::array<float, NUM_OUTPUTS> mock_probs{0.25f, 0.0f, 0.0f, 0.0f, 0.0f};
     auto base = std::make_shared<ConstantStrategy>(mock_probs);
@@ -147,8 +147,8 @@ void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path
     bearoff[2] = 1;
     bearoff[24] = -2;
     bearoff[23] = -1;
-    require(db_loaded.is_bearoff(bearoff), "test board must be in bearoff DB");
-    const auto exact = db_loaded.lookup_probs(bearoff, /*post_move=*/true);
+    require(db_loaded->is_bearoff(bearoff), "test board must be in bearoff DB");
+    const auto exact = db_loaded->lookup_probs(bearoff, /*post_move=*/true);
     require(std::abs(exact[0] - mock_probs[0]) > 0.1f,
             "DB probs must differ clearly from mock base probs");
 
@@ -171,7 +171,7 @@ void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path
                 "initial bearoff eval must use base strategy instead of bearoff DB");
 
         // Attach loaded DB -> exact bearoff probs.
-        mp->set_bearoff_db(&db_loaded);
+        mp->set_bearoff_db(db_loaded.get());
         const auto with_db_bearoff = mp->evaluate_probs(bearoff, bearoff);
         const auto with_db_near = mp->evaluate_probs(near_bearoff, near_bearoff);
         require(std::abs(with_db_bearoff[0] - exact[0]) < 1e-5f,
@@ -189,10 +189,10 @@ void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path
                 "detached DB must restore base strategy and refresh cache salt on leaves");
 
         // Attach db_loaded then swap to db_unloaded -> must NOT keep db_loaded!
-        mp->set_bearoff_db(&db_loaded);
+        mp->set_bearoff_db(db_loaded.get());
         require(std::abs(mp->evaluate_probs(bearoff, bearoff)[0] - exact[0]) < 1e-5f,
                 "re-attached DB must evaluate exact bearoff probs");
-        mp->set_bearoff_db(&db_unloaded);
+        mp->set_bearoff_db(db_unloaded.get());
         const auto swapped_near = mp->evaluate_probs(near_bearoff, near_bearoff);
         require(std::abs(swapped_near[0] - plain_near[0]) < 1e-5f,
                 "swapping DB must re-wrap raw_base_ instead of keeping previous DB");
@@ -384,9 +384,9 @@ void test_two_ply_details_weighted_average(const std::string& bearoff_path) {
     }
 
     // Takeable beaver position: player moderately behind in bearoff (-1.0 < actual_dt < 0.0).
-    BearoffDB db;
-    require(db.load(bearoff_path), "load bearoff DB for beaver details test");
-    BearoffStrategy bearoff_strat(pubeval, &db);
+    auto db = std::make_unique<BearoffDB>();
+    require(db->load(bearoff_path), "load bearoff DB for beaver details test");
+    BearoffStrategy bearoff_strat(pubeval, db.get());
     Board losing{};
     losing[2] = 2; losing[3] = 2;
     losing[24] = -2; losing[23] = -2;
@@ -641,22 +641,22 @@ void test_bearoff_db_safety_and_terminal_gammon(const std::string& db_path) {
     namespace fs = std::filesystem;
 
     // 1. Unloaded BearoffDB safety.
-    BearoffDB unloaded;
-    require(!unloaded.is_loaded(), "fresh BearoffDB must not be loaded");
-    require(unloaded.get_gammon_distribution(0) == nullptr,
+    auto unloaded = std::make_unique<BearoffDB>();
+    require(!unloaded->is_loaded(), "fresh BearoffDB must not be loaded");
+    require(unloaded->get_gammon_distribution(0) == nullptr,
             "unloaded get_gammon_distribution must return nullptr");
     Board simple{};
     simple[1] = 1; simple[24] = -1;
-    require(!unloaded.is_bearoff(simple), "unloaded is_bearoff must be false");
+    require(!unloaded->is_bearoff(simple), "unloaded is_bearoff must be false");
     {
         bool threw = false;
-        try { (void)unloaded.lookup_probs(simple, false); }
+        try { (void)unloaded->lookup_probs(simple, false); }
         catch (const std::runtime_error&) { threw = true; }
         require(threw, "unloaded lookup_probs must throw runtime_error");
     }
     {
         bool threw = false;
-        try { (void)unloaded.lookup_epc(simple, 0); }
+        try { (void)unloaded->lookup_epc(simple, 0); }
         catch (const std::runtime_error&) { threw = true; }
         require(threw, "unloaded lookup_epc must throw runtime_error");
     }

@@ -6,7 +6,6 @@ These tests run the MLX trainer for an epoch or two on small random data and com
 float64 NumPy implementation of the same update rules, using the same shuffle.
 """
 
-import os
 import tempfile
 
 import bgbot_cpp
@@ -14,11 +13,9 @@ import numpy as np
 import pytest
 
 from neongammon import sl_train
+from neongammon.weights import WeightConfigPair
 
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_dir = os.path.dirname(script_dir)
-
-WEIGHTS = os.path.join(project_dir, 'models', 'sl_s9_race_race.weights.best')
+WEIGHTS = WeightConfigPair.from_model('stage9').weight_paths['race_race']
 
 
 @pytest.fixture
