@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import math
 import os
 import struct
 import subprocess
@@ -191,23 +192,40 @@ def _make_step(mx, with_sample_weights: bool):
     return mx.compile(step)
 
 
+def _validate_train_args(n_pos: int, alpha, epochs, batch_size) -> tuple[float, int, int]:
+    if n_pos <= 0:
+        raise ValueError(f"Expected at least one training position, got n_pos={n_pos}")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, (int, np.integer)) or int(batch_size) <= 0:
+        raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}")
+    if isinstance(epochs, bool) or not isinstance(epochs, (int, np.integer)) or int(epochs) < 0:
+        raise ValueError(f"epochs must be a non-negative integer, got {epochs!r}")
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float, np.number))
+        or not math.isfinite(float(alpha))
+        or float(alpha) < 0.0
+    ):
+        raise ValueError(f"alpha must be a finite non-negative number, got {alpha!r}")
+    return float(alpha), int(epochs), int(batch_size)
+
+
 def _mlx_supervised_train(inputs, targets, weights_path, n_hidden, n_inputs, alpha,
                           epochs, batch_size, seed, print_interval, save_path,
                           benchmark_scenarios, sample_weights, label):
-    import mlx.core as mx
-
     t_start = time.perf_counter()
     inputs = np.ascontiguousarray(inputs, dtype=np.float32)
     targets = np.ascontiguousarray(targets, dtype=np.float32)
-    n_pos = inputs.shape[0]
     if inputs.ndim != 2 or inputs.shape[1] != n_inputs:
         raise RuntimeError(f"inputs must be [N, {n_inputs}], got {inputs.shape}")
+    n_pos = inputs.shape[0]
+    alpha, epochs, batch_size = _validate_train_args(n_pos, alpha, epochs, batch_size)
     if targets.shape != (n_pos, NUM_OUTPUTS):
         raise RuntimeError(f"targets must be [{n_pos}, 5], got {targets.shape}")
     if sample_weights is not None:
         sample_weights = np.ascontiguousarray(sample_weights, dtype=np.float32)
         if sample_weights.shape != (n_pos,):
             raise RuntimeError(f"sample_weights must be [{n_pos}], got {sample_weights.shape}")
+    import mlx.core as mx
     print_interval = max(1, int(print_interval))
 
     x_all = mx.array(inputs)
@@ -294,10 +312,16 @@ def supervised_train_preencoded(inputs, targets, weights_path="", n_hidden=120,
     Returns a dict with ``best_score``, ``best_epoch``, ``epochs_completed``,
     ``total_seconds``, ``weights_path`` and ``best_weights_path``.
     """
+    inputs_arr = np.asarray(inputs)
+    if inputs_arr.ndim != 2 or inputs_arr.shape[1] != n_inputs:
+        raise RuntimeError(f"inputs must be [N, {n_inputs}], got {inputs_arr.shape}")
+    alpha, epochs, batch_size = _validate_train_args(
+        inputs_arr.shape[0], alpha, epochs, batch_size
+    )
     if not mlx_available():
         raise RuntimeError("No GPU SL trainer: MLX is not installed (pip install mlx)")
     return _mlx_supervised_train(
-        inputs, targets, weights_path, n_hidden, n_inputs, alpha, epochs,
+        inputs_arr, targets, weights_path, n_hidden, n_inputs, alpha, epochs,
         batch_size, seed, print_interval, save_path, benchmark_scenarios,
         sample_weights, label)
 
@@ -309,10 +333,15 @@ def supervised_train(boards, targets, weights_path="", n_hidden=120, n_inputs=19
 
     Same arguments and return dict as :func:`supervised_train_preencoded`.
     """
-    kind = backend()
     boards = np.ascontiguousarray(boards, dtype=np.int32)
     if boards.ndim != 2 or boards.shape[1] != 26:
         raise RuntimeError("boards must be shape [N, 26]")
+    alpha, epochs, batch_size = _validate_train_args(
+        boards.shape[0], alpha, epochs, batch_size
+    )
+    if not mlx_available():
+        raise RuntimeError("No GPU SL trainer: MLX is not installed (pip install mlx)")
+    kind = backend()
     bgbot_cpp = load_native()
     inputs = bgbot_cpp.encode_boards_batch(boards, n_inputs)
     msg = (f"Pre-encoded {len(boards)} positions ({n_inputs} inputs each)  hidden={n_hidden}"
