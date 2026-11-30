@@ -531,6 +531,8 @@ void RolloutStrategy::populate_move1_cache_entry(
     const CubeInfo* cubes = cube_aware ? m1_cubes.data() : nullptr;
     evaluate_vr_rolls(move1_board, reply_candidates, cubes, n_select_cubes, entry.cube_x,
                       entry.best_candidate_idx, entry.roll_best_probs);
+    // 1-ply chosen boards (valid for Phase 4 only when using_base is true;
+    // decision_ply >= 2 bypasses entry.chosen and evaluates *checker_strat_).
     for (size_t i = 0; i < ALL_ROLLS.size(); ++i) {
         const int pick = entry.best_candidate_idx[i];
         entry.chosen[i] = pick < 0 ? move1_board : reply_candidates[i][pick];

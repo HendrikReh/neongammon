@@ -40,8 +40,17 @@ void RolloutStrategy::apply_cube_decision(
 {
     if (!cd.should_double) return;
     if (cd.is_beaver) {
-        branch.cube.cube_value *= 4;
-        branch.cube.owner = CubeOwner::OPPONENT;
+        if (cd.equity_dt_unbeavered < -1.0f) {
+            // Original doubler drops an unprofitable beaver: pays 2 * cube_value.
+            double sp_val = -2.0 * static_cast<double>(branch.cube.cube_value)
+                            / branch.basis_cube;
+            if (!is_sp_turn) sp_val = -sp_val;
+            branch.final_equity = sp_val - branch.vr_luck;
+            branch.finished = true;
+        } else {
+            branch.cube.cube_value *= 4;
+            branch.cube.owner = CubeOwner::OPPONENT;
+        }
     } else if (cd.should_take) {
         branch.cube.cube_value *= 2;
         branch.cube.owner = CubeOwner::OPPONENT;
@@ -309,8 +318,8 @@ RolloutStrategy::TrialResult RolloutStrategy::finalize_all_dp_early_exit(
 
 void RolloutStrategy::run_phase3_vr_mean(
     const Board& board, int d1, int d2, int actual_idx,
-    bool do_vr, bool cube_active, bool is_match, bool use_cubeful_select_now,
-    float cube_x,
+    bool do_vr, bool using_base, bool cube_active, bool is_match,
+    bool use_cubeful_select_now, float cube_x,
     const CubefulBranch branches[], int n_branches,
     const Move1Cache::Entry* move1_entry,
     Move1Cache* move1_cache,
@@ -345,6 +354,12 @@ void RolloutStrategy::run_phase3_vr_mean(
             possible_boards_unsorted(board, do_vr ? roll.d1 : d1, do_vr ? roll.d2 : d2,
                                      move_candidates[actual_idx]);
         }
+    } else if (!using_base) {
+        // Move1Cache::Entry::chosen holds 1-ply picks only; when decision_ply >= 2
+        // Phase 4 must run *checker_strat_ on the move-1 candidates for actual_idx.
+        const auto& roll = ALL_ROLLS[actual_idx];
+        possible_boards_unsorted(board, do_vr ? roll.d1 : d1, do_vr ? roll.d2 : d2,
+                                 move_candidates[actual_idx]);
     }
 
     mean_cf_branch[0] = 0.0;
@@ -418,7 +433,7 @@ Board RolloutStrategy::run_phase4_select_move(
     Board chosen;
 
     if (use_cubeful_select_now) {
-        if (move1_entry) {
+        if (move1_entry && using_base) {
             chosen = move1_entry->chosen[actual_idx];
         } else if (candidates.empty()) {
             chosen = board;
@@ -473,7 +488,7 @@ Board RolloutStrategy::run_phase4_select_move(
                 chosen = candidates[picks[0]];
             }
         }
-    } else if (move1_entry) {
+    } else if (move1_entry && using_base) {
         chosen = move1_entry->chosen[actual_idx];
     } else if (move0_cache && move_num == 0 && !using_base) {
         const int st = cas_claim_or_wait(move0_cache->state[actual_idx], [&]() {
@@ -520,13 +535,10 @@ Board RolloutStrategy::run_phase4_select_move(
 // ======================== Phase 4b: VR Luck ========================
 
 void RolloutStrategy::run_phase4b_vr_luck(
-    const Board& board, const Board& chosen, int actual_idx,
-    bool cube_active, bool is_match, bool is_sp_turn, bool using_base,
+    int actual_idx,
+    bool cube_active, bool is_match, bool is_sp_turn,
     float cube_x,
-    const Move1Cache::Entry* move1_entry,
-    const std::vector<Board>& actual_candidates,
     const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_best_probs,
-    const std::array<int, 21>& best_candidate_idx,
     const std::array<double, NUM_OUTPUTS>& cl_mean_probs,
     double cl_mean_eq,
     const double mean_cf_branch[2],
@@ -534,24 +546,10 @@ void RolloutStrategy::run_phase4b_vr_luck(
     std::array<double, NUM_OUTPUTS>& cl_accumulated_luck,
     double& cl_scalar_eq_luck) const
 {
-    std::array<float, NUM_OUTPUTS> actual_probs;
-    if (move1_entry) {
-        actual_probs = move1_entry->roll_best_probs[actual_idx];
-    } else if (using_base &&
-               best_candidate_idx[actual_idx] >= 0 &&
-               best_candidate_idx[actual_idx] < static_cast<int>(actual_candidates.size()) &&
-               chosen == actual_candidates[best_candidate_idx[actual_idx]]) {
-        actual_probs = roll_best_probs[actual_idx];
-    } else {
-        GameResult r = check_game_over(chosen);
-        if (r != GameResult::NOT_OVER) {
-            actual_probs = terminal_probs(r);
-        } else {
-            const Strategy& vr_base = base_bearoff_ ? *base_bearoff_ : *base_;
-            actual_probs = vr_base.evaluate_probs(chosen, board);
-            clamp_probs_to_board(actual_probs, chosen);
-        }
-    }
+    // Always use the 1-ply-chosen move probs for actual_idx — the same 1-ply
+    // policy that defines cl_mean_probs and mean_cf_branch in Phase 3 — so
+    // E[luck] == 0 identically for any decision_ply (1/2/3-ply) at zero extra NN cost.
+    const std::array<float, NUM_OUTPUTS>& actual_probs = roll_best_probs[actual_idx];
 
     if (cube_active) {
         for (int b = 0; b < n_branches; ++b) {
@@ -931,8 +929,8 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
         double cl_mean_eq = 0.0;
         double mean_cf_branch[2] = {0.0, 0.0};
         run_phase3_vr_mean(board, d1, d2, actual_idx,
-                           do_vr, cube_active, is_match, use_cubeful_select_now,
-                           cube_x, branches, n_branches,
+                           do_vr, using_base, cube_active, is_match,
+                           use_cubeful_select_now, cube_x, branches, n_branches,
                            move1_entry, move1_cache,
                            move_candidates, roll_best_probs, best_candidate_idx,
                            cl_mean_probs, cl_mean_eq, mean_cf_branch);
@@ -948,11 +946,10 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
 
         // Phase 4b: VR luck
         if (do_vr) {
-            run_phase4b_vr_luck(board, chosen, actual_idx,
-                                cube_active, is_match, is_sp_turn, using_base,
-                                cube_x, move1_entry,
-                                move_candidates[actual_idx],
-                                roll_best_probs, best_candidate_idx,
+            run_phase4b_vr_luck(actual_idx,
+                                cube_active, is_match, is_sp_turn,
+                                cube_x,
+                                roll_best_probs,
                                 cl_mean_probs, cl_mean_eq, mean_cf_branch,
                                 branches, n_branches,
                                 cl_accumulated_luck, cl_scalar_eq_luck);

@@ -333,6 +333,7 @@ class _CubelessBase:
             "cubeless_equity": r.get("cubeless_equity", 0),
             "equity_nd": r["equity_nd"],
             "equity_dt": r["equity_dt"],
+            "equity_dt_unbeavered": r.get("equity_dt_unbeavered", r["equity_dt"]),
             "equity_dp": r["equity_dp"],
             "should_double": bool(r["should_double"]),
             "should_take": bool(r["should_take"]),
@@ -528,6 +529,7 @@ class _MultiPlyAnalyzer(_CubelessBase):
             self._strategy_nply.clear_cache()
             return {k: r[k] for k in ("equity_nd", "equity_dt", "equity_dp", "should_double",
                                       "should_take", "optimal_equity", "is_beaver")} | {
+                "equity_dt_unbeavered": r.get("equity_dt_unbeavered", r["equity_dt"]),
                 "eval_level": f"{self._n_plies}-ply"}
         result = self._format_cube_result(r, eval_level=f"{self._n_plies}-ply")
 

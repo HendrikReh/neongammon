@@ -373,16 +373,19 @@ void test_two_ply_details_weighted_average(const std::string& bearoff_path) {
         }
         require(std::abs(nd_sum / 36.0 - cd.equity_nd) < 1e-4,
                 "ND weighted average must match equity_nd");
-        require(std::abs(dt_sum / 36.0 - cd.equity_dt) < 1e-4,
+        const double expected_dt = (cd.is_beaver && cd.equity_dt == -2.0f)
+            ? std::max(-2.0, dt_sum / 36.0)
+            : (dt_sum / 36.0);
+        require(std::abs(expected_dt - cd.equity_dt) < 1e-4,
                 "DT weighted average must match equity_dt");
     }
 
-    // Beaver position: player clearly behind in bearoff (opponent will beaver a double).
+    // Takeable beaver position: player moderately behind in bearoff (-1.0 < actual_dt < 0.0).
     BearoffDB db;
     require(db.load(bearoff_path), "load bearoff DB for beaver details test");
     BearoffStrategy bearoff_strat(pubeval, &db);
     Board losing{};
-    losing[4] = 2; losing[5] = 2; losing[6] = 2;
+    losing[2] = 2; losing[3] = 2;
     losing[24] = -2; losing[23] = -2;
     for (int plies : {2, 3}) {
         TwoPlyDetails details;

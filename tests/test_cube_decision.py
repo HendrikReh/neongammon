@@ -28,7 +28,7 @@ CONTEXTS = [
     dict(away1=4, away2=1),
     dict(away1=1, away2=4, is_crawford=True),
 ]
-FIELDS = ("equity_nd", "equity_dt", "equity_dp", "should_double", "should_take",
+FIELDS = ("equity_nd", "equity_dt", "equity_dt_unbeavered", "equity_dp", "should_double", "should_take",
           "optimal_equity", "optimal_action", "eval_level", "is_beaver")
 
 

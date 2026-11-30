@@ -245,6 +245,7 @@ class PositionEval:
     should_take: bool
     optimal_action: str
     is_beaver: bool = False
+    equity_dt_unbeavered: float | None = None
 
 
 def batch_evaluate(
@@ -368,6 +369,7 @@ def batch_evaluate(
             should_take=bool(r["should_take"]),
             optimal_action=r["optimal_action"],
             is_beaver=bool(r.get("is_beaver", False)),
+            equity_dt_unbeavered=r.get("equity_dt_unbeavered", r["equity_dt"]),
         )
         for r in raw_results
     ]
@@ -580,6 +582,7 @@ def batch_cube_action(
             optimal_action=e.optimal_action,
             eval_level=level_label,
             is_beaver=e.is_beaver,
+            equity_dt_unbeavered=e.equity_dt_unbeavered if e.equity_dt_unbeavered is not None else e.equity_dt,
         )
         for e in evals
     ]

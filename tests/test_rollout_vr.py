@@ -115,3 +115,94 @@ def test_python_rollout_syncs_bearoff_equity_and_zeroes_ses(bearoff_db):
     for m in rolled_cf:
         assert m.cubeless_equity == pytest.approx(m.probs.equity, abs=1e-6)
         assert m.prob_std_errors == [0.0] * 5
+
+
+def test_move1_cache_respects_decision_ply_ge_2(base_strategy):
+    """Move 1 must use *checker_strat_ when decision_ply >= 2, not 1-ply Move1Cache::chosen (#144)."""
+    # Use truncation_depth=2, enable_vr=False, ultra_late_threshold=9999, truncation_ply=1:
+    # move 0 and move 1 are played out and then truncated at 1-ply. If move 1 silently
+    # downgraded to 1-ply Move1Cache::chosen, a position where 1-ply and 2-ply pick
+    # identically on move 0 (or across a 36-trial batch) would still differ on move 1.
+    # Starting from a post-move contact board (only move 0 + move 1 played):
+    board = list(STARTING_BOARD)
+    ro1 = bgbot_cpp.create_rollout_from_base(
+        base_strategy,
+        n_trials=36,
+        truncation_depth=2,
+        decision_ply=1,
+        truncation_ply=1,
+        enable_vr=False,
+        ultra_late_threshold=9999,
+        n_threads=1,
+        seed=42,
+    )
+    ro2 = bgbot_cpp.create_rollout_from_base(
+        base_strategy,
+        n_trials=36,
+        truncation_depth=2,
+        decision_ply=2,
+        truncation_ply=1,
+        enable_vr=False,
+        ultra_late_threshold=9999,
+        n_threads=1,
+        seed=42,
+    )
+    r1 = ro1.rollout_position(board)
+    r2 = ro2.rollout_position(board)
+    assert r1.equity != pytest.approx(r2.equity, abs=1e-6)
+
+    # Specifically isolate move 1 by passing a forced-pass move-0 position:
+    # opponent (who moves on move 0 of rollout_position) is on the bar against a closed board,
+    # so move 0 is a forced pass for all 21 rolls, and ONLY move 1's decision differs.
+    closed_move0 = [0] * 26
+    closed_move0[1] = 2
+    closed_move0[2] = 2
+    closed_move0[3] = 2
+    closed_move0[4] = 2
+    closed_move0[5] = 2
+    closed_move0[6] = 2
+    closed_move0[13] = 3
+    closed_move0[0] = 1        # opponent on bar (forced pass on move 0!)
+    closed_move0[20] = -4
+    closed_move0[21] = -5
+    closed_move0[22] = -5
+
+    r1_m1 = ro1.rollout_position(closed_move0)
+    r2_m1 = ro2.rollout_position(closed_move0)
+    assert r1_m1.equity != pytest.approx(r2_m1.equity, abs=1e-6)
+
+
+def test_decision_ply_2_vr_has_zero_mean_bias(base_strategy):
+    """At decision_ply=2, VR luck must use 1-ply roll_best_probs[actual_idx] so E[luck]==0 (#144)."""
+    # With n_trials=36 (exact stratified 1st roll, random 2nd roll) and truncation_depth=2,
+    # comparing VR-on vs VR-off over multiple seeds measures the mean VR adjustment E[luck].
+    # Before #144, evaluating the 2-ply-chosen move at 1-ply caused systematic E[luck] != 0.
+    board = list(STARTING_BOARD)
+    diffs = []
+    for seed in range(1, 9):
+        ro_vr = bgbot_cpp.create_rollout_from_base(
+            base_strategy,
+            n_trials=36,
+            truncation_depth=2,
+            decision_ply=2,
+            truncation_ply=1,
+            enable_vr=True,
+            ultra_late_threshold=9999,
+            n_threads=1,
+            seed=seed,
+        )
+        ro_novr = bgbot_cpp.create_rollout_from_base(
+            base_strategy,
+            n_trials=36,
+            truncation_depth=2,
+            decision_ply=2,
+            truncation_ply=1,
+            enable_vr=False,
+            ultra_late_threshold=9999,
+            n_threads=1,
+            seed=seed,
+        )
+        diffs.append(ro_vr.rollout_position(board).equity - ro_novr.rollout_position(board).equity)
+    mean_diff = sum(diffs) / len(diffs)
+    # E[vr - novr] = -E[luck] must be statistically consistent with 0.
+    assert abs(mean_diff) < 0.03, f"2-ply VR bias too large: mean(vr - novr) = {mean_diff:+.5f}"

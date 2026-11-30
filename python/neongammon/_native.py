@@ -8,11 +8,13 @@ import importlib
 from typing import Any
 
 #: Expected ``bgbot_cpp.ABI_VERSION`` matching this Python package.
-EXPECTED_ABI_VERSION: int = 1
+EXPECTED_ABI_VERSION: int = 2
 
 _REQUIRED_SYMBOLS: tuple[str, ...] = (
     "ABI_VERSION",
     "ACCELERATE_ENABLED",
+    "BEAVER_SE_SCALED",
+    "BEAVER_DROP_CLAMPED",
     "CUBEFUL_FILTERED_PLIES",
     "MONEY_CONTACT_CUBE_LIFE",
     "MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE",

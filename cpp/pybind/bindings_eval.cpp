@@ -137,6 +137,7 @@ py::dict cube_evaluation_dict(const CubeEvaluation& evaluation, bool decision_on
     const auto& cd = evaluation.decision;
     result["equity_nd"] = cd.equity_nd;
     result["equity_dt"] = cd.equity_dt;
+    result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
     result["equity_dp"] = cd.equity_dp;
     result["should_double"] = cd.should_double;
     result["should_take"] = cd.should_take;
@@ -362,6 +363,7 @@ py::list batch_evaluate_positions_impl(
         d["cubeful_equity"] = r.cubeful_equity;
         d["equity_nd"] = cd.equity_nd;
         d["equity_dt"] = cd.equity_dt;
+        d["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
         d["equity_dp"] = cd.equity_dp;
         d["should_double"] = cd.should_double;
         d["should_take"] = cd.should_take;
@@ -514,6 +516,7 @@ void bind_eval(py::module_& m) {
     py::class_<CubeDecision>(m, "CubeDecision")
         .def_readonly("equity_nd", &CubeDecision::equity_nd)
         .def_readonly("equity_dt", &CubeDecision::equity_dt)
+        .def_readonly("equity_dt_unbeavered", &CubeDecision::equity_dt_unbeavered)
         .def_readonly("equity_dp", &CubeDecision::equity_dp)
         .def_readonly("should_double", &CubeDecision::should_double)
         .def_readonly("should_take", &CubeDecision::should_take)
@@ -717,6 +720,7 @@ void bind_eval(py::module_& m) {
         result["cube_x"] = x;
         result["equity_nd"] = cd.equity_nd;
         result["equity_dt"] = cd.equity_dt;
+        result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
         result["equity_dp"] = cd.equity_dp;
         result["should_double"] = cd.should_double;
         result["should_take"] = cd.should_take;
@@ -817,6 +821,7 @@ void bind_eval(py::module_& m) {
         result["cubeless_equity"] = cl_eq;
         result["equity_nd"] = cd.equity_nd;
         result["equity_dt"] = cd.equity_dt;
+        result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
         result["equity_dp"] = cd.equity_dp;
         result["should_double"] = cd.should_double;
         result["should_take"] = cd.should_take;
