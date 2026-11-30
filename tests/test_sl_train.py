@@ -188,3 +188,53 @@ def test_mlx_available_handles_missing_spec_sigabrt_and_caching(monkeypatch):
         assert calls == 1
     finally:
         sl_train.mlx_available.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"batch_size": 0},
+        {"batch_size": -4},
+        {"batch_size": True},
+        {"epochs": -1},
+        {"epochs": False},
+        {"alpha": -0.1},
+        {"alpha": float("nan")},
+        {"alpha": float("inf")},
+        {"alpha": True},
+    ],
+)
+def test_supervised_train_rejects_invalid_hyperparameters_before_encoding(monkeypatch, kwargs):
+    boards = np.zeros((4, 26), dtype=np.int32)
+    inputs = np.zeros((4, 196), dtype=np.float32)
+    targets = np.zeros((4, 5), dtype=np.float32)
+    monkeypatch.setattr(
+        sl_train,
+        "load_native",
+        lambda: pytest.fail("encode_boards_batch / load_native must not run on invalid args"),
+    )
+    with pytest.raises(ValueError):
+        sl_train.supervised_train(boards, targets, **kwargs)
+    with pytest.raises(ValueError):
+        sl_train.supervised_train_preencoded(inputs, targets, **kwargs)
+
+
+def test_supervised_train_rejects_empty_dataset_and_missing_mlx_before_encoding(monkeypatch):
+    empty_boards = np.zeros((0, 26), dtype=np.int32)
+    empty_inputs = np.zeros((0, 196), dtype=np.float32)
+    empty_targets = np.zeros((0, 5), dtype=np.float32)
+    monkeypatch.setattr(
+        sl_train,
+        "load_native",
+        lambda: pytest.fail("load_native must not run before validation / mlx_available"),
+    )
+    with pytest.raises(ValueError, match="n_pos"):
+        sl_train.supervised_train(empty_boards, empty_targets)
+    with pytest.raises(ValueError, match="n_pos"):
+        sl_train.supervised_train_preencoded(empty_inputs, empty_targets)
+
+    boards = np.zeros((4, 26), dtype=np.int32)
+    targets = np.zeros((4, 5), dtype=np.float32)
+    monkeypatch.setattr(sl_train, "mlx_available", lambda: False)
+    with pytest.raises(RuntimeError, match="MLX is not installed"):
+        sl_train.supervised_train(boards, targets)
