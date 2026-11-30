@@ -154,7 +154,9 @@ py::dict cubeful_rollout_to_dict(
             static_cast<float>(cfr.dt_se), dt_raw, a1, a2, cv, craw);
     } else {
         equity_nd_se = static_cast<float>(cfr.nd_se);
-        equity_dt_se = static_cast<float>(cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se);
+        const bool beaver_dropped = cd.is_beaver && (cd.equity_dt_unbeavered < -1.0f);
+        equity_dt_se = static_cast<float>(
+            beaver_dropped ? 0.0 : (cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se));
     }
 
     const auto& cl = cfr.cubeless;
@@ -166,6 +168,7 @@ py::dict cubeful_rollout_to_dict(
     result["equity_nd"] = cd.equity_nd;
     result["equity_nd_se"] = equity_nd_se;
     result["equity_dt"] = cd.equity_dt;
+    result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
     result["equity_dt_se"] = equity_dt_se;
     result["equity_dp"] = cd.equity_dp;
     result["should_double"] = cd.should_double;
@@ -230,7 +233,7 @@ void bind_rollout(py::module_& m) {
         .def_readonly("scalar_vr_se", &RolloutResult::scalar_vr_se);
 
     py::class_<RolloutStrategy, Strategy, std::shared_ptr<RolloutStrategy>>(m, "RolloutStrategy")
-        .def("config", &RolloutStrategy::config, py::return_value_policy::reference_internal)
+        .def("config", &RolloutStrategy::config, py::return_value_policy::copy)
         .def("clear_internal_caches", &RolloutStrategy::clear_internal_caches,
              py::call_guard<py::gil_scoped_release>(),
              "Clear thread-local N-ply caches to prevent state accumulation")

@@ -785,6 +785,7 @@ class BgBotAnalyzer:
                 raw["should_double"], raw["should_take"], is_beaver),
             eval_level=raw["eval_level"],
             is_beaver=is_beaver,
+            equity_dt_unbeavered=raw.get("equity_dt_unbeavered", raw["equity_dt"]),
             cubeless_se=raw.get("cubeless_se"),
             equity_nd_se=raw.get("equity_nd_se"),
             equity_dt_se=raw.get("equity_dt_se"),
@@ -837,6 +838,7 @@ class BgBotAnalyzer:
             optimal_action=_optimal_action(raw["should_double"], raw["should_take"], is_beaver),
             eval_level=raw["eval_level"],
             is_beaver=is_beaver,
+            equity_dt_unbeavered=raw.get("equity_dt_unbeavered", raw["equity_dt"]),
         )
 
     def roll_luck(

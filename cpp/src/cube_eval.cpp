@@ -133,7 +133,7 @@ void get_ecf3_local(
             }
 
             if (can_beaver_after_double(aci[i]) && rDT < 0.0f) {
-                rDT = 2.0f * rDT;
+                rDT = std::max(-2.0f, 2.0f * rDT);
             }
 
             float rDP;
@@ -1509,14 +1509,30 @@ static void cube_decision_nply_multi_impl(
         return;
     }
 
-    const int n_states = 2 * n_cubes;
+    int n_states = 2 * n_cubes;
+    int beaver_slot[EVAL_MAX_CCI];
     CubeInfo aciCubePos[EVAL_MAX_CCI];
     for (int i = 0; i < n_cubes; ++i) {
         aciCubePos[2 * i]     = cubes[i];
         aciCubePos[2 * i + 1] = cubes[i];
         aciCubePos[2 * i + 1].cube_value = 2 * cubes[i].cube_value;
         aciCubePos[2 * i + 1].owner      = CubeOwner::OPPONENT;
+        beaver_slot[i] = -1;
     }
+    for (int i = 0; i < n_cubes; ++i) {
+        if (beaver_cube_is_dead(cubes[i])) {
+            if (n_states >= EVAL_MAX_CCI) {
+                throw std::invalid_argument(
+                    "cube_decision_nply_multi: capped beaver states exceed EVAL_MAX_CCI");
+            }
+            beaver_slot[i] = n_states;
+            aciCubePos[n_states] = cubes[i];
+            aciCubePos[n_states].cube_value = 4 * cubes[i].cube_value;
+            aciCubePos[n_states].owner      = CubeOwner::OPPONENT;
+            ++n_states;
+        }
+    }
+    validate_eval_cci_capacity("cube_decision_nply_multi", n_states, n_plies);
 
     n_threads = root_roll_threads(board, n_plies, n_threads);
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
@@ -1531,9 +1547,11 @@ static void cube_decision_nply_multi_impl(
 
     // Unpack per-branch decisions.
     for (int i = 0; i < n_cubes; ++i) {
+        const float* beaver_ptr = (beaver_slot[i] >= 0) ? &arCubeful[beaver_slot[i]] : nullptr;
         out[i] = decision_from_raw_equities(cubes[i], arCubeful[2 * i],
                                             arCubeful[2 * i + 1],
-                                            /*dt_is_basis_scaled=*/false);
+                                            /*dt_is_basis_scaled=*/false,
+                                            beaver_ptr);
     }
 }
 
@@ -1578,9 +1596,10 @@ static void opponent_roll_equities(
                              : dp_mwc(nd.match.away1, nd.match.away2,
                                       nd.cube_value, nd.match.is_crawford);
         const bool opp_beaver = is_money && can_beaver_after_double(nd) && rDT < 0.0f;
-        if (opp_beaver) rDT = 2.0f * rDT;
+        const bool opp_beaver_dropped = opp_beaver && (2.0f * rDT < -2.0f);
+        if (opp_beaver) rDT = std::max(-2.0f, 2.0f * rDT);
         const bool doubles = (rDT >= rND && rDP >= rND);
-        if (doubles && rDT > rDP) {
+        if (doubles && (rDT > rDP || opp_beaver_dropped)) {
             detail.opponent_dp = true;
             detail.opponent_rolls.clear();
             return;
@@ -1610,13 +1629,21 @@ CubeDecision cube_decision_nply_with_details(
     if (n_plies < 2) {
         throw std::invalid_argument("cube_decision_nply_with_details requires n_plies >= 2");
     }
-    validate_eval_cci_capacity("cube_decision_nply_with_details", 2, n_plies);
+    const bool capped_beaver = beaver_cube_is_dead(cube);
+    const int n_states = capped_beaver ? 3 : 2;
+    validate_eval_cci_capacity("cube_decision_nply_with_details", n_states, n_plies);
 
     // The tree cube_decision_nply_multi walks for one cube, with the player
     // rolls (and, from 3-ply, the opponent rolls below them) captured.
-    CubeInfo aciCubePos[2] = {cube, cube};
+    // When max_cube_value caps a beaver at 4*cv (dead cube), evaluate the
+    // dead 4*cv branch directly as state 2 so we never overflow to 8*cv.
+    CubeInfo aciCubePos[3] = {cube, cube, cube};
     aciCubePos[1].cube_value = 2 * cube.cube_value;
     aciCubePos[1].owner = CubeOwner::OPPONENT;
+    if (capped_beaver) {
+        aciCubePos[2].cube_value = 4 * cube.cube_value;
+        aciCubePos[2].owner = CubeOwner::OPPONENT;
+    }
 
     auto root = std::make_unique<NodeCapture>();
     std::vector<std::unique_ptr<NodeCapture>> children;
@@ -1633,12 +1660,14 @@ CubeDecision cube_decision_nply_with_details(
     ctx.pinned_nn = strategy.root_pin_for(board);
     const bool allow_parallel = (n_threads > 1 && n_plies >= 2);
     float arCubeful[EVAL_MAX_CCI];
-    cubeful_eval_recursive<false>(board, aciCubePos, 2, ctx, n_plies, /*fTop=*/true,
+    cubeful_eval_recursive<false>(board, aciCubePos, n_states, ctx, n_plies, /*fTop=*/true,
                                   arCubeful, nullptr, allow_parallel, root.get());
-    CubeDecision cd = decision_from_raw_equities(cube, arCubeful[0], arCubeful[1],
-                                                 /*dt_is_basis_scaled=*/false);
+    CubeDecision cd = decision_from_raw_equities(
+        cube, arCubeful[0], arCubeful[1],
+        /*dt_is_basis_scaled=*/false,
+        capped_beaver ? &arCubeful[2] : nullptr);
 
-    // Root states after the fTop expansion: 0 = ND, 2 = DT (1 and 3 unused).
+    // Root states after the fTop expansion: 0 = ND, 2 = DT, 4 = dead 4*cv beaver (when capped_beaver).
     // A roll's child value in those slots is the opponent's collapsed value
     // (opponent's perspective), which already includes the opponent's own
     // cube decision.
@@ -1646,9 +1675,13 @@ CubeDecision cube_decision_nply_with_details(
     const int cv = cube.cube_value;
     const int a1 = cube.match.away1, a2 = cube.match.away2;
     const bool craw = cube.match.is_crawford;
+    const bool use_capped_beaver_slot = is_money && cd.is_beaver && capped_beaver;
     const int dt_mult = (is_money && cd.is_beaver) ? 4 : 2;
     const int dt_branch_cv = dt_mult * cv;
-    const int dt_redouble_cv = 2 * dt_branch_cv;
+    const int dt_redouble_cv = use_capped_beaver_slot ? 0 : (2 * dt_branch_cv);
+    const int dt_root_slot = use_capped_beaver_slot ? 4 : 2;
+    const int dt_opp_nd_idx = use_capped_beaver_slot ? 8 : 4;
+    const int dt_opp_dt_idx = use_capped_beaver_slot ? 9 : 5;
 
     details.nd_player_rolls.assign(21, PlayerRollDetail{});
     details.dt_player_rolls.assign(21, PlayerRollDetail{});
@@ -1668,7 +1701,7 @@ CubeDecision cube_decision_nply_with_details(
         }
         if (is_money) {
             nd.cubeful_equity = -rc.cf[0];
-            dt.cubeful_equity = -static_cast<float>(dt_mult) * rc.cf[2];
+            dt.cubeful_equity = -static_cast<float>(dt_mult) * rc.cf[dt_root_slot];
         } else {
             nd.cubeful_equity = mwc2eq(1.0f - rc.cf[0], a1, a2, cv, craw);
             dt.cubeful_equity = mwc2eq(1.0f - rc.cf[2], a1, a2, cv, craw);
@@ -1687,7 +1720,8 @@ CubeDecision cube_decision_nply_with_details(
             }
         }
         opponent_roll_equities(nd, opp, 0, 1, cv, 2 * cv, cv, a1, a2, craw, is_money);
-        opponent_roll_equities(dt, opp, 4, 5, dt_branch_cv, dt_redouble_cv, cv, a1, a2, craw, is_money);
+        opponent_roll_equities(dt, opp, dt_opp_nd_idx, dt_opp_dt_idx,
+                               dt_branch_cv, dt_redouble_cv, cv, a1, a2, craw, is_money);
     }
     return cd;
 }

@@ -26,7 +26,8 @@ RolloutResult RolloutStrategy::run_trials_parallel(
         ? config_.truncation_depth + 10
         : 200;
 
-    if (cached_dice_.empty() || cached_max_moves_ != max_moves) {
+    if (cached_dice_.empty() || static_cast<int>(cached_dice_.size()) != n_trials ||
+        cached_max_moves_ != max_moves) {
         cached_dice_.clear();
         cached_max_moves_ = max_moves;
         generate_stratified_dice(n_trials, max_moves, config_.seed, cached_dice_);
@@ -136,7 +137,8 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     const int batch_limit = std::max(1, max_batches);
 
     // Reuse cached stratified dice for batch 0 (seed == config_.seed).
-    if (cached_dice_.empty() || cached_max_moves_ != max_moves) {
+    if (cached_dice_.empty() || static_cast<int>(cached_dice_.size()) != n_trials ||
+        cached_max_moves_ != max_moves) {
         cached_dice_.clear();
         cached_max_moves_ = max_moves;
         generate_stratified_dice(n_trials, max_moves, config_.seed, cached_dice_);
@@ -427,7 +429,8 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
         if (cd.should_double && !cd.should_take) {
             opt_se = 0.0;
         } else if (cd.should_double) {
-            opt_se = cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se;
+            const bool beaver_dropped = cd.is_beaver && (cd.equity_dt_unbeavered < -1.0f);
+            opt_se = beaver_dropped ? 0.0 : (cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se);
         } else {
             opt_se = cfr.nd_se;
         }

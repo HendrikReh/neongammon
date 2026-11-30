@@ -411,3 +411,20 @@ def test_cubeful_equity_nply_rejects_excessive_plies(bad_plies):
     with pytest.raises(ValueError, match="n_plies"):
         bgbot_cpp.cubeful_probs_and_equity_nply(list(STARTING_BOARD), owner, base, n_plies=bad_plies)
 
+
+def test_rollout_config_returns_copy_and_cannot_corrupt_cached_dice():
+    """Issue #146: RolloutStrategy.config() must return a copy so mutating it cannot SIGSEGV."""
+    base = _load_base()
+    ro = bgbot_cpp.create_rollout_from_base(
+        base, n_trials=36, truncation_depth=2, decision_ply=1, n_threads=1, seed=42,
+    )
+    r1 = ro.rollout_position(list(STARTING_BOARD))
+    assert r1.equity is not None
+
+    cfg = ro.config()
+    cfg.n_trials = 10000
+    assert ro.config().n_trials == 36
+
+    r2 = ro.rollout_position(list(STARTING_BOARD))
+    assert r2.equity == pytest.approx(r1.equity, abs=1e-9)
+

@@ -8,6 +8,8 @@ PYBIND11_MODULE(bgbot_cpp, m) {
     m.doc() = "Backgammon bot C++ engine";
     m.attr("ABI_VERSION") = kAbiVersion;
     m.attr("ACCELERATE_ENABLED") = bgbot::accelerate_enabled();
+    m.attr("BEAVER_SE_SCALED") = true;
+    m.attr("BEAVER_DROP_CLAMPED") = true;
 
     bind_core(m);
     bind_training(m);

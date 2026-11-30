@@ -139,6 +139,7 @@ class CubeActionResult:
     optimal_action: str         # "No Double", "Double/Take", "Double/Pass", "Double/Beaver"
     eval_level: str
     is_beaver: bool = False     # True if opponent would beaver (equity_dt = DB equity)
+    equity_dt_unbeavered: float | None = None  # Plain Double / Take equity (before beaver scaling/clamping)
     cubeless_se: float | None = None  # Rollout cubeless standard error
     equity_nd_se: float | None = None  # Rollout ND cubeful standard error
     equity_dt_se: float | None = None  # Rollout DT cubeful standard error
@@ -159,6 +160,7 @@ class CubeDecisionResult:
     optimal_action: str
     eval_level: str
     is_beaver: bool = False
+    equity_dt_unbeavered: float | None = None
 
 
 @dataclass

@@ -407,7 +407,10 @@ class TestDetailsAcrossCubeStates(unittest.TestCase):
                     self.assertEqual(len(rolls), 21, label)
                     avg = sum(r["cubeful_equity"] * (1 if r["die1"] == r["die2"] else 2)
                               for r in rolls) / 36.0
-                    self.assertAlmostEqual(avg, headline, places=4, msg=f"{label} {section}")
+                    if section == "dt" and detailed.is_beaver and detailed.equity_dt == -2.0:
+                        self.assertAlmostEqual(max(-2.0, avg), headline, places=4, msg=f"{label} {section}")
+                    else:
+                        self.assertAlmostEqual(avg, headline, places=4, msg=f"{label} {section}")
                     if n_plies >= 3:
                         for pr in rolls:
                             opp_rolls = pr.get("opponent_rolls")
@@ -467,43 +470,46 @@ class TestTwoPlyDetailsBeaver(unittest.TestCase):
     """Verify money beaver 2x scaling on details['dt'] at 2-ply and 3-ply (#133)."""
 
     def test_beaver_dt_details_match_headline_equity(self):
-        # Player clearly behind in bearoff: opponent will beaver a money double.
+        # Player moderately behind in bearoff (-1.0 < actual_dt < 0.0):
+        # opponent beavers a money double and the doubler takes the beaver.
         losing = [0] * 26
-        losing[4], losing[5], losing[6] = 2, 2, 2
+        losing[2], losing[3] = 2, 2
         losing[24], losing[23] = -2, -2
 
-        for n_plies in (2, 3):
-            analyzer = BgBotAnalyzer(eval_level=f"{n_plies}ply", cubeful=True, parallel_threads=1)
-            res = analyzer.cube_action(
-                losing, cube_value=1, cube_owner="centered",
-                jacoby=True, beaver=True, incl_2ply_details=True,
-            )
-            self.assertTrue(res.is_beaver, f"{n_plies}-ply should be a beaver")
-            self.assertIsNotNone(res.details)
-            dt_rolls = res.details["dt"]
-            self.assertEqual(len(dt_rolls), 21)
+        for max_cube_value in (0, 4):
+            for n_plies in (2, 3):
+                analyzer = BgBotAnalyzer(eval_level=f"{n_plies}ply", cubeful=True, parallel_threads=1)
+                res = analyzer.cube_action(
+                    losing, cube_value=1, cube_owner="centered",
+                    jacoby=True, beaver=True, max_cube_value=max_cube_value,
+                    incl_2ply_details=True,
+                )
+                self.assertTrue(res.is_beaver, f"{n_plies}-ply cap={max_cube_value} should be a beaver")
+                self.assertIsNotNone(res.details)
+                dt_rolls = res.details["dt"]
+                self.assertEqual(len(dt_rolls), 21)
 
-            weighted_dt = sum(
-                pr["cubeful_equity"] * (1 if pr["die1"] == pr["die2"] else 2)
-                for pr in dt_rolls
-            ) / 36.0
-            self.assertAlmostEqual(
-                weighted_dt, res.equity_dt, places=4,
-                msg=f"{n_plies}-ply beaver DT details avg ({weighted_dt:.6f}) != equity_dt ({res.equity_dt:.6f})",
-            )
+                weighted_dt = sum(
+                    pr["cubeful_equity"] * (1 if pr["die1"] == pr["die2"] else 2)
+                    for pr in dt_rolls
+                ) / 36.0
+                self.assertAlmostEqual(
+                    weighted_dt, res.equity_dt, places=4,
+                    msg=f"{n_plies}-ply cap={max_cube_value} beaver DT details avg ({weighted_dt:.6f}) != equity_dt ({res.equity_dt:.6f})",
+                )
 
-            if n_plies == 3:
-                for pr in dt_rolls:
-                    opp_rolls = pr.get("opponent_rolls")
-                    if opp_rolls:
-                        opp_avg = sum(
-                            o["cubeful_equity"] * (1 if o["die1"] == o["die2"] else 2)
-                            for o in opp_rolls
-                        ) / 36.0
-                        self.assertAlmostEqual(
-                            opp_avg, pr["cubeful_equity"], places=4,
-                            msg=f"3-ply beaver DT roll {pr['die1']}-{pr['die2']} opp avg mismatch",
-                        )
+                if n_plies == 3:
+                    for pr in dt_rolls:
+                        opp_rolls = pr.get("opponent_rolls")
+                        if opp_rolls:
+                            opp_avg = sum(
+                                o["cubeful_equity"] * (1 if o["die1"] == o["die2"] else 2)
+                                for o in opp_rolls
+                            ) / 36.0
+                            self.assertAlmostEqual(
+                                opp_avg, pr["cubeful_equity"], places=4,
+                                msg=f"3-ply cap={max_cube_value} beaver DT roll {pr['die1']}-{pr['die2']} opp avg mismatch",
+                            )
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@
 namespace bgbot::python {
 namespace py = pybind11;
 
-constexpr int kAbiVersion = 1;
+constexpr int kAbiVersion = 2;
 
 template <typename T>
 using CArray = py::array_t<T, py::array::c_style | py::array::forcecast>;

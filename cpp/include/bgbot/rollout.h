@@ -124,13 +124,15 @@ struct RolloutResult {
 //   1. VR mean: evaluate best move for all 21 dice outcomes at 1-ply
 //   2. Move selection: pick best move for actual roll using checker strategy
 //   3. Cube decisions: evaluate pre-roll probs using cube strategy + Janowski
-//   4. VR luck: evaluate chosen move at 1-ply, luck = actual(1-ply) - mean(1-ply)
+//   4. VR luck: luck = roll_best_probs[actual_roll](1-ply) - mean(1-ply)
 //   5. Accumulate luck from starting player's perspective
 //   6. At truncation/game-end: VR result = outcome - accumulated luck
 //
-// VR is decoupled from the decision strategy: VR always uses base_ (1-ply)
-// regardless of checker/cube strategies. Since VR tracks luck = (actual - mean)
-// with both at 1-ply, biases cancel.
+// VR is decoupled from the decision strategy: both `actual` and `mean` use
+// the 1-ply-chosen move (`roll_best_probs` from base_) regardless of
+// checker/cube strategies, so E[luck] == 0 identically for any decision_ply
+// (evaluating the N-ply-chosen move at 1-ply would bias E[luck] < 0 because
+// the N-ply pick has <= 1-ply equity than the 1-ply argmax).
 //
 // Checker play and cube decisions can use different evaluation strengths:
 //   - N-ply (MultiPlyStrategy) for fast multi-ply lookahead
@@ -491,8 +493,8 @@ private:
 
     void run_phase3_vr_mean(
         const Board& board, int d1, int d2, int actual_idx,
-        bool do_vr, bool cube_active, bool is_match, bool use_cubeful_select_now,
-        float cube_x,
+        bool do_vr, bool using_base, bool cube_active, bool is_match,
+        bool use_cubeful_select_now, float cube_x,
         const CubefulBranch branches[], int n_branches,
         const Move1Cache::Entry* move1_entry,
         Move1Cache* move1_cache,
@@ -515,13 +517,10 @@ private:
         const std::array<int, 21>& best_candidate_idx) const;
 
     void run_phase4b_vr_luck(
-        const Board& board, const Board& chosen, int actual_idx,
-        bool cube_active, bool is_match, bool is_sp_turn, bool using_base,
+        int actual_idx,
+        bool cube_active, bool is_match, bool is_sp_turn,
         float cube_x,
-        const Move1Cache::Entry* move1_entry,
-        const std::vector<Board>& actual_candidates,
         const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_best_probs,
-        const std::array<int, 21>& best_candidate_idx,
         const std::array<double, NUM_OUTPUTS>& cl_mean_probs,
         double cl_mean_eq,
         const double mean_cf_branch[2],

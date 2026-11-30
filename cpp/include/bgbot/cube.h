@@ -111,6 +111,14 @@ inline bool can_beaver_after_double(const CubeInfo& ci) {
         && (ci.max_cube_value == 0 || ci.cube_value <= ci.max_cube_value / 4);
 }
 
+// True when a beaver is legal (4*cv <= max_cube_value) AND the resulting 4*cv
+// beaver cube is structurally dead (cannot be redoubled to 8*cv).
+inline bool beaver_cube_is_dead(const CubeInfo& ci) {
+    return can_beaver_after_double(ci)
+        && ci.max_cube_value > 0
+        && 4 * ci.cube_value > ci.max_cube_value / 2;
+}
+
 // True when the cube can never be turned again.
 // Used to skip all cubeful overhead (Janowski, cubeful VR, cube checks).
 // Typical use: max_cube_value=1 makes the entire game cubeless.
@@ -356,6 +364,7 @@ struct CubeDecision {
     bool should_take;     // True if opponent should take (vs pass/beaver counts as take)
     float optimal_equity; // Cubeful equity after optimal play by both sides
     bool is_beaver = false; // True if opponent would beaver (DT field = DB equity)
+    float equity_dt_unbeavered = 0.0f; // Plain Double/Take equity (equals equity_dt when !is_beaver)
 };
 
 // ---------------------------------------------------------------------------
@@ -409,7 +418,8 @@ CubeDecision decision_from_raw_equities(
     const CubeInfo& cube,
     float nd_raw,
     float dt_raw,
-    bool dt_is_basis_scaled = false);
+    bool dt_is_basis_scaled = false,
+    const float* beaver_raw = nullptr);
 
 // Scale a standard error in MWC space to equity space by the local slope of
 // mwc2eq around `mean_mwc`. mwc2eq is piecewise linear, so a small numerical

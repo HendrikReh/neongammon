@@ -516,7 +516,8 @@ CubeDecision decision_from_raw_equities(
     const CubeInfo& cube,
     float nd_raw,
     float dt_raw,
-    bool dt_is_basis_scaled)
+    bool dt_is_basis_scaled,
+    const float* beaver_raw)
 {
     const bool is_money = cube.is_money();
     CubeDecision result{};
@@ -524,10 +525,12 @@ CubeDecision decision_from_raw_equities(
     if (is_money) {
         result.equity_nd = nd_raw;
         const float actual_dt = dt_is_basis_scaled ? dt_raw : (2.0f * dt_raw);
+        result.equity_dt_unbeavered = actual_dt;
         result.equity_dp = 1.0f;
 
         if (can_beaver_after_double(cube) && actual_dt < 0.0f) {
-            result.equity_dt = 2.0f * actual_dt;  // DB equity
+            const float beaver_take_eq = beaver_raw ? (4.0f * (*beaver_raw)) : (2.0f * actual_dt);
+            result.equity_dt = std::max(-2.0f, beaver_take_eq);  // DB equity with beaver-drop floor
             result.is_beaver = true;
         } else {
             result.equity_dt = actual_dt;
@@ -541,6 +544,7 @@ CubeDecision decision_from_raw_equities(
         const float dp_m = dp_mwc(away1, away2, cv, craw);
         result.equity_nd = mwc2eq(nd_raw, away1, away2, cv, craw);
         result.equity_dt = mwc2eq(dt_raw, away1, away2, cv, craw);
+        result.equity_dt_unbeavered = result.equity_dt;
         result.equity_dp = mwc2eq(dp_m, away1, away2, cv, craw);
         result.is_beaver = false;
     }
@@ -668,6 +672,7 @@ CubeDecision cube_decision_1ply(
             const float cl_eq = cubeless_equity(probs);
             result.equity_nd = cl_eq;
             result.equity_dt = cl_eq;
+            result.equity_dt_unbeavered = cl_eq;
             result.equity_dp = 1.0f;
             result.optimal_equity = cl_eq;
         } else {
@@ -679,6 +684,7 @@ CubeDecision cube_decision_1ply(
             const float eq = mwc2eq(mwc, away1, away2, cv, craw);
             result.equity_nd = eq;
             result.equity_dt = eq;
+            result.equity_dt_unbeavered = eq;
             result.equity_dp = mwc2eq(dp_mwc(away1, away2, cv, craw), away1, away2, cv, craw);
             result.optimal_equity = eq;
         }
@@ -693,6 +699,14 @@ CubeDecision cube_decision_1ply(
     dt_cube.cube_value = 2 * cube.cube_value;
     dt_cube.owner = CubeOwner::OPPONENT;
     const float dt_raw = cl2cf_raw(probs, dt_cube, cube_x);
+    if (beaver_cube_is_dead(cube)) {
+        CubeInfo beaver_cube = cube;
+        beaver_cube.cube_value = 4 * cube.cube_value;
+        beaver_cube.owner = CubeOwner::OPPONENT;
+        const float beaver_raw = cl2cf_raw(probs, beaver_cube, cube_x);
+        return decision_from_raw_equities(
+            cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/false, &beaver_raw);
+    }
     return decision_from_raw_equities(cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/false);
 }
 
