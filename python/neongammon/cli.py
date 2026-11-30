@@ -13,7 +13,7 @@ import sys
 from typing import Sequence
 
 from . import __version__
-from ._primitives import STARTING_BOARD, validate_board
+from ._primitives import STARTING_BOARD, _normalize_cube_context, validate_board
 from .data import board_from_gnubg_position_string
 from .runtime import observe_thread_budgets, runtime_info
 from .text_export import compute_move_notation
@@ -41,7 +41,7 @@ def _decode_gnubg_position_id(pos_id: str) -> list[int]:
             raw = base64.b64decode(text + "==", validate=True)
         except Exception as exc:
             raise ValueError(f"Invalid 14-character GNUbg position ID: {pos_id!r}") from exc
-        if len(raw) != 10:
+        if len(raw) != 10 or base64.b64encode(raw).decode("ascii").rstrip("=") != text:
             raise ValueError(f"Invalid 14-character GNUbg position ID: {pos_id!r}")
         # Reuse the 20-char nibble parser by encoding the 10 key bytes into A..P pairs.
         nn_str = "".join(
@@ -177,6 +177,16 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     from .facade import BgBotAnalyzer
 
     board = _parse_board(args.board, args.gnubg_id)
+    _normalize_cube_context(
+        args.cube_value,
+        args.away1,
+        args.away2,
+        not args.no_jacoby,
+        not args.no_beaver,
+        args.max_cube,
+        cube_owner=args.cube_owner,
+        is_crawford=args.crawford,
+    )
     analyzer = BgBotAnalyzer(
         eval_level=args.level,
         cubeful=not args.cubeless,

@@ -13,6 +13,7 @@ from typing import Callable
 
 from ._primitives import (
     MAX_MATCH_LENGTH,
+    _validate_crawford_context,
     flip_owner as _flip_owner_name,
     resolve_owner as _resolve_owner_name,
     validate_board,
@@ -71,10 +72,11 @@ class GameConfig:
             raise ValueError('jacoby and is_crawford must be booleans')
         for name in ('score1', 'score2'):
             _integer(name, getattr(self, name), 0, max(0, self.match_length - 1))
-        if self.is_crawford and (not self.match_length or
-                self.match_length - 1 not in (self.score1, self.score2) or
-                self.cube_value != 1 or self.cube_owner != 'centered'):
-            raise ValueError('invalid Crawford context')
+        away1 = self.match_length - self.score1 if self.match_length else 0
+        away2 = self.match_length - self.score2 if self.match_length else 0
+        _validate_crawford_context(
+            away1, away2, self.cube_value, self.cube_owner, self.is_crawford
+        )
         if self.start_board is None:
             if self.cube_value != 1 or self.cube_owner != 'centered':
                 raise ValueError('a standard opening starts with a centered cube at 1')

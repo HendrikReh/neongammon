@@ -438,3 +438,32 @@ def test_runtime_info_beaver_flags_come_from_native(monkeypatch):
     assert from_stub["native_available"] is True
     assert from_stub["beaver_se_scaled"] is False
     assert from_stub["beaver_drop_clamped"] is False
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "zzzzzzzzzzzzzzzzzzzz",  # 20-char nn key outside A..P
+        "AQAAAAAAAAAA/w",        # 14-char base64 with trailing 1-bits after i >= 2
+        "4HPwATDgc/ABMP",        # 14-char base64 with non-zero padding bits
+    ],
+)
+def test_gnubg_position_id_strict_validation(bad_id, capsys):
+    """Issue #150: reject non-A..P chars, trailing 1-bits, and non-canonical base64 padding."""
+    from neongammon import cli
+    from neongammon.data import board_from_gnubg_position_string
+
+    assert cli._decode_gnubg_position_id("4HPwATDgc/ABMA") == STARTING_BOARD
+
+    if len(bad_id) == 20:
+        with pytest.raises(ValueError):
+            board_from_gnubg_position_string(bad_id)
+
+    with pytest.raises(ValueError):
+        cli._decode_gnubg_position_id(bad_id)
+
+    rc = cli.main(["eval", "--gnubg-id", bad_id, "--level", "1ply", "--json"])
+    assert rc == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False
+    assert isinstance(out["error"], str) and out["error"]

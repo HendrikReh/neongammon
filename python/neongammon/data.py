@@ -21,6 +21,10 @@ def board_from_gnubg_position_string(pos_str: str) -> list[int]:
     """
     if len(pos_str) != 20:
         raise ValueError(f'Invalid gnubg position string (length {len(pos_str)})')
+    if not all('A' <= ch <= 'P' for ch in pos_str):
+        raise ValueError(
+            f'Invalid gnubg position string (characters must be in A..P): {pos_str!r}'
+        )
 
     # Decode 10 bytes from pairs of characters
     key = [0] * 10
@@ -37,10 +41,18 @@ def board_from_gnubg_position_string(pos_str: str) -> list[int]:
         cur = key[ind]
         for _ in range(8):
             if cur & 0x1:
+                if i >= 2:
+                    raise ValueError(
+                        'Invalid gnubg position string: unexpected trailing 1-bit'
+                    )
                 if j < 24:
                     if i == 0:
                         checkers[24 - j] -= 1  # player 2 checker
                     else:
+                        if checkers[j + 1] < 0:
+                            raise ValueError(
+                                'Invalid gnubg position string: overlapping checkers on point'
+                            )
                         checkers[j + 1] += 1   # player 1 checker
                 else:
                     if i == 0:
@@ -48,12 +60,16 @@ def board_from_gnubg_position_string(pos_str: str) -> list[int]:
                     else:
                         checkers[25] += 1  # player 1 on bar
             else:
-                j += 1
-                if j == 25:
-                    i += 1
-                    j = 0
+                if i < 2:
+                    j += 1
+                    if j == 25:
+                        i += 1
+                        j = 0
             cur >>= 1
 
+    from ._primitives import validate_board
+
+    validate_board(checkers)
     return checkers
 
 

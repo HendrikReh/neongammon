@@ -26,7 +26,12 @@ else:
         import _neongammon_move_array_probe as probe
     except ImportError:
         probe = pytest.importorskip("bgbot_cpp")
-spec = importlib.util.spec_from_file_location("move_arrays_under_test", ROOT / "python/neongammon/move_arrays.py")
+_move_arrays_path = ROOT / "python/neongammon/move_arrays.py"
+if not _move_arrays_path.is_file():
+    _ma_spec = importlib.util.find_spec("neongammon.move_arrays")
+    assert _ma_spec is not None and _ma_spec.origin is not None
+    _move_arrays_path = Path(_ma_spec.origin)
+spec = importlib.util.spec_from_file_location("move_arrays_under_test", _move_arrays_path)
 arrays = importlib.util.module_from_spec(spec)
 previous_cpp = sys.modules.get("bgbot_cpp")
 try:

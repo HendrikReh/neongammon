@@ -46,7 +46,11 @@ import threading
 from dataclasses import dataclass
 
 from ._native import load_native
-from ._primitives import _validate_analysis_board, _validate_away_scores
+from ._primitives import (
+    _validate_analysis_board,
+    _validate_away_scores,
+    _validate_crawford_context,
+)
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .facade import BgBotAnalyzer, _optimal_action
 from .runtime import _notify_thread_budget
@@ -313,6 +317,7 @@ def batch_evaluate(
         max_cube_value = p.get("max_cube_value", 0)
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
+        _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
         if away1 == 0 and away2 == 0:
             rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
         else:
@@ -441,6 +446,7 @@ def batch_post_move_evaluate(
         max_cube_value = p.get("max_cube_value", 0)
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
+        _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
         if away1 == 0 and away2 == 0:
             rule_keys.append((bool(p.get("jacoby", jacoby)),))
         else:
@@ -624,7 +630,9 @@ def batch_cube_action_nply(
         value, cap = p.get("cube_value", 1), p.get("max_cube_value", 0)
         a1, a2 = p.get("away1", 0), p.get("away2", 0)
         row_jacoby, row_beaver = _normalize_cube_context(
-            value, a1, a2, p.get("jacoby", jacoby), p.get("beaver", beaver), cap
+            value, a1, a2, p.get("jacoby", jacoby), p.get("beaver", beaver), cap,
+            cube_owner=p.get("cube_owner", "centered"),
+            is_crawford=p.get("is_crawford", False),
         )
         money = a1 == a2 == 0
         info = bgbot_cpp.CubeInfo(
@@ -747,6 +755,7 @@ def batch_checker_play(
         away2 = p.get("away2", 0)
         is_crawford = p.get("is_crawford", False)
         _validate_away_scores(away1, away2)
+        _validate_crawford_context(away1, away2, cube_value, d["cube_owner"], is_crawford)
         if away1 == 0 and away2 == 0:
             rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
         else:

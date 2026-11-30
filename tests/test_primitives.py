@@ -225,7 +225,9 @@ assert not blocker.attempted and "bgbot_cpp" not in sys.modules
 
 
 def test_cubeful_dead_legacy_symbols_removed():
-    cubeful_path = Path(__file__).resolve().parent.parent / "python" / "neongammon" / "cubeful.py"
+    spec = find_spec("neongammon.cubeful")
+    assert spec is not None and spec.origin is not None
+    cubeful_path = Path(spec.origin)
     tree = ast.parse(cubeful_path.read_text(encoding="utf-8"))
     func_names = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
     assert "_pool_map" not in func_names
@@ -510,3 +512,101 @@ def test_difficulty_policy_accepts_cached_checker_and_cube_analyzers():
     # Invalid cube_owner rejected with ValueError
     with pytest.raises(ValueError, match="Invalid cube owner"):
         policy.cube_decision(START, cube_owner="bogus")
+
+
+# ---------------------------------------------------------------------------
+# Issue #151: authoritative Crawford score/cube invariants across API & CLI
+# ---------------------------------------------------------------------------
+
+_INVALID_CRAWFORD_CASES = [
+    (0, 0, 1, "centered"),   # money play cannot be Crawford
+    (5, 5, 1, "centered"),   # neither player is 1-away
+    (1, 5, 2, "centered"),   # cube cannot be turned in Crawford
+    (1, 5, 1, "player"),     # cube must be centered in Crawford
+    (5, 1, 1, "opponent"),   # cube must be centered in Crawford
+]
+
+
+@pytest.mark.parametrize("away1,away2,cube_value,cube_owner", _INVALID_CRAWFORD_CASES)
+def test_crawford_invariants_rejected_across_api_and_cli(
+    away1, away2, cube_value, cube_owner, capsys
+):
+    import json
+    from neongammon import BgBotAnalyzer, cli, cube_points, matchinfo
+    from neongammon.batch import (
+        batch_checker_play,
+        batch_cube_action,
+        batch_cube_action_nply,
+        batch_evaluate,
+        batch_post_move_evaluate,
+    )
+    from neongammon.board import can_double_match
+
+    with pytest.raises(ValueError, match="Crawford"):
+        prim._normalize_cube_context(
+            cube_value, away1, away2, True, True, 0,
+            cube_owner=cube_owner, is_crawford=True,
+        )
+
+    with pytest.raises(ValueError, match="Crawford"):
+        can_double_match(away1, away2, cube_value, cube_owner, is_crawford=True)
+
+    with pytest.raises(ValueError, match="Crawford"):
+        cube_points.cube_action_points(
+            (0.5, 0.0, 0.0, 0.0, 0.0), cube_owner, cube_value, away1, away2, is_crawford=True
+        )
+
+    if cube_owner == "centered":
+        for fn in (
+            matchinfo.take_points,
+            matchinfo.take_points_janowski,
+            matchinfo.take_points_dead_cube,
+            matchinfo.gammon_prices,
+        ):
+            with pytest.raises(ValueError, match="Crawford"):
+                fn(away1, away2, cube_value, is_crawford=True)
+
+    analyzer = BgBotAnalyzer(eval_level="1ply", parallel_threads=1)
+    ctx = dict(
+        cube_value=cube_value,
+        cube_owner=cube_owner,
+        away1=away1,
+        away2=away2,
+        is_crawford=True,
+    )
+    with pytest.raises(ValueError, match="Crawford"):
+        analyzer.cube_action(START, **ctx)
+    with pytest.raises(ValueError, match="Crawford"):
+        analyzer.cube_decision(START, **ctx)
+    with pytest.raises(ValueError, match="Crawford"):
+        analyzer.checker_play(START, 3, 1, **ctx)
+    with pytest.raises(ValueError, match="Crawford"):
+        analyzer.post_move_analytics(START, **ctx)
+
+    pos = {"board": START, **ctx}
+    for batch_fn in (
+        batch_evaluate,
+        batch_post_move_evaluate,
+        batch_cube_action,
+        batch_cube_action_nply,
+    ):
+        with pytest.raises(ValueError, match="Crawford"):
+            batch_fn([pos], eval_level="1ply", n_threads=1)
+
+    with pytest.raises(ValueError, match="Crawford"):
+        batch_checker_play([{**pos, "die1": 3, "die2": 1}], eval_level="1ply", n_threads=1)
+
+    rc = cli.main([
+        "eval",
+        "--level", "1ply",
+        "--away1", str(away1),
+        "--away2", str(away2),
+        "--cube-value", str(cube_value),
+        "--cube-owner", cube_owner,
+        "--crawford",
+        "--json",
+    ])
+    assert rc == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert "Crawford" in payload["error"]

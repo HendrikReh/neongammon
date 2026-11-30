@@ -21,13 +21,130 @@ _XG_DIR = _ROOT / "data" / "money_benchmark" / "xg"
 _STAGE1 = _ROOT / "data" / "money_benchmark" / "build" / "stage1"
 _SAMPLE = _XG_DIR / "seed_1_pp.xg"
 
-pytestmark = [
+_EXTERNAL_XG = [
     pytest.mark.external_data,
     pytest.mark.skipif(not _SAMPLE.exists(),
                        reason="money benchmark XG data not present"),
 ]
 
 
+def _make_synthetic_xg_bytes() -> tuple[bytes, bytes, bytes]:
+    """Build a valid in-memory .xg archive (prefix, temp.xg, archive bytes)."""
+    prefix = bytearray(xg_file.RICH_HEADER_SIZE)
+    struct.pack_into("<I", prefix, 0, xg_file.MAGIC_RGMH)
+
+    # Record 0: tsHeaderMatch
+    hdr = bytearray(xg_file.TSAVEREC_SIZE)
+    hdr[8] = xg_file.TS_HEADER_MATCH
+    struct.pack_into("<i", hdr, xg_file._HDR_MATCH_LENGTH, 99999)
+    hdr[xg_file._HDR_JACOBY] = 1
+    hdr[xg_file._HDR_BEAVER] = 1
+    struct.pack_into("<ii", hdr, xg_file._HDR_VERSION, 30, xg_file.MAGIC_DMLI)
+
+    # Record 1: tsCube (starting position, Double = -2 initially)
+    cube_tpl = bytearray(xg_file.TSAVEREC_SIZE)
+    cube_tpl[8] = xg_file.TS_CUBE
+    struct.pack_into("<i", cube_tpl, xg_file._CUBE_ACTIF, 1)
+    struct.pack_into("<i", cube_tpl, xg_file._CUBE_DOUBLE, -2)
+    struct.pack_into("<i", cube_tpl, xg_file._CUBE_TAKE, -1)
+    board = [0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5,
+             5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0]
+    struct.pack_into("<26b", cube_tpl, xg_file._CUBE_POSITION, *board)
+
+    # Record 2: tsMove
+    move_rec = bytearray(xg_file.TSAVEREC_SIZE)
+    move_rec[8] = xg_file.TS_MOVE
+    struct.pack_into("<i", move_rec, xg_file._MOVE_ACTIF, 1)
+    struct.pack_into("<ii", move_rec, xg_file._MOVE_DICE, 3, 1)
+    struct.pack_into("<26b", move_rec, xg_file._MOVE_POSITION_I, *board)
+
+    # Record 3: tsFooterMatch
+    ftr = bytearray(xg_file.TSAVEREC_SIZE)
+    ftr[8] = xg_file.TS_FOOTER_MATCH
+
+    tempxg = bytes(hdr + cube_tpl + move_rec + ftr)
+    arch = xg_file.XgArchive(bytes(prefix), [])
+    arch.set("temp.xg", tempxg)
+    arch.set("temp.xgi", xg_file.rebuild_xgi(tempxg))
+    return bytes(prefix), tempxg, arch.to_bytes()
+
+
+def test_synthetic_archive_roundtrip_and_mutations(tmp_path):
+    """In-memory XgArchive roundtrip, record parsing, timedelay marks, and build_cube_record."""
+    prefix, tempxg, raw = _make_synthetic_xg_bytes()
+    arch = xg_file.XgArchive.from_bytes(raw)
+    assert arch.prefix == prefix
+    assert [e.name for e in arch.entries] == ["temp.xg", "temp.xgi"]
+    assert arch.get("temp.xg") == tempxg
+    assert arch.get("temp.xgi") == xg_file.rebuild_xgi(tempxg)
+    assert arch.get("nonexistent.xg") is None
+
+    # Save to disk and reload via XgArchive.load (verifies CRC + registry).
+    out = tmp_path / "synthetic.xg"
+    arch.save(out)
+    arch2 = xg_file.XgArchive.load(out)
+    assert arch2.get("temp.xg") == tempxg
+
+    # Verify record iteration and header parsing.
+    recs = list(xg_file.iter_records(tempxg))
+    assert [rt for _, rt in recs] == [
+        xg_file.TS_HEADER_MATCH,
+        xg_file.TS_CUBE,
+        xg_file.TS_MOVE,
+        xg_file.TS_FOOTER_MATCH,
+    ]
+    hdr = xg_file.parse_header(tempxg, 0)
+    assert hdr["version"] == 30
+    assert hdr["match_length"] == 99999
+    assert hdr["jacoby"] and hdr["beaver"]
+    assert hdr["tot_timedelay_move"] == 0 and hdr["tot_timedelay_cube"] == 0
+
+    # Mark move and cube timedelay flags, update header totals, and roundtrip.
+    mut = bytearray(tempxg)
+    cube_off = recs[1][0]
+    move_off = recs[2][0]
+    xg_file.set_cube_timedelay(mut, cube_off, marked=True)
+    xg_file.set_move_timedelay(mut, move_off, 0b101)
+    xg_file.set_header_timedelay_totals(mut, 0, 1, 1)
+    arch2.set("temp.xg", bytes(mut))
+    arch2.set("temp.xgi", xg_file.rebuild_xgi(mut))
+    reloaded = xg_file.XgArchive.from_bytes(arch2.to_bytes())
+    t2 = reloaded.get("temp.xg")
+    assert xg_file.parse_cube_record(t2, cube_off)["timedelay"] is True
+    assert xg_file.parse_move_record(t2, move_off)["timedelay"] == 0b101
+    hdr2 = xg_file.parse_header(t2, 0)
+    assert hdr2["tot_timedelay_move"] == 1 and hdr2["tot_timedelay_cube"] == 1
+
+    # Verify build_cube_record overwrites template Double/Take/CubeB cleanly.
+    cube_tpl = tempxg[cube_off:cube_off + xg_file.TSAVEREC_SIZE]
+    assert xg_file.parse_cube_record(cube_tpl, 0)["double"] == -2
+    board = [0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5,
+             5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0]
+    built = xg_file.parse_cube_record(xg_file.build_cube_record(cube_tpl, board), 0)
+    assert (built["double"], built["take"], built["cube_b"]) == (0, -1, 0)
+    assert tuple(built["mover_board"]) == tuple(board)
+
+
+def test_synthetic_archive_rejects_corrupt_inputs():
+    """XgArchive.from_bytes rejects truncated, bad-magic, and CRC-corrupted archives."""
+    _, _, valid = _make_synthetic_xg_bytes()
+
+    with pytest.raises(ValueError, match="too small"):
+        xg_file.XgArchive.from_bytes(b"short")
+
+    bad_magic = bytearray(valid)
+    bad_magic[0:4] = b"NOPE"
+    with pytest.raises(ValueError, match="bad magic"):
+        xg_file.XgArchive.from_bytes(bytes(bad_magic))
+
+    bad_crc = bytearray(valid)
+    bad_crc[xg_file.RICH_HEADER_SIZE] ^= 0xFF
+    with pytest.raises(ValueError, match="CRC mismatch"):
+        xg_file.XgArchive.from_bytes(bytes(bad_crc))
+
+
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_archive_roundtrip_unmodified(tmp_path):
     arch = xg_file.XgArchive.load(_SAMPLE)
     out = tmp_path / "copy.xg"
@@ -40,6 +157,8 @@ def test_archive_roundtrip_unmodified(tmp_path):
     assert arch2.prefix == arch.prefix
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_archive_replace_entry_roundtrip(tmp_path):
     arch = xg_file.XgArchive.load(_SAMPLE)
     tempxg = arch.get("temp.xg")
@@ -51,6 +170,8 @@ def test_archive_replace_entry_roundtrip(tmp_path):
     assert arch2.get("temp.xgi") == arch.get("temp.xgi")
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_header_and_xgi():
     arch = xg_file.XgArchive.load(_SAMPLE)
     tempxg = arch.get("temp.xg")
@@ -62,6 +183,8 @@ def test_header_and_xgi():
     assert xg_file.rebuild_xgi(tempxg) == arch.get("temp.xgi")
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_all_stage1_decisions_locate():
     """Every captured decision of the game must be findable by content."""
     sys.path.insert(0, str(_ROOT / "scripts"))
@@ -78,6 +201,8 @@ def test_all_stage1_decisions_locate():
     assert not missing, f"unlocated decisions: {missing}"
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_move_record_fields_match_xg_compare():
     """Record-level equities must agree with the xg_compare turn parser."""
     from neongammon.xg_compare import parse_xg_game
@@ -97,6 +222,8 @@ def test_move_record_fields_match_xg_compare():
             assert m_rec["eval"][6] == pytest.approx(m_turn["equity"], abs=1e-6)
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_mark_and_reload(tmp_path):
     arch = xg_file.XgArchive.load(_SAMPLE)
     tempxg = bytearray(arch.get("temp.xg"))
@@ -133,6 +260,8 @@ def test_mark_and_reload(tmp_path):
         orig[move_offs[1]:move_offs[1] + xg_file.TSAVEREC_SIZE]
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_cube_record_sanity():
     arch = xg_file.XgArchive.load(_SAMPLE)
     tempxg = arch.get("temp.xg")
@@ -173,6 +302,8 @@ def _cube_template():
     pytest.skip("no tsCube record in sample")
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_cube_double_field_gates_whether_xg_analyzes():
     """Double = -2 ("no cube access") means XG never analyzes the record.
 
@@ -193,6 +324,8 @@ def test_cube_double_field_gates_whether_xg_analyzes():
     assert 0 in seen and seen[0] == {True}, seen
 
 
+@_EXTERNAL_XG[0]
+@_EXTERNAL_XG[1]
 def test_build_cube_record_writes_double_take_cube_b():
     """The template's Double/Take/CubeB must never leak into a built record."""
     template = _cube_template()
