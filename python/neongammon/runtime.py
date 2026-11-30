@@ -20,7 +20,7 @@ from typing import Any
 
 from ._native import EXPECTED_ABI_VERSION, load_native
 from ._primitives import MAX_MATCH_LENGTH
-from .weights import MODELS, PRODUCTION_MODEL, bearoff_db_path
+from .weights import MODELS, PRODUCTION_MODEL, available_models, bearoff_db_path
 
 _FIXED_DEPTH_LEVELS: tuple[str, ...] = ("1ply", "2ply", "3ply", "4ply")
 _ROLLOUT_PRESET_LEVELS: tuple[str, ...] = ("truncated1", "truncated2", "truncated3")
@@ -105,6 +105,7 @@ def runtime_info() -> dict[str, Any]:
         "python_version": platform.python_version(),
         "production_model": PRODUCTION_MODEL,
         "models": list(MODELS),
+        "available_models": available_models(),
         "bearoff_db_available": db_path is not None,
         "bearoff_db_path": db_path,
         "eval_levels": list(_EVAL_LEVELS),

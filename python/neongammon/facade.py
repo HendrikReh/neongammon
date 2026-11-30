@@ -22,7 +22,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ._native import load_native
-from ._primitives import _normalize_cube_context
+from ._primitives import _normalize_cube_context, _validate_analysis_board
 from .cubeful import _CubefulAnalyzer
 from .luck import roll_luck as _roll_luck
 from .rollout import RolloutCancelled, _RolloutAnalyzer
@@ -447,6 +447,7 @@ class BgBotAnalyzer:
         Returns:
             EPC as a float, or None if the position is not in the bearoff DB.
         """
+        board = _validate_analysis_board(board)
         if self._bearoff_db is None or not self._bearoff_db.is_bearoff(board):
             return None
         return self._bearoff_db.lookup_epc(board, player)
@@ -516,6 +517,7 @@ class BgBotAnalyzer:
                 ignored. Used by the app's expert re-evaluation so the move a
                 player actually made is always scored at the expert level.
         """
+        board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
         )
@@ -547,6 +549,7 @@ class BgBotAnalyzer:
         """
         if self._eval_level != "2ply" or not self._cubeful:
             raise ValueError("top_two_promote requires a cubeful 2-ply analyzer")
+        board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
         )
@@ -624,6 +627,7 @@ class BgBotAnalyzer:
                 rollout eval levels — N-ply and 1-ply paths return synchronously
                 and don't emit progress.
         """
+        board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
         )
@@ -755,6 +759,7 @@ class BgBotAnalyzer:
                 opponent_rolls); the headline equities match the plain
                 2-ply call.
         """
+        board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
         )
@@ -809,6 +814,7 @@ class BgBotAnalyzer:
         rollout levels it is ``cube_action`` with those fields dropped.
         Arguments as in :meth:`cube_action`.
         """
+        board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
             cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
         )

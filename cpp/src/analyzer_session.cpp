@@ -86,8 +86,8 @@ CubeEvaluation evaluate_cube_tree(const Board& board, const CubeInfo& ci,
 
 // ======================== N-ply checker play ========================
 //
-// Single-position analysis, batch checker play and the mobile C ABI share
-// the following N-ply search:
+// Single-position analysis and batch checker play share the following N-ply
+// search:
 //
 //  * At the depths in `filtered_plies` (Python passes CUBEFUL_FILTERED_PLIES):
 //    1-ply cubeful scoring and the move filter (plus any forced boards); the

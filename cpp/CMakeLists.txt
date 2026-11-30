@@ -17,7 +17,7 @@ option(BGBOT_BUILD_MOVE_ARRAY_PROBE "Build the private move generator comparison
 
 # Paths are written relative to this listfile's directory so the file can be
 # either used as the top-level CMakeLists (cmake -S cpp) or include()'d from
-# the pip build's root CMakeLists.txt and from mobile/CMakeLists.txt.
+# the pip build's root CMakeLists.txt.
 set(BGBOT_CPU_ROOT "${CMAKE_CURRENT_LIST_DIR}")
 
 # Optimization flags. Apple Silicon (arm64) is the supported target; the

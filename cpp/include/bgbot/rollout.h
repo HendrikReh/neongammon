@@ -288,6 +288,7 @@ public:
     // Truncation evaluations also use the DB when applicable.
     void set_bearoff_db(const BearoffDB* db) override;
     const BearoffDB* bearoff_db() const { return bearoff_db_; }
+    int benchmark_min_chunk() const override { return 4; }
 
     // Set a cheap filter strategy (e.g. PubEval) for pre-filtering candidates
     // in cubeful N-ply recursion during trials. Reduces expensive NN evaluations

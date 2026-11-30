@@ -59,7 +59,7 @@ static const SigmoidTable sigmoid_lut;
 
 static inline float fast_sigmoid(float x) {
     if (x >= SIGMOID_RANGE) return 1.0f;
-    if (x <= -SIGMOID_RANGE) return 0.0f;
+    if (!(x > -SIGMOID_RANGE)) return 0.0f;  // also guards NaN against static_cast<int> UB
     float idx_f = (x + SIGMOID_OFFSET) * SIGMOID_SCALE;
     int idx = static_cast<int>(idx_f);
     float frac = idx_f - static_cast<float>(idx);
@@ -243,13 +243,62 @@ float simd_dot(const float* __restrict a, const float* __restrict b, int n) {
 #define avx2_dot simd_dot
 
 
+#if defined(BGBOT_USE_NEON)
+static inline std::array<float, NN_OUTPUTS> output_layer_neon(
+    const float* hiddens, const float* output_weights, int nh)
+{
+    const int hid_stride = nh + 1;
+    const float* w0 = &output_weights[0 * hid_stride];
+    const float* w1 = &output_weights[1 * hid_stride];
+    const float* w2 = &output_weights[2 * hid_stride];
+    const float* w3 = &output_weights[3 * hid_stride];
+    const float* w4 = &output_weights[4 * hid_stride];
+
+    float32x4_t s0 = vdupq_n_f32(0.0f);
+    float32x4_t s1 = vdupq_n_f32(0.0f);
+    float32x4_t s2 = vdupq_n_f32(0.0f);
+    float32x4_t s3 = vdupq_n_f32(0.0f);
+    float32x4_t s4 = vdupq_n_f32(0.0f);
+    int h = 0;
+    for (; h + 3 < nh; h += 4) {
+        float32x4_t z = vld1q_f32(&hiddens[h]);
+        s0 = vfmaq_f32(s0, vld1q_f32(&w0[h]), z);
+        s1 = vfmaq_f32(s1, vld1q_f32(&w1[h]), z);
+        s2 = vfmaq_f32(s2, vld1q_f32(&w2[h]), z);
+        s3 = vfmaq_f32(s3, vld1q_f32(&w3[h]), z);
+        s4 = vfmaq_f32(s4, vld1q_f32(&w4[h]), z);
+    }
+    float o0 = w0[nh] + vaddvq_f32(s0);
+    float o1 = w1[nh] + vaddvq_f32(s1);
+    float o2 = w2[nh] + vaddvq_f32(s2);
+    float o3 = w3[nh] + vaddvq_f32(s3);
+    float o4 = w4[nh] + vaddvq_f32(s4);
+    for (; h < nh; ++h) {
+        const float z = hiddens[h];
+        o0 += w0[h] * z;
+        o1 += w1[h] * z;
+        o2 += w2[h] * z;
+        o3 += w3[h] * z;
+        o4 += w4[h] * z;
+    }
+    return {fast_sigmoid(o0), fast_sigmoid(o1), fast_sigmoid(o2),
+            fast_sigmoid(o3), fast_sigmoid(o4)};
+}
+#endif
+
 // ======================== NeuralNetwork ========================
 
 NeuralNetwork::NeuralNetwork(int n_hidden, int n_inputs, float eps, uint32_t seed)
     : n_hidden_(n_hidden), n_inputs_(n_inputs)
 {
-    hidden_weights_.resize(n_hidden_ * (n_inputs_ + 1));
-    output_weights_.resize(NN_OUTPUTS * (n_hidden_ + 1));
+    if (n_hidden <= 0) {
+        throw std::invalid_argument("n_hidden must be positive");
+    }
+    if (n_inputs <= 0) {
+        throw std::invalid_argument("n_inputs must be positive");
+    }
+    hidden_weights_.resize(static_cast<size_t>(n_hidden_) * (n_inputs_ + 1));
+    output_weights_.resize(static_cast<size_t>(NN_OUTPUTS) * (n_hidden_ + 1));
 
     cached_inputs_.resize(n_inputs_);
     cached_hiddens_.resize(n_hidden_ + 1);
@@ -353,6 +402,45 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
             hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h];
         }
     }
+#elif defined(BGBOT_USE_NEON)
+    // Process 4 inputs at a time (4 FMAs per hiddens load/store)
+    for (; d + 3 < n_nz; d += 4) {
+        const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
+        const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
+        const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
+        const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
+        float32x4_t vv0 = vdupq_n_f32(nz_val[d]);
+        float32x4_t vv1 = vdupq_n_f32(nz_val[d + 1]);
+        float32x4_t vv2 = vdupq_n_f32(nz_val[d + 2]);
+        float32x4_t vv3 = vdupq_n_f32(nz_val[d + 3]);
+        int h = 0;
+        for (; h + 7 < nh; h += 8) {
+            float32x4_t acc0 = vld1q_f32(&hiddens[h]);
+            float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
+            acc0 = vfmaq_f32(acc0, vv0, vld1q_f32(&col0[h]));
+            acc1 = vfmaq_f32(acc1, vv0, vld1q_f32(&col0[h + 4]));
+            acc0 = vfmaq_f32(acc0, vv1, vld1q_f32(&col1[h]));
+            acc1 = vfmaq_f32(acc1, vv1, vld1q_f32(&col1[h + 4]));
+            acc0 = vfmaq_f32(acc0, vv2, vld1q_f32(&col2[h]));
+            acc1 = vfmaq_f32(acc1, vv2, vld1q_f32(&col2[h + 4]));
+            acc0 = vfmaq_f32(acc0, vv3, vld1q_f32(&col3[h]));
+            acc1 = vfmaq_f32(acc1, vv3, vld1q_f32(&col3[h + 4]));
+            vst1q_f32(&hiddens[h], acc0);
+            vst1q_f32(&hiddens[h + 4], acc1);
+        }
+        for (; h + 3 < nh; h += 4) {
+            float32x4_t acc = vld1q_f32(&hiddens[h]);
+            acc = vfmaq_f32(acc, vv0, vld1q_f32(&col0[h]));
+            acc = vfmaq_f32(acc, vv1, vld1q_f32(&col1[h]));
+            acc = vfmaq_f32(acc, vv2, vld1q_f32(&col2[h]));
+            acc = vfmaq_f32(acc, vv3, vld1q_f32(&col3[h]));
+            vst1q_f32(&hiddens[h], acc);
+        }
+        for (; h < nh; ++h) {
+            hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
+                        + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
+        }
+    }
 #endif
     for (; d < n_nz; ++d) {
         const float vi = nz_val[d];
@@ -401,6 +489,10 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
     }
 
     // Output layer: 5 dot products with SIMD
+#if defined(BGBOT_USE_NEON)
+    (void)hid_stride;
+    return output_layer_neon(hiddens, output_weights_.data(), nh);
+#else
     std::array<float, NN_OUTPUTS> outputs;
     const float* w0 = &output_weights_[0 * hid_stride];
     const float* w1 = &output_weights_[1 * hid_stride];
@@ -470,6 +562,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
     outputs[4] = fast_sigmoid(o4);
 
     return outputs;
+#endif
 }
 
 // ======================== Batch forward (const) ========================
@@ -479,6 +572,13 @@ void NeuralNetwork::forward_batch(
     std::array<float, NN_OUTPUTS>* outputs_array,
     int count) const
 {
+    if (count <= 0) return;
+#if defined(BGBOT_USE_ACCELERATE)
+    if (count >= 4) {
+        forward_group(inputs_array, count, outputs_array);
+        return;
+    }
+#endif
     const int nh = n_hidden_;
     const int ni = n_inputs_;
     const int hid_stride = nh + 1;
@@ -564,6 +664,44 @@ void NeuralNetwork::forward_batch(
                 hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h];
             }
         }
+#elif defined(BGBOT_USE_NEON)
+        for (; d + 3 < n_nz; d += 4) {
+            const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
+            const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
+            const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
+            const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
+            float32x4_t vv0 = vdupq_n_f32(nz_val[d]);
+            float32x4_t vv1 = vdupq_n_f32(nz_val[d + 1]);
+            float32x4_t vv2 = vdupq_n_f32(nz_val[d + 2]);
+            float32x4_t vv3 = vdupq_n_f32(nz_val[d + 3]);
+            int h = 0;
+            for (; h + 7 < nh; h += 8) {
+                float32x4_t acc0 = vld1q_f32(&hiddens[h]);
+                float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
+                acc0 = vfmaq_f32(acc0, vv0, vld1q_f32(&col0[h]));
+                acc1 = vfmaq_f32(acc1, vv0, vld1q_f32(&col0[h + 4]));
+                acc0 = vfmaq_f32(acc0, vv1, vld1q_f32(&col1[h]));
+                acc1 = vfmaq_f32(acc1, vv1, vld1q_f32(&col1[h + 4]));
+                acc0 = vfmaq_f32(acc0, vv2, vld1q_f32(&col2[h]));
+                acc1 = vfmaq_f32(acc1, vv2, vld1q_f32(&col2[h + 4]));
+                acc0 = vfmaq_f32(acc0, vv3, vld1q_f32(&col3[h]));
+                acc1 = vfmaq_f32(acc1, vv3, vld1q_f32(&col3[h + 4]));
+                vst1q_f32(&hiddens[h], acc0);
+                vst1q_f32(&hiddens[h + 4], acc1);
+            }
+            for (; h + 3 < nh; h += 4) {
+                float32x4_t acc = vld1q_f32(&hiddens[h]);
+                acc = vfmaq_f32(acc, vv0, vld1q_f32(&col0[h]));
+                acc = vfmaq_f32(acc, vv1, vld1q_f32(&col1[h]));
+                acc = vfmaq_f32(acc, vv2, vld1q_f32(&col2[h]));
+                acc = vfmaq_f32(acc, vv3, vld1q_f32(&col3[h]));
+                vst1q_f32(&hiddens[h], acc);
+            }
+            for (; h < nh; ++h) {
+                hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
+                            + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
+            }
+        }
 #endif
         for (; d < n_nz; ++d) {
             const float vi = nz_val[d];
@@ -611,6 +749,10 @@ void NeuralNetwork::forward_batch(
         }
 
         // Output layer with SIMD
+#if defined(BGBOT_USE_NEON)
+        (void)hid_stride;
+        outputs_array[b] = output_layer_neon(hiddens, output_weights_.data(), nh);
+#else
         auto& outputs = outputs_array[b];
         const float* w0 = &output_weights_[0 * hid_stride];
         const float* w1 = &output_weights_[1 * hid_stride];
@@ -676,6 +818,7 @@ void NeuralNetwork::forward_batch(
         outputs[2] = fast_sigmoid(o2);
         outputs[3] = fast_sigmoid(o3);
         outputs[4] = fast_sigmoid(o4);
+#endif
     }
 }
 
@@ -747,6 +890,10 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
     }
 
     // Output layer with SIMD
+#if defined(BGBOT_USE_NEON)
+    (void)hid_stride;
+    return output_layer_neon(hiddens, output_weights_.data(), nh);
+#else
     std::array<float, NN_OUTPUTS> outputs;
     const float* w0 = &output_weights_[0 * hid_stride];
     const float* w1 = &output_weights_[1 * hid_stride];
@@ -813,6 +960,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
     outputs[3] = fast_sigmoid(o3);
     outputs[4] = fast_sigmoid(o4);
     return outputs;
+#endif
 }
 
 std::array<float, NN_OUTPUTS> NeuralNetwork::forward_from_base(
@@ -1030,6 +1178,10 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
     }
 
     // Output layer with SIMD
+#if defined(BGBOT_USE_NEON)
+    (void)hid_stride;
+    return output_layer_neon(hiddens, output_weights_.data(), nh);
+#else
     std::array<float, NN_OUTPUTS> outputs;
     const float* w0 = &output_weights_[0 * hid_stride];
     const float* w1 = &output_weights_[1 * hid_stride];
@@ -1096,6 +1248,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
     outputs[3] = fast_sigmoid(o3);
     outputs[4] = fast_sigmoid(o4);
     return outputs;
+#endif
 }
 
 // ======================== Group evaluation ========================
@@ -1109,6 +1262,10 @@ void NeuralNetwork::forward_group(const float* inputs, int count,
                                   std::array<float, NN_OUTPUTS>* outputs) const
 {
     if (count <= 0) return;
+    if (count == 1) {
+        outputs[0] = forward(inputs);
+        return;
+    }
     const int nh = n_hidden_;
     const int ni = n_inputs_;
 
@@ -1158,6 +1315,10 @@ void NeuralNetwork::forward_group(const float* inputs, int count,
                                   std::array<float, NN_OUTPUTS>* outputs) const
 {
     if (count <= 0) return;
+    if (count == 1) {
+        outputs[0] = forward(inputs);
+        return;
+    }
     const int ni = n_inputs_;
     thread_local std::vector<float> saved_base, saved_inputs;
     if (static_cast<int>(saved_base.size()) < n_hidden_) saved_base.resize(n_hidden_);

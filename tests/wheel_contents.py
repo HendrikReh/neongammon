@@ -55,3 +55,4 @@ def test_wheel_bundles_exact_weights_for_supported_models():
     }
     assert bundled == required
     assert set(available_models()) == {ng.PRODUCTION_MODEL, "stage9"}
+    assert set(ng.runtime_info()["available_models"]) == {ng.PRODUCTION_MODEL, "stage9"}

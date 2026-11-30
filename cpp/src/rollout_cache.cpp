@@ -472,6 +472,7 @@ void RolloutStrategy::prefill_move0_cache(
     }
 
     auto compute_roll = [&](int roll_idx) {
+        if (is_cancelled()) throw RolloutCancelled();
         ScopedSharedCache shared_guard(shared, /*apply_null=*/false);
         cache.chosen[roll_idx] = select_move0_for_roll(
             start_board, roll_idx, select_cubes, n_select_cubes, cube_x_stamp);
@@ -555,6 +556,7 @@ void RolloutStrategy::prefill_move1_cache(
     SharedPosCache* shared, const CubeInfo* select_cubes, int n_select_cubes) const
 {
     auto populate_entry = [&](int roll_idx) {
+        if (is_cancelled()) throw RolloutCancelled();
         ScopedSharedCache shared_guard(shared, /*apply_null=*/false);
         populate_move1_cache_entry(move0_cache, roll_idx, cache.entries[roll_idx],
                                    select_cubes, n_select_cubes);

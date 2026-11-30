@@ -142,3 +142,17 @@ at least two. Cubeful analysis can also promote promising moves that were
 initially filtered out. Cube rollouts evaluate the decision branches from the
 pre-roll position. [Rollout candidate selection](rollout.md#16-best-move-selection-via-rollout)
 · [Preset and trial configuration](rollout.md#17-configuration-reference)
+
+## Planned Engine Extensions (Stage 12 & Native C ABI)
+
+- **`NGWT` v2 topology descriptor:** `NeuralNetwork` currently loads `NGWT` v1
+  weights representing a single hidden sigmoid layer (`n_inputs -> n_hidden -> 5`).
+  Stage 12 models with multi-layer or alternative activations are planned to
+  introduce a self-describing `NGWT` v2 header (layer widths, activation IDs,
+  and residual/normalization flags) while keeping `NGWT` v1 backward-compatible.
+- **Versioned `neongammon_c` C ABI:** Desktop integration currently invokes
+  NeonGammon through the Python `bgbot_cpp` sidecar. A minimal versioned
+  `extern "C"` ABI (`neongammon_c`, exposing `AnalyzerSession` and
+  `RolloutStrategy` lifecycle, cancellation, and progress callbacks) is the
+  planned foundation for direct in-process Rust FFI in NeonDojo without
+  re-introducing platform-specific wrappers.
