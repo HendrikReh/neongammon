@@ -379,3 +379,35 @@ def test_single_side_terminal_board_allowed_for_post_move_and_rollout():
     ar = BgBotAnalyzer(eval_level="truncated1", parallel_threads=1)
     pmr = ar.post_move_analytics(terminal_win)
     assert pmr.probs.win == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("bad_plies", [7, 8, 31, 64])
+def test_cube_decision_nply_unified_rejects_excessive_plies(bad_plies):
+    """Issue #143: cube decisions at n_plies >= 7 exceed 128-state stack buffer."""
+    base = _load_base()
+    w = default_weights()
+    with pytest.raises(ValueError, match="n_plies"):
+        bgbot_cpp.cube_decision_nply_unified(
+            list(STARTING_BOARD),
+            1,
+            bgbot_cpp.CubeOwner.CENTERED,
+            bad_plies,
+            w.strategy_type,
+            w.weight_paths_list,
+            w.hidden_sizes_list,
+            strategy=base,
+        )
+
+
+@pytest.mark.parametrize("bad_plies", [8, 9, 31, 64])
+def test_cubeful_equity_nply_rejects_excessive_plies(bad_plies):
+    """Issue #143: cubeful equity at n_plies >= 8 exceeds 128-state stack buffer."""
+    base = _load_base()
+    owner = bgbot_cpp.CubeOwner.CENTERED
+    with pytest.raises(ValueError, match="n_plies"):
+        bgbot_cpp.cubeful_equity_nply(list(STARTING_BOARD), owner, base, n_plies=bad_plies)
+    with pytest.raises(ValueError, match="n_plies"):
+        bgbot_cpp.cubeful_probs_nply(list(STARTING_BOARD), owner, base, n_plies=bad_plies)
+    with pytest.raises(ValueError, match="n_plies"):
+        bgbot_cpp.cubeful_probs_and_equity_nply(list(STARTING_BOARD), owner, base, n_plies=bad_plies)
+

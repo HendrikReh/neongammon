@@ -22,8 +22,16 @@ std::shared_ptr<Strategy> with_bearoff_db(std::shared_ptr<Strategy> strategy,
     return std::make_shared<BearoffStrategy>(std::move(strategy), db);
 }
 
-void validate_search_depth(int plies) {
+constexpr int MAX_CUBEFUL_EQUITY_PLIES = 7;  // 1 * 2^7 == 128 == EVAL_MAX_CCI * 2
+constexpr int MAX_CUBE_DECISION_PLIES = 6;   // 2 * 2^6 == 128 == EVAL_MAX_CCI * 2
+
+void validate_search_depth(int plies, int max_plies = MAX_CUBEFUL_EQUITY_PLIES) {
     if (plies < 1) throw std::invalid_argument("n_plies must be at least 1");
+    if (plies > max_plies) {
+        throw std::invalid_argument(
+            "n_plies (" + std::to_string(plies) + ") exceeds maximum supported depth (" +
+            std::to_string(max_plies) + ")");
+    }
 }
 
 py::list player_rolls_to_list(const std::vector<PlayerRollDetail>& rolls) {
@@ -758,7 +766,7 @@ void bind_eval(py::module_& m) {
                                     bool beaver, int max_cube_value,
                                     const BearoffDB* bearoff_db,
                                     bool incl_2ply_details) {
-        validate_search_depth(n_plies);
+        validate_search_depth(n_plies, MAX_CUBE_DECISION_PLIES);
         if (incl_2ply_details && n_plies < 2) {
             throw std::invalid_argument(
                 "incl_2ply_details requires n_plies >= 2 (analysis depth not deep enough)");
@@ -1280,7 +1288,7 @@ void bind_eval(py::module_& m) {
     m.def("batch_cube_action_nply", [](const std::vector<std::pair<Board, CubeInfo>>& positions,
             const std::shared_ptr<Strategy>& base, const BearoffDB* db, int plies,
             int threads, bool decision_only, int max_moves, float threshold) {
-        validate_search_depth(plies);
+        validate_search_depth(plies, MAX_CUBE_DECISION_PLIES);
         validate_batch_move_filter(plies, max_moves, threshold, false);
         require_non_null(base, "base");
         for (const auto& [board, ci] : positions) {
@@ -1340,7 +1348,7 @@ void bind_eval(py::module_& m) {
                                             bool incl_2ply_details,
                                             std::shared_ptr<Strategy> strategy,
                                             bool decision_only) {
-        validate_search_depth(n_plies);
+        validate_search_depth(n_plies, MAX_CUBE_DECISION_PLIES);
         if (incl_2ply_details && n_plies < 2) {
             throw std::invalid_argument(
                 "incl_2ply_details requires n_plies >= 2");

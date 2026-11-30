@@ -48,6 +48,32 @@ namespace bgbot {
 namespace {
 
 constexpr int EVAL_MAX_CCI = 64;   // matches MAX_CCI in cube.cpp
+constexpr int EVAL_MAX_EXPANDED_CCI = EVAL_MAX_CCI * 2;  // 128
+
+// Exact capacity check for cubeful_eval_recursive(cci, plies):
+// Each internal ply doubles cci, and the leaf (plies == 1) doubles once more
+// into stack arrays of size EVAL_MAX_EXPANDED_CCI (128).
+// Peak expanded state count is initial_cci * 2^max(plies, 1).
+// Safe for any int plies (no UB shift when plies >= 31 or negative).
+bool fits_eval_cci_capacity(int initial_cci, int plies) {
+    if (initial_cci <= 0 || initial_cci > EVAL_MAX_CCI) return false;
+    const int effective_plies = (plies <= 1) ? 1 : plies;
+    if (effective_plies > 7) return false;
+    const int max_initial = EVAL_MAX_EXPANDED_CCI >> effective_plies;
+    return initial_cci <= max_initial;
+}
+
+void validate_eval_cci_capacity(const char* caller, int initial_cci, int plies) {
+    if (!fits_eval_cci_capacity(initial_cci, plies)) {
+        const int effective_plies = (plies <= 1) ? 1 : plies;
+        const int max_initial = (effective_plies > 7) ? 0 : (EVAL_MAX_EXPANDED_CCI >> effective_plies);
+        throw std::invalid_argument(
+            std::string(caller) + ": initial cube states (" + std::to_string(initial_cci) +
+            ") at n_plies=" + std::to_string(plies) + " exceed stack capacity (max " +
+            std::to_string(max_initial) + " states at this depth; limit " +
+            std::to_string(EVAL_MAX_EXPANDED_CCI) + " expanded states)");
+    }
+}
 
 void validate_eval_options(EvalOptions options) {
     if (options.deep_prefilter_keep < 1 ||
@@ -535,6 +561,11 @@ void leaf_from_post_probs(
     float arCubeful[],
     std::array<float, NUM_OUTPUTS>* arProbsOut)
 {
+    if (cci <= 0 || cci > EVAL_MAX_CCI) {
+        throw std::invalid_argument(
+            "leaf_from_post_probs: cci (" + std::to_string(cci) +
+            ") exceeds EVAL_MAX_CCI (" + std::to_string(EVAL_MAX_CCI) + ")");
+    }
     bool race = is_race(board);
     auto pre_roll_probs = invert_probs(post_probs);
     clamp_probs_to_board(pre_roll_probs, board);
@@ -1039,6 +1070,7 @@ void cubeful_eval_recursive(
     NodeCapture* capture,
     int roll_path)
 {
+    validate_eval_cci_capacity("cubeful_eval_recursive", cci, plies);
     bool is_money = (cci > 0 && aciCubePos[0].cube_value > 0)
                     ? aciCubePos[0].is_money() : true;
 
@@ -1116,9 +1148,14 @@ void cubeful_eval_recursive(
     }
 
     // Internal node: expand cube states, iterate 21 rolls.
-    CubeInfo aci[EVAL_MAX_CCI * 2];
-    make_cube_pos_local(aciCubePos, cci, fTop, aci, true);
     const int expanded_cci = 2 * cci;
+    if (expanded_cci <= 0 || expanded_cci > EVAL_MAX_EXPANDED_CCI) {
+        throw std::invalid_argument(
+            "cubeful_eval_recursive: expanded_cci (" + std::to_string(expanded_cci) +
+            ") exceeds EVAL_MAX_EXPANDED_CCI (" + std::to_string(EVAL_MAX_EXPANDED_CCI) + ")");
+    }
+    CubeInfo aci[EVAL_MAX_EXPANDED_CCI];
+    make_cube_pos_local(aciCubePos, cci, fTop, aci, true);
 
     static constexpr int MOVE_FILTER_THRESHOLD = 16;
     static constexpr int MOVE_FILTER_KEEP = 15;
@@ -1317,11 +1354,7 @@ static void cubeful_equity_nply_multi_impl(
 {
     (void)filter;  // candidate selection inside the tree is single-pick
     if (n_cubes <= 0) return;
-    if (n_cubes > EVAL_MAX_CCI) {
-        throw std::invalid_argument(
-            "cubeful_equity_nply_multi: n_cubes (" + std::to_string(n_cubes) +
-            ") exceeds EVAL_MAX_CCI (" + std::to_string(EVAL_MAX_CCI) + ")");
-    }
+    validate_eval_cci_capacity("cubeful_equity_nply_multi", n_cubes, n_plies);
     for (int i = 0; i < n_cubes; ++i) {
         validate_cube_value(cubes[i].cube_value);
     }
@@ -1394,6 +1427,7 @@ std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
     const Strategy& strategy, int plies, int threads, const std::function<void()>& check_budget)
 {
     validate_cube_value(cube.cube_value);
+    validate_eval_cci_capacity("cubeful_checker_endpoints_nply", 1, plies);
     const int count = static_cast<int>(endpoints.size());
     if (count <= 0) return {};
     const bool split_rolls = plies == 4 && count >= 2 && threads >= 8 && threads <= 21;
@@ -1455,6 +1489,7 @@ static void cube_decision_nply_multi_impl(
             "cube_decision_nply_multi: n_cubes (" + std::to_string(n_cubes) +
             ") exceeds EVAL_MAX_CCI / 2 (" + std::to_string(EVAL_MAX_CCI / 2) + ")");
     }
+    validate_eval_cci_capacity("cube_decision_nply_multi", 2 * n_cubes, n_plies);
     for (int i = 0; i < n_cubes; ++i) {
         validate_cube_value(cubes[i].cube_value);
     }
@@ -1575,6 +1610,7 @@ CubeDecision cube_decision_nply_with_details(
     if (n_plies < 2) {
         throw std::invalid_argument("cube_decision_nply_with_details requires n_plies >= 2");
     }
+    validate_eval_cci_capacity("cube_decision_nply_with_details", 2, n_plies);
 
     // The tree cube_decision_nply_multi walks for one cube, with the player
     // rolls (and, from 3-ply, the opponent rolls below them) captured.
