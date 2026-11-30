@@ -20,6 +20,7 @@ from dataclasses import dataclass, asdict
 from typing import Optional, Sequence
 
 from ._primitives import (
+    _validate_crawford_context,
     _validate_cube_limit,
     flip_owner as _flip_owner_str,
     resolve_owner as _resolve_owner_name,
@@ -188,7 +189,15 @@ def _money_points(
 
     take = _NA_TRIPLE if cannot_take else triple(_money_take)
     cash = _NA_TRIPLE if cannot_decide else triple(_money_cash)
-    too_good = _NA_TRIPLE if cannot_decide else triple(_money_too_good)
+    if cannot_decide:
+        too_good = _NA_TRIPLE
+    elif cube_owner == "centered" and jacoby:
+        # Under Jacoby with a centered cube, gammons do not count if the cube
+        # is never turned, so ND(p) <= +1.0 = DP for all p and Too Good is
+        # mathematically impossible.
+        too_good = CubePointTriple(dead=1.0, live=1.0, janowski=1.0)
+    else:
+        too_good = triple(_money_too_good)
 
     # Double row: Redouble (owns) / Double (centered, Jacoby-aware) / N/A (opp owns).
     if cannot_decide:
@@ -541,6 +550,7 @@ def cube_action_points(
     cube_owner = _resolve_owner_name(cube_owner)
     _validate_met_away_scores(away1, away2)
     _validate_cube_limit(cube_value, 0)
+    _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
 
     is_money = (away1 == 0 and away2 == 0)
 

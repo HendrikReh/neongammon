@@ -131,12 +131,20 @@ build-verbosity = 1
 test-requires = ["pytest"]
 test-sources = ["tests", "pyproject.toml"]
 test-command = """\
-python -I -m pytest -q tests/wheel_contents.py tests/test_lazy_imports.py tests/test_simulation.py \
-tests/test_batch.py tests/test_batch_checker_play.py tests/test_batch_cube_action_nply.py \
-tests/test_luck.py tests/test_text_export.py tests/test_game_pr_stats.py \
-tests/test_routing_manifest.py tests/test_weight_format.py \
-tests/test_runtime_and_cli.py tests/test_encoding_golden.py tests/test_native_safety.py \
-tests/test_move_dice.py::test_high_branching_1_1_moves_above_2048_exact_parity \
+python -I -m pytest -q -rs \
+  -m "not external_data and not gnubg and not puretd and not mlx" \
+  --ignore=tests/test_analyzer_model_reuse.py \
+  --ignore=tests/test_archived_scripts.py \
+  --ignore=tests/test_backgame_category.py \
+  --ignore=tests/test_batch_eval_null_and_bearoff.py \
+  --ignore=tests/test_batch_models.py \
+  --ignore=tests/test_difficulty_calibration.py \
+  --ignore=tests/test_legacy_pos_cache.py \
+  --ignore=tests/test_modal_rollout.py \
+  --ignore=tests/test_xg_batch.py \
+  --ignore=tests/test_xg_h2h.py \
+  --junitxml=cibw-tests.xml tests/wheel_contents.py tests \
+&& python -I -c "import xml.etree.ElementTree as ET, sys; r = ET.parse('cibw-tests.xml').getroot(); t = len(r.findall('.//testcase')); s = len(r.findall('.//testcase/skipped')); print(f'cibw tests={t} skipped={s}'); sys.exit(0 if t > 0 and s == 0 else 1)" \
 && neongammon info --json && neongammon probe --json && neongammon eval --level 1ply --json"""
 
 [tool.cibuildwheel.macos]

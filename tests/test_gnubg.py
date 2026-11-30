@@ -751,14 +751,17 @@ class TestGnubgCommandGeneration(unittest.TestCase):
         with patch.object(gnubg_mod, "_run_gnubg", side_effect=fake_run):
             for owner in ("centered", "player", "opponent"):
                 for a1, a2, craw in [(0, 0, False), (2, 5, False), (1, 3, True), (1, 3, False)]:
+                    if craw and owner != "centered":
+                        continue
+                    cv = 1 if craw else 2
                     captured.clear()
                     analyzer.post_move_analytics(
-                        _RACE_BOARD, cube_owner=owner, cube_value=2,
+                        _RACE_BOARD, cube_owner=owner, cube_value=cv,
                         away1=a1, away2=a2, is_crawford=craw,
                     )
                     analyzer.cube_action(
                         _flip_board(_RACE_BOARD),
-                        cube_owner=_flip_cube_owner(owner), cube_value=2,
+                        cube_owner=_flip_cube_owner(owner), cube_value=cv,
                         away1=a2, away2=a1, is_crawford=craw,
                     )
                     self.assertEqual(

@@ -18,7 +18,7 @@ For money games (no match context):
 """
 
 
-from ._primitives import _validate_away_scores, _validate_cube_limit
+from ._primitives import _validate_away_scores, _validate_crawford_context, _validate_cube_limit
 
 
 def _validate_met_away_scores(away1, away2):
@@ -102,6 +102,7 @@ def take_points(away1, away2, cube_value=1, *, is_crawford=False):
     """
     _validate_met_away_scores(away1, away2)
     _validate_cube_limit(cube_value, 0)
+    _validate_crawford_context(away1, away2, cube_value, "centered", is_crawford)
     c = cube_value
     if away1 == away2 == 0:
         return (0.22, 0.22)
@@ -214,6 +215,7 @@ def take_points_janowski(away1, away2, cube_value=1, x=0.68, *, is_crawford=Fals
     """
     _validate_met_away_scores(away1, away2)
     _validate_cube_limit(cube_value, 0)
+    _validate_crawford_context(away1, away2, cube_value, "centered", is_crawford)
     if away1 == away2 == 0:
         tp = 0.5 / (2.0 + 0.5 * x)
         return (tp, tp)
@@ -239,6 +241,7 @@ def take_points_dead_cube(away1, away2, cube_value=1, *, is_crawford=False):
     """
     _validate_met_away_scores(away1, away2)
     _validate_cube_limit(cube_value, 0)
+    _validate_crawford_context(away1, away2, cube_value, "centered", is_crawford)
     if away1 == away2 == 0:
         return (0.25, 0.25)
     take_cube = 2 * cube_value
@@ -263,6 +266,7 @@ def gammon_prices(away1, away2, cube_value=1, *, is_crawford=False):
     """
     _validate_met_away_scores(away1, away2)
     _validate_cube_limit(cube_value, 0)
+    _validate_crawford_context(away1, away2, cube_value, "centered", is_crawford)
     if away1 == away2 == 0:
         return (0.5, 0.5)
 

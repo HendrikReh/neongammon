@@ -172,6 +172,36 @@ def _validate_cube_limit(cube_value: int, max_cube_value: int) -> None:
         raise ValueError("cube_value exceeds max_cube_value")
 
 
+def _validate_crawford_context(
+    away1: int,
+    away2: int,
+    cube_value: int = 1,
+    cube_owner: object = "centered",
+    is_crawford: bool = False,
+) -> None:
+    """Enforce authoritative Crawford score and cube invariants.
+
+    When ``is_crawford=True``, the game must be match play (``away1 > 0`` and
+    ``away2 > 0``) with at least one player 1-away (``1 in (away1, away2)``),
+    and the cube must be centered at 1.
+    """
+    if not is_crawford:
+        return
+    owner = (
+        cube_owner.name.lower()
+        if hasattr(cube_owner, "name") and isinstance(cube_owner.name, str)
+        else resolve_owner(cube_owner)
+    )
+    if (
+        away1 <= 0
+        or away2 <= 0
+        or 1 not in (away1, away2)
+        or cube_value != 1
+        or owner != "centered"
+    ):
+        raise ValueError("invalid Crawford context")
+
+
 def _normalize_cube_context(
     cube_value: int,
     away1: int = 0,
@@ -179,10 +209,14 @@ def _normalize_cube_context(
     jacoby: bool = True,
     beaver: bool = True,
     max_cube_value: int = 0,
+    *,
+    cube_owner: object = "centered",
+    is_crawford: bool = False,
 ) -> tuple[bool, bool]:
-    """Validate away scores and cube limits, and auto-disable Jacoby/beaver in match play."""
+    """Validate away scores, cube limits, and Crawford invariants, and auto-disable Jacoby/beaver in match play."""
     _validate_away_scores(away1, away2)
     _validate_cube_limit(cube_value, max_cube_value)
+    _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
     if away1 > 0:
         return False, False
     return bool(jacoby), bool(beaver)

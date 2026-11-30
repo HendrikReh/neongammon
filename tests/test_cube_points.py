@@ -146,6 +146,72 @@ class TestMoneyGame(unittest.TestCase):
         self.assertAlmostEqual(r.double.janowski, r.cash.janowski, places=5)
         self.assertAlmostEqual(r.cash.janowski, r.too_good.janowski, places=5)
 
+    def test_money_jacoby_centered_too_good_impossible(self):
+        """Under Jacoby with a centered cube, Too Good is impossible (TG = 1.0).
+
+        Cross-check against bgbot_cpp.cube_decision_1ply(..., jacoby=True) on
+        gammon-heavy probabilities: even at very high P(win) and high gammon
+        rate, ND equity never exceeds DP (+1.0), so the engine doubles rather
+        than playing on as too good.
+        """
+        from neongammon._native import load_native
+
+        bgbot_cpp = load_native()
+        # Gammon-heavy position (W = 1.67, L = 1.25).
+        probs = (0.90, 0.55, 0.05, 0.02, 0.005)
+        for x in (0.0, 0.68, 1.0):
+            r = cube_action_points(
+                probs, "centered", 1,
+                away1=0, away2=0,
+                cube_life_index=x, jacoby=True,
+            )
+            self.assertFalse(r.cannot_too_good)
+            self.assertEqual(r.too_good.dead, 1.0)
+            self.assertEqual(r.too_good.live, 1.0)
+            self.assertEqual(r.too_good.janowski, 1.0)
+
+            cd = bgbot_cpp.cube_decision_1ply(
+                probs, 1, bgbot_cpp.CubeOwner.CENTERED, x,
+                0, 0, False, True,
+            )
+            self.assertLessEqual(cd.equity_nd, cd.equity_dp + 1e-6)
+            if x < 1.0:
+                self.assertTrue(cd.should_double)
+
+    def test_money_jacoby_owned_cube_allows_too_good(self):
+        """Once the player owns the cube (already turned), Jacoby is inactive
+        and Too Good < 1.0 for gammon-heavy positions."""
+        from neongammon._native import load_native
+
+        bgbot_cpp = load_native()
+        probs = (0.90, 0.55, 0.05, 0.02, 0.005)
+        r = cube_action_points(
+            probs, "player", 2,
+            away1=0, away2=0,
+            cube_life_index=0.68, jacoby=True,
+        )
+        self.assertLess(r.too_good.dead, 1.0)
+        self.assertLess(r.too_good.live, 1.0)
+        self.assertLess(r.too_good.janowski, 1.0)
+        cd = bgbot_cpp.cube_decision_1ply(
+            probs, 2, bgbot_cpp.CubeOwner.PLAYER, 0.68,
+            0, 0, False, True,
+        )
+        self.assertGreater(cd.equity_nd, cd.equity_dp)
+        self.assertFalse(cd.should_double)
+
+    def test_money_no_jacoby_centered_allows_too_good(self):
+        """With jacoby=False and centered cube, gammon-heavy positions have TG < 1.0."""
+        probs = (0.90, 0.55, 0.05, 0.02, 0.005)
+        r = cube_action_points(
+            probs, "centered", 1,
+            away1=0, away2=0,
+            cube_life_index=0.68, jacoby=False,
+        )
+        self.assertLess(r.too_good.dead, 1.0)
+        self.assertLess(r.too_good.live, 1.0)
+        self.assertLess(r.too_good.janowski, 1.0)
+
 
 class TestPostCrawford(unittest.TestCase):
     """Spot-check post-Crawford scores route through the MET correctly."""

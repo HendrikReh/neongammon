@@ -565,7 +565,8 @@ class GnuBgAnalyzer:
         board = list(validate_board(board))
 
         j, _ = _normalize_cube_context(
-            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False
+            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,
+            cube_owner=cube_owner, is_crawford=is_crawford,
         )
         cmd = self._build_preroll_command(board, cube_value, cube_owner,
                                           away1=away1, away2=away2,
@@ -626,7 +627,8 @@ class GnuBgAnalyzer:
         board = list(validate_board(board))
 
         j, _ = _normalize_cube_context(
-            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False
+            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,
+            cube_owner=cube_owner, is_crawford=is_crawford,
         )
 
         # Flip board, cube ownership, and match scores to opponent's perspective
@@ -676,7 +678,8 @@ class GnuBgAnalyzer:
         board = list(validate_board(board))
 
         j, _ = _normalize_cube_context(
-            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False
+            cube_value, away1, away2, self.jacoby if jacoby is None else jacoby, False,
+            cube_owner=cube_owner, is_crawford=is_crawford,
         )
 
         candidates = possible_moves(board, die1, die2)

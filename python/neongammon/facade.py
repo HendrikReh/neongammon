@@ -60,10 +60,14 @@ if TYPE_CHECKING:
 def _normalize_analyzer_cube_context(
     cube_value: int, away1: int, away2: int, jacoby: bool, beaver: bool, max_cube_value: int,
     cube_owner: object = "centered",
+    is_crawford: bool = False,
 ) -> tuple[bool, bool]:
     resolve_owner(cube_owner)
     bgbot_cpp._validate_met_away_scores(away1, away2)
-    return _normalize_cube_context(cube_value, away1, away2, jacoby, beaver, max_cube_value)
+    return _normalize_cube_context(
+        cube_value, away1, away2, jacoby, beaver, max_cube_value,
+        cube_owner=cube_owner, is_crawford=is_crawford,
+    )
 
 
 def _dict_to_move_analysis(d: dict, include_game_plans: bool = False) -> MoveAnalysis:
@@ -519,7 +523,7 @@ class BgBotAnalyzer:
         """
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
-            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
+            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
         effective_owner = cube_owner if self._cubeful else None
         raw = self._analyzer.checker_play_analytics(
@@ -551,7 +555,7 @@ class BgBotAnalyzer:
             raise ValueError("top_two_promote requires a cubeful 2-ply analyzer")
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
-            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
+            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
         if len(moves) < 2:
             return moves, "2-ply"
@@ -629,7 +633,7 @@ class BgBotAnalyzer:
         """
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
-            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
+            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
 
         inner = self._analyzer
@@ -761,7 +765,7 @@ class BgBotAnalyzer:
         """
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
-            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
+            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
         raw = self._analyzer.cube_action_analytics(
             board, cube_value, cube_owner,
@@ -817,7 +821,7 @@ class BgBotAnalyzer:
         """
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
-            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner
+            cube_value, away1, away2, jacoby, beaver, max_cube_value, cube_owner, is_crawford
         )
         kw = dict(away1=away1, away2=away2, is_crawford=is_crawford, jacoby=jacoby,
                   beaver=beaver, **_cube_limit_kwargs(max_cube_value))

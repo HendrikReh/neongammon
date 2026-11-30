@@ -14,6 +14,7 @@ from ._native import load_native
 from ._primitives import (
     STARTING_BOARD as STARTING_BOARD,
     _validate_away_scores,
+    _validate_crawford_context,
     _validate_cube_limit,
     invert_probs as invert_probs,
     resolve_owner as _resolve_owner_name,
@@ -140,5 +141,6 @@ def can_double_match(
         cpp_owner = owner
     else:
         cpp_owner = _OWNER_ENUM_MAP[_resolve_owner_name(owner)]
+    _validate_crawford_context(away1, away2, cube_value, cpp_owner, is_crawford)
     return bgbot_cpp.can_double_match(
         away1, away2, cube_value, cpp_owner, is_crawford, max_cube_value)
