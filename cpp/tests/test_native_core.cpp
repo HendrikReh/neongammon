@@ -412,25 +412,83 @@ void test_cube_nply_multi_bounds() {
     const Board board = make_starting_board();
     auto pubeval = std::make_shared<PubEval>();
 
+    auto expect_invalid_arg = [](const std::string& label, auto&& fn) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        require(threw, label + " must throw std::invalid_argument");
+    };
+
     std::vector<CubeInfo> too_many_eq(65);
     std::vector<float> eq_out(65, 0.0f);
-    bool threw_eq = false;
-    try {
+    expect_invalid_arg("cubeful_equity_nply_multi n_cubes=65 n_plies=1", [&] {
         cubeful_equity_nply_multi(board, too_many_eq.data(), 65, *pubeval, 1, eq_out.data());
-    } catch (const std::invalid_argument&) {
-        threw_eq = true;
-    }
-    require(threw_eq, "cubeful_equity_nply_multi must throw when n_cubes > EVAL_MAX_CCI");
+    });
 
     std::vector<CubeInfo> too_many_cd(33);
     std::vector<CubeDecision> cd_out(33);
-    bool threw_cd = false;
-    try {
+    expect_invalid_arg("cube_decision_nply_multi n_cubes=33 n_plies=1", [&] {
         cube_decision_nply_multi(board, too_many_cd.data(), 33, *pubeval, 1, cd_out.data());
-    } catch (const std::invalid_argument&) {
-        threw_cd = true;
+    });
+
+    // Issue #143: exact stack-capacity bounds (n_cubes * 2^n_plies <= 128 for equity,
+    // n_cubes * 2^(n_plies + 1) <= 128 for cube decisions) and UB-free large n_plies.
+    CubeInfo ci{};
+    float eq1 = 0.0f;
+    CubeDecision cd1{};
+    TwoPlyDetails det{};
+
+    expect_invalid_arg("cubeful_equity_nply n_plies=8", [&] {
+        (void)cubeful_equity_nply(board, ci, *pubeval, 8);
+    });
+    expect_invalid_arg("cubeful_equity_nply n_plies=31", [&] {
+        (void)cubeful_equity_nply(board, ci, *pubeval, 31);
+    });
+    expect_invalid_arg("cubeful_equity_nply_multi n_cubes=33 n_plies=2", [&] {
+        cubeful_equity_nply_multi(board, too_many_eq.data(), 33, *pubeval, 2, eq_out.data());
+    });
+    expect_invalid_arg("cube_decision_nply n_plies=7", [&] {
+        (void)cube_decision_nply(board, ci, *pubeval, 7);
+    });
+    expect_invalid_arg("cube_decision_nply n_plies=31", [&] {
+        (void)cube_decision_nply(board, ci, *pubeval, 31);
+    });
+    expect_invalid_arg("cube_decision_nply_multi n_cubes=17 n_plies=2", [&] {
+        cube_decision_nply_multi(board, too_many_cd.data(), 17, *pubeval, 2, cd_out.data());
+    });
+    expect_invalid_arg("cube_decision_nply_with_details n_plies=7", [&] {
+        (void)cube_decision_nply_with_details(board, ci, *pubeval, 7, MoveFilters::TINY, 1, det);
+    });
+    expect_invalid_arg("cubeful_equity_nply_multi n_cubes=1 n_plies=8", [&] {
+        cubeful_equity_nply_multi(board, &ci, 1, *pubeval, 8, &eq1);
+    });
+    expect_invalid_arg("cube_decision_nply_multi n_cubes=1 n_plies=7", [&] {
+        cube_decision_nply_multi(board, &ci, 1, *pubeval, 7, &cd1);
+    });
+
+    // Boundary valid calls must still succeed without overflowing stack buffers.
+    Board small{};
+    small[1] = 2;
+    small[24] = -2;
+    std::vector<CubeInfo> valid_eq_cubes(32, ci);
+    std::vector<float> valid_eq_out(32, 0.0f);
+    cubeful_equity_nply_multi(small, valid_eq_cubes.data(), 32, *pubeval, 2, valid_eq_out.data());
+    for (int i = 0; i < 32; ++i) {
+        require(std::isfinite(valid_eq_out[i]),
+                "cubeful_equity_nply_multi(n_cubes=32, n_plies=2) must return finite equity");
     }
-    require(threw_cd, "cube_decision_nply_multi must throw when n_cubes > EVAL_MAX_CCI / 2");
+
+    std::vector<CubeInfo> valid_cd_cubes(16, ci);
+    std::vector<CubeDecision> valid_cd_out(16);
+    cube_decision_nply_multi(small, valid_cd_cubes.data(), 16, *pubeval, 2, valid_cd_out.data());
+    for (int i = 0; i < 16; ++i) {
+        require(std::isfinite(valid_cd_out[i].equity_nd) &&
+                std::isfinite(valid_cd_out[i].equity_dt),
+                "cube_decision_nply_multi(n_cubes=16, n_plies=2) must return finite equities");
+    }
 }
 
 void test_dead_cube_efficiency_skip_predicates_and_eval() {
