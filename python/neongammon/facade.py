@@ -35,6 +35,8 @@ from .strategies import (
     _OnePlyAnalyzer,
     _cube_limit_kwargs,
     _janowski_1ply_equity,
+    _resolved_thread_budget,
+    _validate_thread_count,
     contact_cube_life,
     contact_cube_slope,
     flip_owner,
@@ -188,6 +190,7 @@ class BgBotAnalyzer:
     ):
         from .batch import _resolve_models
 
+        parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
         rollout_only_args = {
             "n_trials": n_trials,
             "truncation_depth": truncation_depth,
@@ -568,7 +571,7 @@ class BgBotAnalyzer:
         )
         endpoints = [first.board, second.board]
         _notify_thread_budget(
-            "score_checker_endpoints", inner._parallel_threads or 1,
+            "score_checker_endpoints", _resolved_thread_budget(inner._parallel_threads),
             plies=3, cubeful=True,
         )
         scores = bgbot_cpp.score_checker_endpoints(

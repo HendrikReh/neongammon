@@ -26,7 +26,7 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BUILD_DIR = _REPO_ROOT / "build"
 _PY_PKG = _REPO_ROOT / "python"
-_REFPOS_DEFAULT = _REPO_ROOT.parent / "refpos.txt"
+_REFPOS_DEFAULT = _REPO_ROOT / "data" / "refpos.txt"
 
 sys.path.insert(0, str(_BUILD_DIR))
 sys.path.insert(0, str(_PY_PKG))

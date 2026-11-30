@@ -7,7 +7,7 @@ import sysconfig
 
 import bgbot_cpp
 import neongammon as ng
-from neongammon.weights import bearoff_db_path
+from neongammon.weights import available_models, bearoff_db_path
 
 
 def test_modules_and_model_files_belong_to_the_installed_wheel():
@@ -54,3 +54,4 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         for entry in dist.files if model_dir in entry.parents
     }
     assert bundled == required
+    assert set(available_models()) == {ng.PRODUCTION_MODEL, "stage9"}

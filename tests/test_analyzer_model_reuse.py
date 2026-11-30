@@ -126,12 +126,12 @@ def test_all_public_consumers_share_one_model():
 def test_four_shared_presets_add_less_than_five_mib():
     # Measure in a fresh process, before any search populates worker caches.
     probe = textwrap.dedent("""
-        import gc, os, subprocess
+        import gc, resource
         from neongammon import BatchModels, BgBotAnalyzer, Difficulty, DifficultyPolicy
 
         def resident_kib():
             gc.collect()
-            return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())]))
+            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
 
         one = BgBotAnalyzer(parallel_threads=1)
         models = BatchModels.from_analyzer(one)

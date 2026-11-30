@@ -104,7 +104,11 @@ class DifficultyPolicy:
                 parallel_threads=parallel_threads,
             )
         if cube_analyzer is None:
-            if self._profile is None and resolved_checker._eval_level != "2ply":
+            if (
+                self._profile is None
+                and analyzer is None
+                and resolved_checker._eval_level != "2ply"
+            ):
                 cube_models = (
                     models if models is not None
                     else BatchModels.from_analyzer(resolved_checker)

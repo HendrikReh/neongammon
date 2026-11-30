@@ -26,6 +26,19 @@ def test_full_strength_depths():
     )
 
 
+def test_full_strength_preserves_explicit_analyzer_cube_depth():
+    explicit = ng.BgBotAnalyzer(eval_level="4ply", parallel_threads=1)
+    policy = ng.DifficultyPolicy("full_strength", analyzer=explicit)
+    assert policy.checker_analyzer is explicit
+    assert policy.cube_analyzer is explicit
+    assert policy.cube_analyzer._eval_level == "4ply"
+
+    # Passing checker_analyzer alone still defaults cube_analyzer to 2ply.
+    checker_only = ng.DifficultyPolicy("full_strength", checker_analyzer=explicit)
+    assert checker_only.checker_analyzer is explicit
+    assert checker_only.cube_analyzer._eval_level == "2ply"
+
+
 def test_seeded_beginner_replays_through_match_simulator():
     def play():
         return ng.simulate_match(seed=741, players=(

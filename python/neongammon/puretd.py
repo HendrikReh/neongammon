@@ -199,6 +199,7 @@ class PureTDPolicy:
             if not self._release.alive:
                 raise RuntimeError("PureTD policy is closed")
             if not (away1 or away2 or is_crawford or beaver or not jacoby
+                    or (0 < max_cube_value < 64)
                     or cube_value == max_cube_value):
                 legal = possible_moves(board_list, die1, die2)
                 if len(legal) == 1:

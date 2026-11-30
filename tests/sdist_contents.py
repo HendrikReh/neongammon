@@ -38,6 +38,14 @@ FORBIDDEN_TOP_DIRS: frozenset[str] = frozenset((
     "scripts",
     "tests",
     "logs",
+    "mobile",
+    "docs",
+    "docs-theme",
+    ".github",
+))
+
+FORBIDDEN_TOP_FILES: frozenset[str] = frozenset((
+    "zensical.toml",
 ))
 
 
@@ -86,6 +94,10 @@ def verify_sdist(sdist_path: Path, pyproject_path: Path) -> dict[str, object]:
     )
     if leaked_dirs:
         raise AssertionError(f"sdist leaked excluded directories: {leaked_dirs[:10]}")
+
+    leaked_files = sorted(p for p in rel_paths if p in FORBIDDEN_TOP_FILES)
+    if leaked_files:
+        raise AssertionError(f"sdist leaked excluded files: {leaked_files[:10]}")
 
     leaked_tdinit = sorted(p for p in rel_paths if "_tdinit" in p)
     if leaked_tdinit:

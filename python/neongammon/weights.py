@@ -22,7 +22,7 @@ from typing import Any
 
 MODELS: dict[str, dict[str, Any]] = {
     "stage11": {
-        # EXPERIMENTAL — Stage 11, the back-game-aware phased layout (24 NNs):
+        # Stage 11, the back-game-aware phased layout (24 NNs):
         # Stage 9's 17 standard pair NNs carried UNCHANGED (indices 0-16) plus
         #   17 bg_deep    21/31/32  (both anchors on the 1/2/3 points)
         #   18 bg_middle  41/42/51/52 (one anchor on the 1/2 point, one higher)
@@ -216,7 +216,7 @@ def is_backgame_pair_model(name: str) -> bool:
         "backgame_pair", "backgame_pair_categorized", "backgame_pair_phased")
 
 
-def default_weights() -> "WeightConfig | WeightConfigPair":
+def default_weights() -> WeightConfig | WeightConfigPair:
     """Return the production model's weight config (correct type auto-detected).
 
     Returns a :class:`WeightConfig` for 5-NN models and a
@@ -225,6 +225,16 @@ def default_weights() -> "WeightConfig | WeightConfigPair":
     if is_pair_model(PRODUCTION_MODEL):
         return WeightConfigPair.from_model(PRODUCTION_MODEL)
     return WeightConfig.from_model(PRODUCTION_MODEL)
+
+
+def available_models() -> list[str]:
+    """Return registered model names whose weight files all exist on disk."""
+    available: list[str] = []
+    for name in MODELS:
+        cfg = WeightConfig.from_model(name)
+        if all(os.path.exists(path) for path in cfg.weight_paths_list):
+            available.append(name)
+    return available
 
 
 @dataclass
@@ -299,7 +309,7 @@ class WeightConfig:
     # ------------------------------------------------------------------
 
     @classmethod
-    def default(cls) -> WeightConfig:
+    def default(cls) -> WeightConfig | WeightConfigPair:
         """Return the production model's WeightConfig.
 
         Uses the PRODUCTION_MODEL constant defined at the top of this module.
@@ -307,7 +317,7 @@ class WeightConfig:
         return cls.from_model(PRODUCTION_MODEL)
 
     @classmethod
-    def from_model(cls, name: str) -> "WeightConfig | WeightConfigPair":
+    def from_model(cls, name: str) -> WeightConfig | WeightConfigPair:
         """Build a weight config from a registered model name.
 
         Auto-dispatches to :class:`WeightConfigPair` for pair/backgame_pair
@@ -361,7 +371,7 @@ class WeightConfig:
         )
 
     @classmethod
-    def from_args(cls, args: argparse.Namespace) -> WeightConfig:
+    def from_args(cls, args: argparse.Namespace) -> WeightConfig | WeightConfigPair:
         """Build a WeightConfig from parsed argparse args (expects ``args.model``)."""
         return cls.from_model(args.model)
 

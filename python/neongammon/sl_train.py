@@ -23,8 +23,12 @@ The shuffle order comes from NumPy.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import os
 import struct
+import subprocess
+import sys
 import time
 
 import numpy as np
@@ -39,13 +43,42 @@ _EVAL_EVERY = 16  # MLX steps between forced evaluations (bounds the lazy graph)
 # Backend selection
 # ---------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=1)
 def mlx_available() -> bool:
-    """True when MLX can be imported and has a GPU device."""
+    """True when MLX can be imported and has a Metal GPU device.
+
+    Probes ``mlx.core`` in a short subprocess before any in-process import so
+    a native ``SIGABRT`` during Metal initialization (e.g. in sandboxed or
+    headless macOS environments) cleanly returns ``False``.
+    """
+    loaded = sys.modules.get("mlx.core")
+    if loaded is not None:
+        try:
+            return bool(loaded.metal.is_available())
+        except Exception:
+            return False
     try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:  # ImportError, or an MLX build without Metal
+        if (
+            importlib.util.find_spec("mlx") is None
+            or importlib.util.find_spec("mlx.core") is None
+        ):
+            return False
+    except (ImportError, ValueError):
         return False
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import mlx.core as mx; print(int(bool(mx.metal.is_available())))",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and proc.stdout.strip().splitlines()[-1:] == ["1"]
 
 
 def backend() -> str | None:

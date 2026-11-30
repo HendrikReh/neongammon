@@ -47,6 +47,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
       - name: Build sdist
         run: |
@@ -73,6 +74,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
       - uses: actions/download-artifact@v4
         with:
@@ -86,9 +88,14 @@ jobs:
           python -m venv /tmp/sdist-venv
           /tmp/sdist-venv/bin/python -m pip install --no-deps sdist-wheelhouse/*.whl
           /tmp/sdist-venv/bin/python -m pip install 'numpy>=1.24' pytest
-          /tmp/sdist-venv/bin/python -I -m pytest -q tests/wheel_contents.py
-          /tmp/sdist-venv/bin/python -I -m neongammon info --json
-          /tmp/sdist-venv/bin/python -I -m neongammon probe --json
+          /tmp/sdist-venv/bin/python -I -m pytest -q \
+            tests/wheel_contents.py \
+            tests/test_runtime_and_cli.py \
+            tests/test_encoding_golden.py \
+            tests/test_native_safety.py
+          /tmp/sdist-venv/bin/neongammon info --json
+          /tmp/sdist-venv/bin/neongammon probe --json
+          /tmp/sdist-venv/bin/neongammon eval --level 1ply --json
 
   release_github:
     name: Attach wheels to the GitHub release

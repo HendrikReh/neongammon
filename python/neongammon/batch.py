@@ -52,8 +52,8 @@ from .facade import BgBotAnalyzer, _optimal_action
 from .runtime import _notify_thread_budget
 from .strategies import (
     _contact_cube_life, _contact_cube_slope, _extension_constant,
-    _normalize_cube_context, _validate_cube_limit,
-    load_bearoff_db, resolve_owner,
+    _normalize_cube_context, _resolved_thread_budget, _validate_cube_limit,
+    _validate_thread_count, load_bearoff_db, resolve_owner,
 )
 
 bgbot_cpp = load_native()
@@ -91,6 +91,7 @@ def _auto_threads(n_threads: int, n_positions: int, n_plies: int) -> int:
     """The thread count for a pre-roll / post-move batch: an explicit count
     as given; in auto mode at 1-ply, one worker per
     ``CHEAP_POSITIONS_PER_WORKER`` positions, at most one per core."""
+    n_threads = _validate_thread_count(n_threads, "n_threads")
     if n_threads > 0 or n_plies > 1:
         return n_threads
     return max(1, min(os.cpu_count() or 1, n_positions // CHEAP_POSITIONS_PER_WORKER))
@@ -268,6 +269,7 @@ def batch_evaluate(
         List of :class:`PositionEval`, one per input position.
     """
     n_plies = _check_level(eval_level)
+    n_threads = _validate_thread_count(n_threads, "n_threads")
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
         return []
@@ -303,7 +305,7 @@ def batch_evaluate(
     threads = _auto_threads(n_threads, len(cpp_positions), n_plies)
     _notify_thread_budget(
         "batch_evaluate",
-        threads if threads > 0 else (os.cpu_count() or 1),
+        _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
     raw_results = bgbot_cpp.batch_evaluate_positions(
@@ -376,6 +378,7 @@ def batch_post_move_evaluate(
         List of :class:`~neongammon.types.PostMoveAnalysis`, one per input position.
     """
     n_plies = _check_level(eval_level)
+    n_threads = _validate_thread_count(n_threads, "n_threads")
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
         return []
@@ -410,7 +413,7 @@ def batch_post_move_evaluate(
     threads = _auto_threads(n_threads, len(cpp_positions), n_plies)
     _notify_thread_budget(
         "batch_post_move_evaluate",
-        threads if threads > 0 else (os.cpu_count() or 1),
+        _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
     raw_results = bgbot_cpp.batch_evaluate_post_move(
@@ -546,6 +549,7 @@ def batch_cube_action_nply(
     2-ply these settings are accepted and ignored.
     """
     ply = _check_level(eval_level)
+    n_threads = _validate_thread_count(n_threads, "n_threads")
     bgbot_cpp._validate_batch_move_filter(ply, filter_max_moves, filter_threshold, False)
     models = _resolve_models(weights, models, bearoff_db)
     if not positions:
@@ -568,7 +572,7 @@ def batch_cube_action_nply(
         inputs.append((p["board"], info))
     _notify_thread_budget(
         "batch_cube_action_nply",
-        n_threads if n_threads > 0 else (os.cpu_count() or 1),
+        _resolved_thread_budget(n_threads),
         plies=ply, cubeful=True,
     )
     raw = bgbot_cpp.batch_cube_action_nply(
@@ -652,6 +656,7 @@ def batch_checker_play(
         at 3-ply and deeper every move is.
     """
     n_plies = _check_level(eval_level)
+    n_threads = _validate_thread_count(n_threads, "n_threads")
     bgbot_cpp._validate_batch_move_filter(n_plies, filter_max_moves, filter_threshold,
                                          n_plies in CUBEFUL_FILTERED_PLIES)
     models = _resolve_models(weights, models, bearoff_db)
@@ -694,7 +699,7 @@ def batch_checker_play(
 
     _notify_thread_budget(
         "batch_checker_play",
-        n_threads if n_threads > 0 else (os.cpu_count() or 1),
+        _resolved_thread_budget(n_threads),
         plies=n_plies, cubeful=True,
     )
     if n_plies == 1:

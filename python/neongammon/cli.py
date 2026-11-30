@@ -12,9 +12,23 @@ import math
 import sys
 from typing import Sequence
 
+from . import __version__
 from ._primitives import STARTING_BOARD, validate_board
 from .data import board_from_gnubg_position_string
 from .runtime import observe_thread_budgets, runtime_info
+from .text_export import compute_move_notation
+from .weights import available_models
+
+_PROBE_LEVELS: tuple[str, ...] = ("1ply", "2ply", "3ply", "4ply")
+
+
+class _CliUsageError(ValueError):
+    """Raised on CLI argument parsing errors so --json mode can format them."""
+
+
+class _CliArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str):  # type: ignore[override]
+        raise _CliUsageError(message)
 
 
 def _decode_gnubg_position_id(pos_id: str) -> list[int]:
@@ -44,7 +58,7 @@ def _parse_board(board_arg: str | None, gnubg_id: str | None) -> list[int]:
     if board_arg is not None and gnubg_id is not None:
         raise ValueError("Specify at most one of --board and --gnubg-id")
     if gnubg_id is not None:
-        return list(validate_board(_decode_gnubg_position_id(gnubg_id)))
+        return list(validate_board(_decode_gnubg_position_id(gnubg_id), nonterminal=True))
     if board_arg is None:
         return list(STARTING_BOARD)
     cleaned = board_arg.strip()
@@ -55,11 +69,12 @@ def _parse_board(board_arg: str | None, gnubg_id: str | None) -> list[int]:
         values = [int(tok) for tok in tokens]
     except ValueError as exc:
         raise ValueError("Board entries must be integers") from exc
-    return list(validate_board(values))
+    return list(validate_board(values, nonterminal=True))
 
 
 def _cmd_info(args: argparse.Namespace) -> int:
-    info = runtime_info()
+    info = dict(runtime_info())
+    avail = info.setdefault("available_models", available_models())
     if args.json:
         print(json.dumps(info, indent=2, sort_keys=True))
         return 0
@@ -72,13 +87,20 @@ def _cmd_info(args: argparse.Namespace) -> int:
         print(f"  Accelerate:    {info['accelerate_enabled']}")
     elif info.get("native_error"):
         print(f"  Native error:  {info['native_error']}")
-    print(f"  Model:         {info['production_model']} ({len(info['models'])} registered)")
+    avail_text = ", ".join(avail) if avail else "none"
+    print(
+        f"  Model:         {info['production_model']} "
+        f"({len(avail)}/{len(info['models'])} available: {avail_text})"
+    )
     print(f"  Bearoff DB:    {'available' if info['bearoff_db_available'] else 'missing'}")
     print(f"  MLX package:   {'installed' if info['mlx_installed'] else 'not installed'}")
     return 0
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
+    if args.threads < 0:
+        raise ValueError(f"--threads must be >= 0, got {args.threads}")
+
     from .facade import BgBotAnalyzer
     from .weights import default_weights
 
@@ -142,6 +164,16 @@ def _cmd_probe(args: argparse.Namespace) -> int:
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.threads < 0:
+        raise ValueError(f"--threads must be >= 0, got {args.threads}")
+    if args.top < 0:
+        raise ValueError(f"--top must be >= 0, got {args.top}")
+    if args.cubeless and args.dice is None:
+        raise ValueError(
+            "--cubeless cannot be used for cube action evaluation "
+            "(specify --dice for cubeless checker play)"
+        )
+
     from .facade import BgBotAnalyzer
 
     board = _parse_board(args.board, args.gnubg_id)
@@ -166,16 +198,27 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         result = analyzer.checker_play(board, d1, d2, **context)
         if args.json:
             data = asdict(result)
-            if args.top > 0:
-                data["moves"] = data["moves"][: args.top]
+            moves_out = data["moves"][: args.top] if args.top > 0 else data["moves"]
+            for entry in moves_out:
+                entry["move"] = (
+                    compute_move_notation(board, entry["board"], d1, d2) or "Cannot Move"
+                )
+            data["moves"] = moves_out
             print(json.dumps(data, indent=2))
             return 0
         print(f"Checker play ({d1}-{d2}, {result.eval_level}):")
         limit = args.top if args.top > 0 else len(result.moves)
-        for idx, move in enumerate(result.moves[:limit], start=1):
+        moves_to_show = result.moves[:limit]
+        notations = [
+            compute_move_notation(board, move.board, d1, d2) or "Cannot Move"
+            for move in moves_to_show
+        ]
+        width = max((len(n) for n in notations), default=0)
+        for idx, (move, notation) in enumerate(zip(moves_to_show, notations), start=1):
             p = move.probs
             print(
-                f"  {idx:2d}. eq={move.equity:+.4f} (diff={move.equity_diff:+.4f}) "
+                f"  {idx:2d}. {notation:<{width}}  eq={move.equity:+.4f} "
+                f"(diff={move.equity_diff:+.4f}) "
                 f"W={p.win:.3f} G={p.gammon_win:.3f}/{p.gammon_loss:.3f} [{move.eval_level}]"
             )
         return 0
@@ -198,9 +241,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _CliArgumentParser(
         prog="neongammon",
         description="NeonGammon neural-network backgammon engine CLI.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -209,7 +257,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_info.set_defaults(func=_cmd_info)
 
     p_probe = sub.add_parser("probe", help="Verify native extension, weights, and live evaluation.")
-    p_probe.add_argument("--level", default="1ply", help="Evaluation level to probe (default: 1ply).")
+    p_probe.add_argument(
+        "--level",
+        default="1ply",
+        choices=_PROBE_LEVELS,
+        help="Evaluation level to probe (default: 1ply).",
+    )
     p_probe.add_argument("--threads", type=int, default=1, help="Thread budget (default: 1).")
     p_probe.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_probe.set_defaults(func=_cmd_probe)
@@ -237,10 +290,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    want_json = "--json" in raw_argv
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args: argparse.Namespace | None = None
     try:
+        args = parser.parse_args(raw_argv)
         return int(args.func(args))
-    except (ValueError, RuntimeError, ImportError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (_CliUsageError, ValueError, RuntimeError, ImportError, FileNotFoundError, KeyError) as exc:
+        emit_json = bool(getattr(args, "json", want_json))
+        if emit_json:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
         return 2

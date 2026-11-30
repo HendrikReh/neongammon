@@ -1227,5 +1227,31 @@ class TestGnuBgAnalyzerLive(unittest.TestCase):
                 )
 
 
+class TestRunGnubgHomeIsolation(unittest.TestCase):
+    def test_run_gnubg_isolates_home_to_temp_directory(self):
+        from unittest.mock import Mock, patch
+        from neongammon import gnubg
+
+        captured = {}
+
+        def fake_run(argv, **kwargs):
+            captured["argv"] = argv
+            captured["env"] = kwargs.get("env")
+            captured["home_exists"] = os.path.isdir(kwargs["env"]["HOME"])
+            captured["cmd_exists"] = os.path.isfile(argv[-1])
+            return Mock(returncode=0, stdout="ok", stderr="")
+
+        real_home = os.environ.get("HOME", "")
+        with patch("neongammon.gnubg.subprocess.run", side_effect=fake_run):
+            out = gnubg._run_gnubg("hint\n", gnubg_path="/usr/bin/true")
+
+        self.assertEqual(out, "ok")
+        self.assertTrue(captured["home_exists"])
+        self.assertTrue(captured["cmd_exists"])
+        self.assertNotEqual(captured["env"]["HOME"], real_home)
+        # Temporary directory is cleaned up after _run_gnubg returns.
+        self.assertFalse(os.path.exists(captured["env"]["HOME"]))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

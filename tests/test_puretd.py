@@ -168,3 +168,50 @@ def test_puretd_rejects_invalid_board_before_native_evaluation(puretd):
     board[25] = 16
     with pytest.raises(ValueError, match="checker counts"):
         puretd.select_checker_move(board, 4, 3)
+
+
+def test_puretd_delegates_low_max_cube_value_to_analysis():
+    import threading
+    from types import SimpleNamespace
+    from neongammon.puretd import PureTDPolicy
+
+    policy = PureTDPolicy.__new__(PureTDPolicy)
+    policy._lock = threading.Lock()
+    policy._release = SimpleNamespace(alive=True)
+    policy._handle = object()
+    policy._checker_plies = 0
+
+    native_calls = 0
+
+    def fake_best_move(*args, **kwargs):
+        nonlocal native_calls
+        native_calls += 1
+        raise AssertionError("native PureTD should not be called for low max_cube_value")
+
+    policy._lib = SimpleNamespace(bgc_best_move=fake_best_move)
+
+    delegated = []
+    sentinel_board = list(ng.STARTING_BOARD)
+
+    def fake_checker_play(board, die1, die2, cube_value, owner_name, **kw):
+        delegated.append((cube_value, kw["max_cube_value"]))
+        return SimpleNamespace(moves=[SimpleNamespace(board=sentinel_board)])
+
+    policy.analysis = SimpleNamespace(checker_play=fake_checker_play)
+
+    # Low cube caps (2, 4, 32) at cube_value=1 must delegate to self.analysis.
+    for cap in (2, 4, 32):
+        got = policy.select_checker_move(
+            ng.STARTING_BOARD, 4, 3, cube_value=1, max_cube_value=cap
+        )
+        assert got == sentinel_board
+    assert delegated == [(1, 2), (1, 4), (1, 32)]
+    assert native_calls == 0
+
+    # At max_cube_value=64 or 1024 (with cube_value=1), PureTD takes the native path.
+    for cap in (0, 64, 1024):
+        with pytest.raises(AssertionError, match="native PureTD"):
+            policy.select_checker_move(
+                ng.STARTING_BOARD, 4, 3, cube_value=1, max_cube_value=cap
+            )
+    assert native_calls == 3
