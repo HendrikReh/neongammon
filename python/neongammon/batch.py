@@ -46,7 +46,7 @@ import threading
 from dataclasses import dataclass
 
 from ._native import load_native
-from ._primitives import _validate_away_scores
+from ._primitives import _validate_analysis_board, _validate_away_scores
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .facade import BgBotAnalyzer, _optimal_action
 from .runtime import _notify_thread_budget
@@ -100,6 +100,31 @@ def _auto_threads(n_threads: int, n_positions: int, n_plies: int) -> int:
 def _root_cube_life_kwargs() -> dict:
     return dict(contact_x=_contact_cube_life(ROOT_JANOWSKI_CUBE_LIFE_PLY),
                 contact_x_pip_slope=_contact_cube_slope(ROOT_JANOWSKI_CUBE_LIFE_PLY))
+
+
+def _group_by_rule_key(
+    items: list,
+    keys: list[tuple[bool, ...] | None],
+    fallback_key: tuple[bool, ...],
+) -> list[tuple[tuple[bool, ...], list[int], list]]:
+    """Group batch items by effective money-play rule flags.
+
+    Match rows pass ``None`` as their key because C++ ignores Jacoby/beaver on
+    match positions; merging them into the first money group keeps mixed
+    money+match batches in a single native call whenever all money rows share
+    the same flags.
+    """
+    default_key = next((k for k in keys if k is not None), fallback_key)
+    grouped: dict[tuple[bool, ...], tuple[list[int], list]] = {}
+    for idx, (item, raw_key) in enumerate(zip(items, keys)):
+        key = default_key if raw_key is None else raw_key
+        bucket = grouped.get(key)
+        if bucket is None:
+            grouped[key] = ([idx], [item])
+        else:
+            bucket[0].append(idx)
+            bucket[1].append(item)
+    return [(k, idxs, sub) for k, (idxs, sub) in grouped.items()]
 
 
 def _check_level(eval_level: str) -> int:
@@ -276,8 +301,9 @@ def batch_evaluate(
 
     # Build (board, cube_value, CubeOwner[, away1, away2, is_crawford[, max_cube_value]]) tuples for C++
     cpp_positions = []
+    rule_keys: list[tuple[bool, bool] | None] = []
     for p in positions:
-        board = list(p["board"])
+        board = _validate_analysis_board(p["board"])
         cube_value = p.get("cube_value", 1)
         cube_owner = resolve_owner(p.get("cube_owner", "centered"))
         away1 = p.get("away1", 0)
@@ -286,6 +312,10 @@ def batch_evaluate(
         max_cube_value = p.get("max_cube_value", 0)
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
+        if away1 == 0 and away2 == 0:
+            rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
+        else:
+            rule_keys.append(None)
         if max_cube_value:
             cpp_positions.append((board, cube_value, cube_owner,
                                   away1, away2, is_crawford, max_cube_value))
@@ -298,7 +328,7 @@ def batch_evaluate(
     # Jacoby and beaver apply to the money positions only: the native side
     # checks each position's match state (CubeInfo::jacoby_active needs
     # is_money(), and the beaver lives on the money paths), so match rows in
-    # the same batch ignore the flags and money rows keep them.
+    # the same batch ignore the flags and money rows keep their per-row flags.
 
     strategy = (models.base() if n_plies == 1 else
                 models.multipy(n_plies, filter_max_moves, filter_threshold))
@@ -308,10 +338,23 @@ def batch_evaluate(
         _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
-    raw_results = bgbot_cpp.batch_evaluate_positions(
-        cpp_positions, strategy, threads,
-        jacoby=jacoby, beaver=beaver, **_root_cube_life_kwargs(),
-    )
+    groups = _group_by_rule_key(cpp_positions, rule_keys, (False, False))
+    if len(groups) == 1:
+        (grp_jacoby, grp_beaver), _, grp_pos = groups[0]
+        raw_results = bgbot_cpp.batch_evaluate_positions(
+            grp_pos, strategy, threads,
+            jacoby=grp_jacoby, beaver=grp_beaver, **_root_cube_life_kwargs(),
+        )
+    else:
+        raw_results = [None] * len(cpp_positions)
+        for (grp_jacoby, grp_beaver), idxs, grp_pos in groups:
+            grp_threads = _auto_threads(n_threads, len(grp_pos), n_plies)
+            sub_results = bgbot_cpp.batch_evaluate_positions(
+                grp_pos, strategy, grp_threads,
+                jacoby=grp_jacoby, beaver=grp_beaver, **_root_cube_life_kwargs(),
+            )
+            for idx, r in zip(idxs, sub_results):
+                raw_results[idx] = r
 
     return [
         PositionEval(
@@ -385,8 +428,9 @@ def batch_post_move_evaluate(
 
     # Build (board, CubeOwner, cube_value[, away1, away2, is_crawford[, max_cube_value]]) tuples
     cpp_positions = []
+    rule_keys: list[tuple[bool] | None] = []
     for p in positions:
-        board = list(p["board"])
+        board = _validate_analysis_board(p["board"])
         cube_owner = resolve_owner(p.get("cube_owner", "centered"))
         away1 = p.get("away1", 0)
         away2 = p.get("away2", 0)
@@ -395,6 +439,10 @@ def batch_post_move_evaluate(
         max_cube_value = p.get("max_cube_value", 0)
         _validate_away_scores(away1, away2)
         _validate_cube_limit(cube_value, max_cube_value)
+        if away1 == 0 and away2 == 0:
+            rule_keys.append((bool(p.get("jacoby", jacoby)),))
+        else:
+            rule_keys.append(None)
         if max_cube_value:
             cpp_positions.append((board, cube_owner, cube_value,
                                   away1, away2, is_crawford, max_cube_value))
@@ -416,10 +464,23 @@ def batch_post_move_evaluate(
         _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
-    raw_results = bgbot_cpp.batch_evaluate_post_move(
-        cpp_positions, strategy, threads,
-        jacoby=jacoby, **_root_cube_life_kwargs(),
-    )
+    groups = _group_by_rule_key(cpp_positions, rule_keys, (False,))
+    if len(groups) == 1:
+        (grp_jacoby,), _, grp_pos = groups[0]
+        raw_results = bgbot_cpp.batch_evaluate_post_move(
+            grp_pos, strategy, threads,
+            jacoby=grp_jacoby, **_root_cube_life_kwargs(),
+        )
+    else:
+        raw_results = [None] * len(cpp_positions)
+        for (grp_jacoby,), idxs, grp_pos in groups:
+            grp_threads = _auto_threads(n_threads, len(grp_pos), n_plies)
+            sub_results = bgbot_cpp.batch_evaluate_post_move(
+                grp_pos, strategy, grp_threads,
+                jacoby=grp_jacoby, **_root_cube_life_kwargs(),
+            )
+            for idx, r in zip(idxs, sub_results):
+                raw_results[idx] = r
     level_label = f"{n_plies}-ply"
 
     return [
@@ -556,6 +617,7 @@ def batch_cube_action_nply(
         return []
     inputs = []
     for p in positions:
+        board = _validate_analysis_board(p["board"])
         value, cap = p.get("cube_value", 1), p.get("max_cube_value", 0)
         a1, a2 = p.get("away1", 0), p.get("away2", 0)
         row_jacoby, row_beaver = _normalize_cube_context(
@@ -569,7 +631,7 @@ def batch_cube_action_nply(
             p.get("contact_x", _contact_cube_life(ply, a1, a2)) if money else -1.0,
             p.get("contact_x_pip_slope", _contact_cube_slope(ply, a1, a2)) if money else 0.0,
         )
-        inputs.append((p["board"], info))
+        inputs.append((board, info))
     _notify_thread_budget(
         "batch_cube_action_nply",
         _resolved_thread_budget(n_threads),
@@ -665,12 +727,14 @@ def batch_checker_play(
 
     # Build input dicts with CubeOwner enum for C++
     cpp_inputs = []
+    rule_keys: list[tuple[bool, bool] | None] = []
     for p in positions:
+        board = _validate_analysis_board(p["board"])
         cube_value = p.get("cube_value", 1)
         max_cube_value = p.get("max_cube_value", 0)
         _validate_cube_limit(cube_value, max_cube_value)
         d = {
-            "board": list(p["board"]),
+            "board": board,
             "die1": p["die1"],
             "die2": p["die2"],
             "cube_value": cube_value,
@@ -680,6 +744,10 @@ def batch_checker_play(
         away2 = p.get("away2", 0)
         is_crawford = p.get("is_crawford", False)
         _validate_away_scores(away1, away2)
+        if away1 == 0 and away2 == 0:
+            rule_keys.append((bool(p.get("jacoby", jacoby)), bool(p.get("beaver", beaver))))
+        else:
+            rule_keys.append(None)
         if away1 != 0 or away2 != 0:
             d["away1"] = away1
             d["away2"] = away2
@@ -692,6 +760,9 @@ def batch_checker_play(
         cpp_inputs.append(d)
 
     strategy_1ply = models.base()
+    strategy_nply = (
+        None if n_plies == 1 else models.multipy(n_plies, filter_max_moves, filter_threshold)
+    )
 
     # Jacoby and beaver apply to the money positions only; the native side
     # checks each position's match state, so a match row never switches them
@@ -702,28 +773,40 @@ def batch_checker_play(
         _resolved_thread_budget(n_threads),
         plies=n_plies, cubeful=True,
     )
-    if n_plies == 1:
-        raw_results = bgbot_cpp.batch_checker_play(
-            cpp_inputs, strategy_1ply,
+
+    def _run_checker_group(grp_inputs: list[dict], grp_jacoby: bool, grp_beaver: bool):
+        if n_plies == 1:
+            return bgbot_cpp.batch_checker_play(
+                grp_inputs, strategy_1ply,
+                filter_max_moves, filter_threshold, n_threads,
+                jacoby=grp_jacoby,
+                beaver=grp_beaver,
+                contact_x_1ply=_contact_cube_life(1),
+                contact_x_pip_slope_1ply=_contact_cube_slope(1),
+            )
+        return bgbot_cpp.batch_checker_play(
+            grp_inputs, strategy_1ply,
+            strategy_nply,
             filter_max_moves, filter_threshold, n_threads,
-            jacoby=jacoby,
-            beaver=beaver,
-            contact_x_1ply=_contact_cube_life(1),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1),
-        )
-    else:
-        raw_results = bgbot_cpp.batch_checker_play(
-            cpp_inputs, strategy_1ply,
-            models.multipy(n_plies, filter_max_moves, filter_threshold),
-            filter_max_moves, filter_threshold, n_threads,
-            jacoby=jacoby,
-            beaver=beaver,
+            jacoby=grp_jacoby,
+            beaver=grp_beaver,
             contact_x_1ply=_contact_cube_life(1),
             contact_x_pip_slope_1ply=_contact_cube_slope(1),
             contact_x_nply=_contact_cube_life(n_plies),
             contact_x_pip_slope_nply=_contact_cube_slope(n_plies),
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
         )
+
+    groups = _group_by_rule_key(cpp_inputs, rule_keys, (False, False))
+    if len(groups) == 1:
+        (grp_jacoby, grp_beaver), _, grp_inputs = groups[0]
+        raw_results = _run_checker_group(grp_inputs, grp_jacoby, grp_beaver)
+    else:
+        raw_results = [None] * len(cpp_inputs)
+        for (grp_jacoby, grp_beaver), idxs, grp_inputs in groups:
+            sub_results = _run_checker_group(grp_inputs, grp_jacoby, grp_beaver)
+            for idx, r in zip(idxs, sub_results):
+                raw_results[idx] = r
     level_label = f"{n_plies}-ply"
 
     results = []

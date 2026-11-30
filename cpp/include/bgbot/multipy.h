@@ -21,12 +21,18 @@ namespace bgbot {
 class BearoffDB;  // forward declaration
 struct CubeDecision;
 
+#if defined(__aarch64__) || defined(__arm64__)
+inline constexpr std::size_t kCacheLineSize = 128;
+#else
+inline constexpr std::size_t kCacheLineSize = 64;
+#endif
+
 // Lock-free shared position cache for cross-thread sharing during rollouts.
 // Multiple threads read/write concurrently using a per-entry state machine:
 // 0=empty, 1=claimed (CAS-protected), 2=computing, 3=ready (safe to read),
 // 4=abandoned (tombstone preserving linear-probe chains after exceptions).
 struct SharedPosCache {
-    static constexpr std::size_t CAPACITY = 2 * 1024 * 1024;  // 2M entries
+    static constexpr std::size_t CAPACITY = 512 * 1024;  // 512K entries (~72 MiB)
     static constexpr std::size_t MASK = CAPACITY - 1;
     static constexpr int MAX_PROBE = 8;
     static constexpr int STATE_EMPTY = 0;
@@ -104,9 +110,7 @@ struct SharedPosCache {
 
     mutable std::vector<Entry> entries;
     mutable std::once_flag allocate_entries;
-    alignas(64) mutable std::atomic<std::size_t> hits{0};
-    alignas(64) mutable std::atomic<std::size_t> misses{0};
-    alignas(64) mutable std::atomic<std::size_t> inserts{0};
+    alignas(kCacheLineSize) mutable std::atomic<std::size_t> inserts{0};
 
     // A parallel rollout can complete entirely with scalar or live-cube
     // evaluations. Materialize the table only when a tree actually uses it.
@@ -120,8 +124,6 @@ struct SharedPosCache {
             e.plies = 0;
             e.state.store(STATE_EMPTY, std::memory_order_relaxed);
         }
-        hits.store(0, std::memory_order_relaxed);
-        misses.store(0, std::memory_order_relaxed);
         inserts.store(0, std::memory_order_relaxed);
     }
 
@@ -135,12 +137,10 @@ struct SharedPosCache {
             if (s == STATE_EMPTY) return nullptr;
             if (s == STATE_READY && entries[idx].hash == key
                 && entries[idx].plies == plies && entries[idx].board == board) {
-                hits.fetch_add(1, std::memory_order_relaxed);
                 return &entries[idx].probs;
             }
             idx = (idx + 1) & MASK;
         }
-        misses.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
 
@@ -186,7 +186,6 @@ struct SharedPosCache {
             if ((s == STATE_COMPUTING || s == STATE_READY) &&
                 e.hash == key && e.plies == plies && e.board == board) {
                 if (s == STATE_READY) {
-                    hits.fetch_add(1, std::memory_order_relaxed);
                     return {&e.probs, nullptr};
                 }
 
@@ -195,19 +194,16 @@ struct SharedPosCache {
                     int ready = e.state.load(std::memory_order_acquire);
                     if (ready == STATE_READY && e.hash == key
                         && e.plies == plies && e.board == board) {
-                        hits.fetch_add(1, std::memory_order_relaxed);
                         return {&e.probs, nullptr};
                     }
                     if (ready == STATE_EMPTY || ready == STATE_ABANDONED) break;
                 }
-                misses.fetch_add(1, std::memory_order_relaxed);
                 return {};
             }
 
             idx = (idx + 1) & MASK;
         }
 
-        misses.fetch_add(1, std::memory_order_relaxed);
         return {};
     }
 
@@ -415,6 +411,7 @@ public:
     // calls base_->batch_evaluate_candidates_best_prob directly).
     void set_bearoff_db(const BearoffDB* db) override;
     const BearoffDB* bearoff_db() const { return bearoff_db_; }
+    int benchmark_min_chunk() const override { return 8; }
 
     // Set a cheap filter strategy (e.g. PubEval) for pre-filtering opponent
     // candidates in N-ply evaluation before full-model scoring.
@@ -515,8 +512,8 @@ private:
         mutable std::size_t hits = 0;
         mutable std::size_t misses = 0;
         // Global atomic counters (aggregated across all threads)
-        static std::atomic<std::size_t> global_hits;
-        static std::atomic<std::size_t> global_misses;
+        alignas(kCacheLineSize) static std::atomic<std::size_t> global_hits;
+        alignas(kCacheLineSize) static std::atomic<std::size_t> global_misses;
 
         // The table (CAPACITY entries of 136 bytes, ~36 MB) is allocated on
         // the first insert, not with the thread: only the legacy recursion

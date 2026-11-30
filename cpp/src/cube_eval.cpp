@@ -477,7 +477,7 @@ class CheckerSubtrees {
         std::array<float, 4> equities;
         std::array<float, NUM_OUTPUTS> probs;
     };
-    struct Shard {
+    struct alignas(kCacheLineSize) Shard {
         std::mutex mutex;
         std::unordered_map<uint64_t, Entry> nodes;
     };

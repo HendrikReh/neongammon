@@ -286,6 +286,10 @@ py::list batch_evaluate_positions_impl(
     std::vector<PosInput> inputs(n);
     for (int i = 0; i < n; ++i) {
         py::tuple pos = positions[i].cast<py::tuple>();
+        if (py::len(pos) < 3) {
+            throw std::invalid_argument(
+                "position tuple must have at least 3 elements (board, cube_value, cube_owner)");
+        }
         auto checkers = pos[0].cast<std::vector<int>>();
         inputs[i].board = list_to_board(checkers);
         inputs[i].cube_value = pos[1].cast<int>();
@@ -390,6 +394,10 @@ py::list batch_evaluate_post_move_impl(
     std::vector<PosInput> inputs(n);
     for (int i = 0; i < n; ++i) {
         py::tuple pos = positions[i].cast<py::tuple>();
+        if (py::len(pos) < 2) {
+            throw std::invalid_argument(
+                "position tuple must have at least 2 elements (board, cube_owner)");
+        }
         auto checkers = pos[0].cast<std::vector<int>>();
         inputs[i].board = list_to_board(checkers);
         inputs[i].owner = pos[1].cast<CubeOwner>();

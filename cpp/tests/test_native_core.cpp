@@ -755,6 +755,112 @@ void test_rollout_seed_max_uint32() {
             "cubeful_cube_decision with seed=0xFFFFFFFFu must produce finite results");
 }
 
+void test_wave2_safety_perf_and_cube_caps() {
+    // 1. MultiPlyStrategy empty candidates guard (#135).
+    auto pubeval = std::make_shared<PubEval>();
+    MultiPlyStrategy mp2(pubeval, 2, MoveFilters::TINY, false, false, 1);
+    const Board start = make_starting_board();
+    std::vector<Board> empty_cands;
+    require(mp2.best_move_index(empty_cands, start) == 0,
+            "MultiPlyStrategy::best_move_index must guard empty candidates");
+
+    // 2. NeuralNetwork constructor validation and forward/batch/group float32 parity (#135, #137).
+    bool threw_hidden = false;
+    try { NeuralNetwork bad_h(0, NN_INPUTS); } catch (const std::invalid_argument&) { threw_hidden = true; }
+    require(threw_hidden, "NeuralNetwork must reject n_hidden <= 0");
+
+    bool threw_inputs = false;
+    try { NeuralNetwork bad_i(8, 0); } catch (const std::invalid_argument&) { threw_inputs = true; }
+    require(threw_inputs, "NeuralNetwork must reject n_inputs <= 0");
+
+    NeuralNetwork nn(40, EXTENDED_CONTACT_INPUTS, 0.1f, 123);
+    std::vector<Board> cands;
+    possible_boards(start, 3, 1, cands);
+    const int n_eval = std::min<int>(8, static_cast<int>(cands.size()));
+    require(n_eval >= 4, "need at least 4 candidates for NN parity check");
+    std::vector<float> flat(static_cast<size_t>(n_eval) * EXTENDED_CONTACT_INPUTS);
+    for (int i = 0; i < n_eval; ++i) {
+        auto enc = compute_extended_contact_inputs(cands[i]);
+        std::copy(enc.begin(), enc.end(), &flat[static_cast<size_t>(i) * EXTENDED_CONTACT_INPUTS]);
+    }
+    std::vector<std::array<float, NN_OUTPUTS>> batch_out(n_eval);
+    std::vector<std::array<float, NN_OUTPUTS>> group_out(n_eval);
+    nn.forward_batch(flat.data(), batch_out.data(), n_eval);
+    nn.forward_group(flat.data(), n_eval, group_out.data());
+    std::array<float, NN_OUTPUTS> group1_out{};
+    nn.forward_group(flat.data(), 1, &group1_out);
+    const auto single0 = nn.forward(flat.data());
+    for (int k = 0; k < NN_OUTPUTS; ++k) {
+        require(std::abs(group1_out[k] - single0[k]) <= 1e-6f,
+                "forward_group(count=1) must match forward()");
+    }
+    for (int i = 0; i < n_eval; ++i) {
+        const auto ref = nn.forward(&flat[static_cast<size_t>(i) * EXTENDED_CONTACT_INPUTS]);
+        for (int k = 0; k < NN_OUTPUTS; ++k) {
+            require(std::abs(batch_out[i][k] - ref[k]) <= 1e-6f,
+                    "forward_batch must agree with forward within 1e-6");
+            require(std::abs(group_out[i][k] - ref[k]) <= 1e-6f,
+                    "forward_group must agree with forward within 1e-6");
+        }
+    }
+
+    // NaN input guard in fast_sigmoid (must not trigger UBSan static_cast<int>(NaN)).
+    std::vector<float> nan_in(EXTENDED_CONTACT_INPUTS, std::numeric_limits<float>::quiet_NaN());
+    const auto nan_out = nn.forward(nan_in.data());
+    for (float v : nan_out) {
+        require(std::isfinite(v) && v >= 0.0f && v <= 1.0f, "NaN input must not produce UB or NaN output");
+    }
+
+    // 3. Overflow-safe max_cube_value cap in can_double and cube_is_dead (#138).
+    CubeInfo cap3_at_2{2, CubeOwner::CENTERED, {0, 0, false}, -1.0f, false, false, 3};
+    require(!can_double(cap3_at_2), "cube_value=2 with max_cube_value=3 must not allow doubling to 4");
+    require(cube_is_dead(cap3_at_2), "cube_value=2 with max_cube_value=3 must be dead");
+    CubeInfo cap4_at_2{2, CubeOwner::CENTERED, {0, 0, false}, -1.0f, false, false, 4};
+    require(can_double(cap4_at_2), "cube_value=2 with max_cube_value=4 must allow doubling to 4");
+    require(!cube_is_dead(cap4_at_2), "cube_value=2 with max_cube_value=4 must be live");
+
+    // 4. Strategy::benchmark_min_chunk virtual hook (#139).
+    RolloutConfig rcfg;
+    rcfg.n_trials = 36;
+    rcfg.truncation_depth = 2;
+    rcfg.decision_ply = 1;
+    rcfg.n_threads = 4;
+    RolloutStrategy rollout(pubeval, rcfg);
+    require(pubeval->benchmark_min_chunk() == 64, "base Strategy benchmark_min_chunk must be 64");
+    require(mp2.benchmark_min_chunk() == 8, "MultiPlyStrategy benchmark_min_chunk must be 8");
+    require(rollout.benchmark_min_chunk() == 4, "RolloutStrategy benchmark_min_chunk must be 4");
+
+    // 5. Parallel rollout prefill cancellation (#138).
+    rollout.cancel();
+    bool cancelled = false;
+    try {
+        (void)rollout.rollout_position(start);
+    } catch (const RolloutCancelled&) {
+        cancelled = true;
+    }
+    require(cancelled, "cancelled parallel rollout must throw RolloutCancelled");
+    rollout.reset_cancel();
+
+    // 6. 4-ply cubeful intermediate filter in best_move_index_cubeful_multi (#138).
+    Board small{};
+    small[2] = 2; small[3] = 1;
+    small[23] = -2; small[22] = -1;
+    std::vector<Board> small_cands;
+    possible_boards(small, 2, 1, small_cands);
+    require(small_cands.size() >= 2, "need at least 2 candidates for 4-ply cubeful filter test");
+    MultiPlyStrategy mp4(pubeval, 4, MoveFilters::TINY, false, false, 1);
+    CubeInfo cubes[2] = {
+        CubeInfo{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true},
+        CubeInfo{2, CubeOwner::PLAYER, {2, 1, false}, -1.0f, false, false},
+    };
+    int picks[2] = {-1, -1};
+    mp4.best_move_index_cubeful_multi(small_cands, small, cubes, 2, 0.68f, picks);
+    for (int c = 0; c < 2; ++c) {
+        require(picks[c] >= 0 && picks[c] < static_cast<int>(small_cands.size()),
+                "4-ply cubeful filter must produce valid candidate index");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -790,7 +896,8 @@ int main(int argc, char** argv) {
     test_dead_cube_efficiency_skip_predicates_and_eval();
     test_cube_value_validation();
     test_rollout_seed_max_uint32();
+    test_wave2_safety_perf_and_cube_caps();
 
-    std::cout << "test_native_core: all 12 test groups passed\n";
+    std::cout << "test_native_core: all 13 test groups passed\n";
     return 0;
 }

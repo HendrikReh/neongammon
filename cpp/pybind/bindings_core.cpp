@@ -46,6 +46,11 @@ std::vector<PRDecision> pr_decisions_from_py(py::list decisions_py) {
         auto d = item.cast<py::dict>();
         dec.board = list_to_board(d["board"].cast<std::vector<int>>());
         auto dice = d["dice"].cast<std::vector<int>>();
+        if (dice.size() != 2) {
+            throw std::invalid_argument("dice must contain exactly 2 elements");
+        }
+        validate_die(dice[0]);
+        validate_die(dice[1]);
         dec.die1 = dice[0];
         dec.die2 = dice[1];
         auto cands = d["candidates"].cast<std::vector<std::vector<int>>>();
@@ -53,6 +58,9 @@ std::vector<PRDecision> pr_decisions_from_py(py::list decisions_py) {
             dec.candidates.push_back(list_to_board(c));
         }
         dec.rollout_equities = d["rollout_equities"].cast<std::vector<double>>();
+        if (dec.rollout_equities.size() != dec.candidates.size()) {
+            throw std::invalid_argument("rollout_equities must match candidates length");
+        }
         decisions.push_back(std::move(dec));
     }
     return decisions;
@@ -373,7 +381,9 @@ void bind_core(py::module_& m) {
                                           PubEval::WeightSource pe_weights,
                                           int n_threads) {
         auto nn_ptr = std::make_shared<NeuralNetwork>(n_hidden);
-        nn_ptr->load_weights(weights_path);
+        if (!nn_ptr->load_weights(weights_path)) {
+            throw std::runtime_error("Failed to load weights: " + weights_path);
+        }
         NNStrategy nn_strat(nn_ptr);
         PubEval pe_strat(pe_weights);
         py::gil_scoped_release release;
@@ -639,14 +649,17 @@ void bind_core(py::module_& m) {
         if (info.ndim != 2 || info.shape[1] != 26) {
             throw std::runtime_error("boards must be shape [N, 26]");
         }
-        int n = static_cast<int>(info.shape[0]);
+        const size_t n = static_cast<size_t>(info.shape[0]);
         const int32_t* ptr = static_cast<const int32_t*>(info.ptr);
-        py::array_t<int32_t> result(n);
+        py::array_t<int32_t> result(info.shape[0]);
         auto result_ptr = static_cast<int32_t*>(result.request().ptr);
-        for (int i = 0; i < n; ++i) {
-            Board b;
-            for (int j = 0; j < 26; ++j) b[j] = ptr[i * 26 + j];
-            result_ptr[i] = static_cast<int32_t>(classify_game_plan(b));
+        {
+            py::gil_scoped_release release;
+            for (size_t i = 0; i < n; ++i) {
+                Board b;
+                for (int j = 0; j < 26; ++j) b[j] = ptr[i * 26 + static_cast<size_t>(j)];
+                result_ptr[i] = static_cast<int32_t>(classify_game_plan(b));
+            }
         }
         return result;
     }, "Classify game plan for a batch of boards. Returns int array: 0=purerace, 1=racing, 2=attacking, 3=priming, 4=anchoring",
@@ -667,23 +680,24 @@ void bind_core(py::module_& m) {
         auto info = boards_np.request();
         if (info.ndim != 2 || info.shape[1] != 26)
             throw std::runtime_error("boards must be shape [N, 26]");
-        int n = static_cast<int>(info.shape[0]);
+        const size_t n = static_cast<size_t>(info.shape[0]);
+        const size_t n_inputs_sz = static_cast<size_t>(n_inputs);
         const int32_t* data = static_cast<const int32_t*>(info.ptr);
 
-        py::array_t<float> result({n, n_inputs});
+        py::array_t<float> result({info.shape[0], static_cast<py::ssize_t>(n_inputs)});
         float* out = static_cast<float*>(result.request().ptr);
 
         {
             py::gil_scoped_release release;
-            for (int i = 0; i < n; ++i) {
+            for (size_t i = 0; i < n; ++i) {
                 Board board;
-                for (int j = 0; j < 26; ++j) board[j] = data[i * 26 + j];
+                for (int j = 0; j < 26; ++j) board[j] = data[i * 26 + static_cast<size_t>(j)];
                 if (n_inputs == TESAURO_INPUTS) {
                     auto inp = compute_tesauro_inputs(board);
-                    std::copy(inp.begin(), inp.end(), out + i * n_inputs);
+                    std::copy(inp.begin(), inp.end(), out + i * n_inputs_sz);
                 } else {
                     auto inp = compute_extended_contact_inputs(board);
-                    std::copy(inp.data(), inp.data() + n_inputs, out + i * n_inputs);
+                    std::copy(inp.data(), inp.data() + n_inputs, out + i * n_inputs_sz);
                 }
             }
         }
@@ -1398,19 +1412,22 @@ void bind_core(py::module_& m) {
         auto info = boards_np.request();
         if (info.ndim != 2 || info.shape[1] != 26)
             throw std::runtime_error("boards must be shape [N, 26]");
-        int n = static_cast<int>(info.shape[0]);
+        const size_t n = static_cast<size_t>(info.shape[0]);
         const int32_t* data = static_cast<const int32_t*>(info.ptr);
 
-        py::array_t<int32_t> player_out(n);
-        py::array_t<int32_t> opponent_out(n);
+        py::array_t<int32_t> player_out(info.shape[0]);
+        py::array_t<int32_t> opponent_out(info.shape[0]);
         auto p_ptr = static_cast<int32_t*>(player_out.request().ptr);
         auto o_ptr = static_cast<int32_t*>(opponent_out.request().ptr);
 
-        for (int i = 0; i < n; ++i) {
-            Board board;
-            for (int j = 0; j < 26; ++j) board[j] = data[i * 26 + j];
-            p_ptr[i] = static_cast<int32_t>(classify_game_plan(board));
-            o_ptr[i] = static_cast<int32_t>(classify_game_plan(flip(board)));
+        {
+            py::gil_scoped_release release;
+            for (size_t i = 0; i < n; ++i) {
+                Board board;
+                for (int j = 0; j < 26; ++j) board[j] = data[i * 26 + static_cast<size_t>(j)];
+                p_ptr[i] = static_cast<int32_t>(classify_game_plan(board));
+                o_ptr[i] = static_cast<int32_t>(classify_game_plan(flip(board)));
+            }
         }
         return py::make_tuple(player_out, opponent_out);
     }, "Classify (player, opponent) game plans for a batch of boards. "

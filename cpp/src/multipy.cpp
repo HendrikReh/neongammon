@@ -272,8 +272,8 @@ void multipy_cooperative_for(int n_items, int n_workers, std::function<void(int)
 
 // ======================== Static Members ========================
 
-std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_hits{0};
-std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_misses{0};
+alignas(kCacheLineSize) std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_hits{0};
+alignas(kCacheLineSize) std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_misses{0};
 std::atomic<std::uint64_t> MultiPlyStrategy::next_cache_salt_{1};
 
 // ======================== Shared Cache ========================
@@ -812,7 +812,7 @@ int MultiPlyStrategy::best_move_index_impl(
     const std::vector<Board>& candidates, const Board& pre_move_board) const
 {
     const int n = static_cast<int>(candidates.size());
-    if (n == 1) return 0;
+    if (n <= 1) return 0;
 
     // At 1-ply, just delegate to base strategy with proper pre-move board
     if (n_plies_ == 1) {
@@ -929,8 +929,8 @@ int MultiPlyStrategy::best_move_index_impl(
 //      cubeful-1-ply favorites reach the N-ply rescore. (See below for the
 //      correctness motivation; the old cubeless filter dropped match-defensive
 //      moves before the cubeful tree could see them.)
-//   2. Subsequent ply > 1 filter steps stay cubeless for now (only fire at
-//      4-ply target).
+//   2. Subsequent ply > 1 filter steps (4-ply+) also filter per-cube cubefully
+//      via cubeful_equity_nply_multi so match-defensive moves survive.
 //   3. Final N-ply cubeful evaluation per survivor via cubeful_equity_nply_multi
 //      (one call per survivor; shares its NN tree across all cube states).
 //      For each cube state, return the survivor with the highest cubeful equity.
@@ -993,40 +993,83 @@ void MultiPlyStrategy::best_move_index_cubeful_multi(
         return;
     }
 
-    // ----- Subsequent filter steps (currently cubeless; only fires at 4-ply) -----
-    //
-    // TODO: For full correctness at 4-ply in extreme match positions, this
-    // step should also become per-cube cubeful (call cubeful_equity_nply_multi
-    // at step.ply for each survivor across all cubes, then union top-K per
-    // cube). For now it stays cubeless — the 1-ply cubeful union above already
-    // ensures each cube's cubeful-1-ply favorite reaches this step.
+    // Pre-flip cube states once: owner toggles, away scores swap (match only),
+    // cube_value/jacoby/beaver/etc. unchanged. Shared by intermediate cubeful
+    // filter steps and the final N-ply cubeful evaluation.
+    std::vector<CubeInfo> opp_cubes(n_cubes);
+    for (int c = 0; c < n_cubes; ++c) {
+        opp_cubes[c] = cubes[c];
+        opp_cubes[c].owner = flip_owner(opp_cubes[c].owner);
+        if (!opp_cubes[c].is_money()) {
+            std::swap(opp_cubes[c].match.away1, opp_cubes[c].match.away2);
+        }
+    }
 
-    std::vector<double> equities(n);
+    // ----- Subsequent filter steps (per-cube cubeful union; fires at 4-ply+) -----
+    //
+    // Score each survivor across all cubes at step.ply via
+    // cubeful_equity_nply_multi (opponent POV; lower is better for mover), then
+    // union each cube's top `max_moves` within `threshold` so match-defensive
+    // moves survive to the final N-ply evaluation.
     for (size_t step_idx = 1; step_idx < filter_chain_.size(); ++step_idx) {
-        if (static_cast<int>(survivors.size()) <= 1) break;
+        const int n_step_surv = static_cast<int>(survivors.size());
+        if (n_step_surv <= 1) break;
         const auto& step = filter_chain_[step_idx];
 
-        for (int idx : survivors) {
-            auto probs = (filter_strat_ || full_depth_opponent_)
-                ? evaluate_probs_nply_impl(
-                      candidates[idx], pre_move_board, step.ply, false)
-                : cubeless_tree_probs(
-                      candidates[idx], pre_move_board, step.ply, 1,
-                      /*deep_prefilter=*/true);
-            equities[idx] = compute_equity(probs);
-        }
-        std::sort(survivors.begin(), survivors.end(),
-                  [&](int a, int b) { return equities[a] > equities[b]; });
+        std::vector<std::vector<float>> step_cf(n_step_surv, std::vector<float>(n_cubes));
+        auto eval_step = [&](int i) {
+            Board opp_board = flip(candidates[survivors[i]]);
+            cubeful_equity_nply_multi(
+                opp_board, opp_cubes.data(), n_cubes,
+                *base_, step.ply,
+                step_cf[i].data(),
+                MoveFilters::TINY, 1,
+                move_prefilter_ ? move_prefilter_.get() : nullptr,
+                /*fTop=*/false, nullptr, /*deep_prefilter=*/true, &pre_move_board);
+        };
 
-        double best_eq = equities[survivors[0]];
-        int keep = 0;
-        for (int idx : survivors) {
-            if (keep >= step.max_moves) break;
-            if (best_eq - equities[idx] > step.threshold) break;
-            ++keep;
+        if (parallel_evaluate_ && step.ply > 2) {
+            int n_threads = std::min<int>(parallel_thread_count(step.ply), n_step_surv);
+            if (n_threads > 1) {
+                multipy_parallel_for(n_step_surv, n_threads, eval_step);
+            } else {
+                for (int i = 0; i < n_step_surv; ++i) eval_step(i);
+            }
+        } else {
+            for (int i = 0; i < n_step_surv; ++i) eval_step(i);
         }
-        if (keep < 1) keep = 1;
-        survivors.resize(keep);
+
+        std::vector<bool> in_next(n_step_surv, false);
+        std::vector<int> next_survivors;
+        next_survivors.reserve(std::min(n_step_surv, step.max_moves * n_cubes));
+        std::vector<std::pair<float, int>> ranked;
+        ranked.reserve(n_step_surv);
+
+        for (int c = 0; c < n_cubes; ++c) {
+            ranked.clear();
+            for (int i = 0; i < n_step_surv; ++i) {
+                ranked.emplace_back(step_cf[i][c], i);
+            }
+            // Opponent POV: ascending order puts mover's best move first.
+            std::sort(ranked.begin(), ranked.end(),
+                      [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                          if (a.first != b.first) return a.first < b.first;
+                          return a.second < b.second;
+                      });
+            const float best_opp_cf = ranked[0].first;
+            int keep = 0;
+            for (const auto& entry : ranked) {
+                if (keep >= step.max_moves) break;
+                if (entry.first - best_opp_cf > step.threshold) break;
+                if (!in_next[entry.second]) {
+                    in_next[entry.second] = true;
+                    next_survivors.push_back(survivors[entry.second]);
+                }
+                ++keep;
+            }
+        }
+        if (next_survivors.empty()) next_survivors.push_back(survivors[0]);
+        survivors = std::move(next_survivors);
     }
 
     if (survivors.size() == 1) {
@@ -1049,17 +1092,6 @@ void MultiPlyStrategy::best_move_index_cubeful_multi(
     const int n_surv = static_cast<int>(survivors.size());
     // cf_equities[i][c] = cubeful equity (in OPPONENT's POV) of survivor i under cube c
     std::vector<std::vector<float>> cf_equities(n_surv, std::vector<float>(n_cubes));
-
-    // Pre-flip cube states once: owner toggles, away scores swap (match only),
-    // cube_value/jacoby/beaver/etc. unchanged.
-    std::vector<CubeInfo> opp_cubes(n_cubes);
-    for (int c = 0; c < n_cubes; ++c) {
-        opp_cubes[c] = cubes[c];
-        opp_cubes[c].owner = flip_owner(opp_cubes[c].owner);
-        if (!opp_cubes[c].is_money()) {
-            std::swap(opp_cubes[c].match.away1, opp_cubes[c].match.away2);
-        }
-    }
 
     auto eval_one = [&](int i) {
         Board opp_board = flip(candidates[survivors[i]]);

@@ -94,8 +94,8 @@ inline CubeInfo flip_cube_perspective(const CubeInfo& cube) {
 inline bool can_double(const CubeInfo& ci) {
     if (ci.cube_value < 1 || ci.cube_value > (1 << 27))
         return false;
-    // Cube at or above max → cannot double (max_cube_value=1 means cubeless)
-    if (ci.max_cube_value > 0 && ci.cube_value >= ci.max_cube_value)
+    // Doubling would exceed max_cube_value (max_cube_value=1 means cubeless)
+    if (ci.max_cube_value > 0 && ci.cube_value > ci.max_cube_value / 2)
         return false;
     if (!ci.is_money()) {
         return can_double_match(ci.match.away1, ci.match.away2,
@@ -124,7 +124,7 @@ inline bool cube_is_dead(const CubeInfo& ci) {
     // checker play on a match-dead cube 20x slower (0.59s -> 11.9s). The
     // match-aware rule lives in is_dead_cube_for_eval() below, which the
     // Janowski conversion and cube-efficiency skip both consult.
-    return ci.max_cube_value > 0 && ci.cube_value >= ci.max_cube_value;
+    return ci.max_cube_value > 0 && ci.cube_value > ci.max_cube_value / 2;
 }
 
 // True when no useful cube action is possible for either player in the current
@@ -166,7 +166,7 @@ inline bool is_post_crawford_auto_double(const CubeInfo& cube) {
     if (cube.owner != CubeOwner::CENTERED && cube.owner != trailer_owns)
         return false;
     if (trailer_away <= cv) return false;
-    if (cube.max_cube_value > 0 && 2 * cv > cube.max_cube_value) return false;
+    if (cube.max_cube_value > 0 && cv > cube.max_cube_value / 2) return false;
     return true;
 }
 

@@ -68,6 +68,20 @@ def validate_board(board: Iterable[int], *, nonterminal: bool = False) -> tuple[
     return ints
 
 
+def _validate_analysis_board(board: Iterable[int]) -> list[int]:
+    """Validate a board for analysis entry points.
+
+    Rejects wrong length, non-integers/booleans, negative bars, > 15 checkers
+    for either side, and impossible boards where both sides have 0 checkers.
+    Single-side terminal boards are allowed (e.g. resignations and last-checker
+    bearoffs in post-move evaluation or rollouts).
+    """
+    ints = validate_board(board)
+    if not any(ints):
+        raise ValueError("board cannot have 0 checkers for both sides")
+    return list(ints)
+
+
 def flip_board(board: Sequence[int]) -> list[int]:
     """Flip a 26-element board to the other player's perspective."""
     return [board[25], *(-board[i] for i in range(24, 0, -1)), board[0]]

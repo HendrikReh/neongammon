@@ -195,6 +195,11 @@ public:
         return best_move_index(candidates, pre_move_board);
     }
 
+    // Minimum number of benchmark scenarios per worker thread. Cheap 1-ply
+    // evaluators use larger chunks; heavier strategies (MultiPlyStrategy,
+    // RolloutStrategy) override with smaller thresholds.
+    virtual int benchmark_min_chunk() const { return 64; }
+
     // Evaluate a post-move board position. Higher = better for player 1.
     // The board is from player 1's perspective.
     // `pre_move_is_race` is the race classification of the board BEFORE

@@ -253,9 +253,21 @@ void bind_training(py::module_& m) {
                                   int print_interval,
                                   const std::string& save_path,
                                   std::shared_ptr<ScenarioSet> benchmark_ss) {
+        if (n_hidden <= 0) {
+            throw std::invalid_argument("n_hidden must be positive");
+        }
         if (n_inputs < 1 || n_inputs > EXTENDED_CONTACT_INPUTS) {
             throw std::invalid_argument(
                 "n_inputs must be between 1 and " + std::to_string(EXTENDED_CONTACT_INPUTS));
+        }
+        if (batch_size <= 0) {
+            throw std::invalid_argument("batch_size must be positive");
+        }
+        if (print_interval <= 0) {
+            throw std::invalid_argument("print_interval must be positive");
+        }
+        if (epochs < 0) {
+            throw std::invalid_argument("epochs must be non-negative");
         }
         // Validate input shapes
         auto boards_info = boards_np.request();
@@ -266,10 +278,16 @@ void bind_training(py::module_& m) {
         if (targets_info.ndim != 2 || targets_info.shape[1] != 5) {
             throw std::runtime_error("targets must be shape [N, 5]");
         }
-        int n_positions = static_cast<int>(boards_info.shape[0]);
-        if (targets_info.shape[0] != n_positions) {
+        const int64_t n_positions_i64 = boards_info.shape[0];
+        if (n_positions_i64 <= 0) {
+            throw std::invalid_argument("boards must contain at least one position");
+        }
+        if (targets_info.shape[0] != n_positions_i64) {
             throw std::runtime_error("boards and targets must have same number of rows");
         }
+        const size_t n_positions = static_cast<size_t>(n_positions_i64);
+        const size_t n_inputs_sz = static_cast<size_t>(n_inputs);
+        const size_t batch_size_sz = static_cast<size_t>(batch_size);
 
         const int32_t* boards_ptr = static_cast<const int32_t*>(boards_info.ptr);
         const float* targets_ptr = static_cast<const float*>(targets_info.ptr);
@@ -283,18 +301,18 @@ void bind_training(py::module_& m) {
         }
 
         // Pre-encode all positions
-        std::vector<float> all_inputs(n_positions * n_inputs);
-        for (int i = 0; i < n_positions; ++i) {
+        std::vector<float> all_inputs(n_positions * n_inputs_sz);
+        for (size_t i = 0; i < n_positions; ++i) {
             Board b;
             for (int j = 0; j < 26; ++j) {
-                b[j] = boards_ptr[i * 26 + j];
+                b[j] = boards_ptr[i * 26 + static_cast<size_t>(j)];
             }
             if (n_inputs == TESAURO_INPUTS) {
                 auto inp = compute_tesauro_inputs(b);
-                std::copy(inp.begin(), inp.end(), &all_inputs[i * n_inputs]);
+                std::copy(inp.begin(), inp.end(), &all_inputs[i * n_inputs_sz]);
             } else {
                 auto inp = compute_extended_contact_inputs(b);
-                std::copy(inp.data(), inp.data() + n_inputs, &all_inputs[i * n_inputs]);
+                std::copy(inp.data(), inp.data() + n_inputs, &all_inputs[i * n_inputs_sz]);
             }
         }
 
@@ -315,78 +333,79 @@ void bind_training(py::module_& m) {
         }
 
         // Shuffle indices
-        std::vector<int> indices(n_positions);
-        for (int i = 0; i < n_positions; ++i) indices[i] = i;
+        std::vector<size_t> indices(n_positions);
+        for (size_t i = 0; i < n_positions; ++i) indices[i] = i;
         std::mt19937 rng(seed);
-
-        py::gil_scoped_release release;
 
         auto t_start = std::chrono::steady_clock::now();
         double best_score = 1e9;
         std::string best_weights_path = save_path.empty() ? "" : save_path + ".best";
 
-        for (int epoch = 0; epoch < epochs; ++epoch) {
-            // Shuffle
-            std::shuffle(indices.begin(), indices.end(), rng);
+        {
+            py::gil_scoped_release release;
 
-            // Mini-batch SGD
-            double epoch_loss = 0.0;
-            for (int start = 0; start < n_positions; start += batch_size) {
-                int end = std::min(start + batch_size, n_positions);
-                for (int b = start; b < end; ++b) {
-                    int idx = indices[b];
-                    const float* inp = &all_inputs[idx * n_inputs];
-                    std::array<float, NN_OUTPUTS> target;
-                    for (int k = 0; k < 5; ++k) {
-                        target[k] = targets_ptr[idx * 5 + k];
-                    }
-                    auto pred = nn->forward_with_gradients(inp);
-                    nn->td_update(target, alpha);
+            for (int epoch = 0; epoch < epochs; ++epoch) {
+                // Shuffle
+                std::shuffle(indices.begin(), indices.end(), rng);
 
-                    // Accumulate loss for monitoring
-                    for (int k = 0; k < 5; ++k) {
-                        float d = pred[k] - target[k];
-                        epoch_loss += d * d;
+                // Mini-batch SGD
+                double epoch_loss = 0.0;
+                for (size_t start = 0; start < n_positions; start += batch_size_sz) {
+                    size_t end = std::min(start + batch_size_sz, n_positions);
+                    for (size_t b = start; b < end; ++b) {
+                        size_t idx = indices[b];
+                        const float* inp = &all_inputs[idx * n_inputs_sz];
+                        std::array<float, NN_OUTPUTS> target;
+                        for (int k = 0; k < 5; ++k) {
+                            target[k] = targets_ptr[idx * 5 + static_cast<size_t>(k)];
+                        }
+                        auto pred = nn->forward_with_gradients(inp);
+                        nn->td_update(target, alpha);
+
+                        // Accumulate loss for monitoring
+                        for (int k = 0; k < 5; ++k) {
+                            float d = pred[k] - target[k];
+                            epoch_loss += d * d;
+                        }
                     }
                 }
-            }
-            epoch_loss /= n_positions;
+                epoch_loss /= static_cast<double>(n_positions);
 
-            auto t_now = std::chrono::steady_clock::now();
-            double elapsed = std::chrono::duration<double>(t_now - t_start).count();
+                auto t_now = std::chrono::steady_clock::now();
+                double elapsed = std::chrono::duration<double>(t_now - t_start).count();
 
-            // Benchmark
-            double bm_score = -1.0;
-            if (bm_scenarios && !bm_scenarios->empty()) {
-                BenchmarkResult bm = score_benchmarks(strat, *bm_scenarios, 0);
-                bm_score = bm.score();
-            }
-
-            if (epoch % print_interval == 0 || epoch == epochs - 1) {
-                std::ostringstream message;
-                message << "Epoch " << std::setw(4) << epoch
-                        << "  loss=" << std::fixed << std::setprecision(6) << epoch_loss
-                        << "  score=" << std::setprecision(2) << bm_score
-                        << "  time=" << std::setprecision(1) << elapsed << "s";
-                std::cout << message.str() << std::endl;
-            }
-
-            // Save best
-            if (bm_score >= 0 && bm_score < best_score) {
-                best_score = bm_score;
-                if (!best_weights_path.empty()) {
-                    nn->save_weights(best_weights_path);
+                // Benchmark
+                double bm_score = -1.0;
+                if (bm_scenarios && !bm_scenarios->empty()) {
+                    BenchmarkResult bm = score_benchmarks(strat, *bm_scenarios, 0);
+                    bm_score = bm.score();
                 }
-            }
 
-            // Save periodic
-            if (!save_path.empty() && (epoch % print_interval == 0 || epoch == epochs - 1)) {
-                nn->save_weights(save_path);
+                if (epoch % print_interval == 0 || epoch == epochs - 1) {
+                    std::ostringstream message;
+                    message << "Epoch " << std::setw(4) << epoch
+                            << "  loss=" << std::fixed << std::setprecision(6) << epoch_loss
+                            << "  score=" << std::setprecision(2) << bm_score
+                            << "  time=" << std::setprecision(1) << elapsed << "s";
+                    std::cout << message.str() << std::endl;
+                }
+
+                // Save best
+                if (bm_score >= 0 && bm_score < best_score) {
+                    best_score = bm_score;
+                    if (!best_weights_path.empty()) {
+                        nn->save_weights(best_weights_path);
+                    }
+                }
+
+                // Save periodic
+                if (!save_path.empty() && (epoch % print_interval == 0 || epoch == epochs - 1)) {
+                    nn->save_weights(save_path);
+                }
             }
         }
 
-        // Return results as dict
-        py::gil_scoped_acquire acquire;
+        // Return results as dict (GIL re-acquired when release scope exited)
         py::dict result;
         result["best_score"] = best_score;
         result["epochs"] = epochs;

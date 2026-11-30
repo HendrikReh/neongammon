@@ -248,3 +248,134 @@ def test_td_train_releases_gil(tmp_path):
 
     assert res.games_played == 4
     assert ticks >= 1
+
+
+def test_supervised_train_validation_and_gil_safety():
+    empty_boards = np.zeros((0, 26), dtype=np.int32)
+    empty_targets = np.zeros((0, 5), dtype=np.float32)
+    boards = np.asarray([STARTING_BOARD, flip_board(STARTING_BOARD)], dtype=np.int32)
+    targets = np.asarray(
+        [[0.5, 0.1, 0.01, 0.1, 0.01], [0.5, 0.1, 0.01, 0.1, 0.01]], dtype=np.float32
+    )
+
+    with pytest.raises(ValueError, match="at least one position"):
+        bgbot_cpp.supervised_train(empty_boards, empty_targets, n_hidden=4, epochs=1)
+    with pytest.raises(ValueError, match="batch_size"):
+        bgbot_cpp.supervised_train(boards, targets, n_hidden=4, epochs=1, batch_size=0)
+    with pytest.raises(ValueError, match="print_interval"):
+        bgbot_cpp.supervised_train(boards, targets, n_hidden=4, epochs=1, print_interval=0)
+    with pytest.raises(ValueError, match="n_hidden"):
+        bgbot_cpp.supervised_train(boards, targets, n_hidden=0, epochs=1)
+
+    res = bgbot_cpp.supervised_train(
+        boards, targets, n_hidden=4, n_inputs=196, alpha=0.01, epochs=1, batch_size=2, print_interval=1
+    )
+    assert res["epochs"] == 1
+    assert res["total_seconds"] >= 0.0
+
+
+def test_pybind_input_validation_and_max_cube_cap():
+    base = _load_base()
+    owner = bgbot_cpp.CubeOwner.CENTERED
+
+    with pytest.raises(ValueError, match="n_hidden"):
+        bgbot_cpp.NeuralNetwork(0, 196)
+    with pytest.raises(ValueError, match="n_inputs"):
+        bgbot_cpp.NeuralNetwork(8, 0)
+
+    with pytest.raises(RuntimeError, match="Failed to load weights"):
+        bgbot_cpp.play_games_nn_vs_pubeval("/nonexistent/does_not_exist.weights", n_hidden=8, n_games=1)
+
+    with pytest.raises(ValueError, match="at least 3 elements"):
+        bgbot_cpp.batch_evaluate_positions([(list(STARTING_BOARD), 1)], base)
+    with pytest.raises(ValueError, match="at least 2 elements"):
+        bgbot_cpp.batch_evaluate_post_move([(list(STARTING_BOARD),)], base)
+
+    bad_dice_dec = [{
+        "board": list(STARTING_BOARD),
+        "dice": [3],
+        "candidates": [list(STARTING_BOARD)],
+        "rollout_equities": [0.0],
+    }]
+    with pytest.raises(ValueError, match="dice"):
+        bgbot_cpp.score_benchmark_pr_strategy(bad_dice_dec, base)
+
+    bad_eq_dec = [{
+        "board": list(STARTING_BOARD),
+        "dice": [3, 1],
+        "candidates": [list(STARTING_BOARD), list(STARTING_BOARD)],
+        "rollout_equities": [0.0],
+    }]
+    with pytest.raises(ValueError, match="rollout_equities"):
+        bgbot_cpp.score_benchmark_pr_strategy(bad_eq_dec, base)
+
+    # Overflow-safe max_cube_value cap (#138): cube=2 cannot double when max_cube_value=3.
+    assert bgbot_cpp.can_double_match(0, 0, 2, owner, False, 3) is False
+    assert bgbot_cpp.can_double_match(0, 0, 2, owner, False, 4) is True
+
+
+@pytest.mark.parametrize("bad_board", [
+    [0, 16] + [0] * 24,       # > 15 player checkers
+    [0, -16] + [0] * 24,      # > 15 opponent checkers
+    [-1, 1] + [0] * 24,       # negative opponent bar
+    [0, 1] + [0] * 23 + [-1], # negative player bar
+    [0] * 25,                 # wrong length
+    [0] * 26,                 # both sides have 0 checkers
+])
+def test_python_api_rejects_illegal_boards(bad_board):
+    from neongammon import (
+        BgBotAnalyzer,
+        batch_checker_play,
+        batch_cube_action,
+        batch_cube_action_nply,
+        batch_evaluate,
+        batch_post_move_evaluate,
+    )
+
+    analyzer = BgBotAnalyzer(eval_level="1ply")
+    with pytest.raises(ValueError):
+        analyzer.checker_play(bad_board, 3, 1)
+    with pytest.raises(ValueError):
+        analyzer.post_move_analytics(bad_board)
+    with pytest.raises(ValueError):
+        analyzer.cube_action(bad_board)
+    with pytest.raises(ValueError):
+        analyzer.cube_decision(bad_board)
+    with pytest.raises(ValueError):
+        analyzer.epc(bad_board)
+
+    analyzer2 = BgBotAnalyzer(eval_level="2ply")
+    with pytest.raises(ValueError):
+        analyzer2.top_two_promote(bad_board, [])
+
+    with pytest.raises(ValueError):
+        batch_evaluate([{"board": bad_board}], n_threads=1)
+    with pytest.raises(ValueError):
+        batch_post_move_evaluate([{"board": bad_board}], n_threads=1)
+    with pytest.raises(ValueError):
+        batch_cube_action([{"board": bad_board}], n_threads=1)
+    with pytest.raises(ValueError):
+        batch_cube_action_nply([{"board": bad_board}], eval_level="1ply", n_threads=1)
+    with pytest.raises(ValueError):
+        batch_checker_play([{"board": bad_board, "die1": 3, "die2": 1}], n_threads=1)
+
+
+def test_single_side_terminal_board_allowed_for_post_move_and_rollout():
+    """NeonDojo submits valid single-side terminal boards for resignations / bearoffs."""
+    from neongammon import BgBotAnalyzer, batch_post_move_evaluate
+
+    # Player has borne off all 15 checkers; opponent still has 1 checker on their 1-pt (index 24).
+    terminal_win = [0] * 24 + [-1, 0]
+
+    a1 = BgBotAnalyzer(eval_level="1ply")
+    pm1 = a1.post_move_analytics(terminal_win)
+    assert pm1.probs.win == pytest.approx(1.0)
+    assert pm1.cubeless_equity == pytest.approx(1.0)
+
+    bpm = batch_post_move_evaluate([{"board": terminal_win}], eval_level="1ply", n_threads=1)
+    assert len(bpm) == 1
+    assert bpm[0].probs.win == pytest.approx(1.0)
+
+    ar = BgBotAnalyzer(eval_level="truncated1", parallel_threads=1)
+    pmr = ar.post_move_analytics(terminal_win)
+    assert pmr.probs.win == pytest.approx(1.0)

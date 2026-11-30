@@ -78,15 +78,16 @@ std::array<float, NN_OUTPUTS> NNStrategy::evaluate_probs(
 int NNStrategy::best_move_index(const std::vector<Board>& candidates,
                                 bool pre_move_is_race) const {
     const int n = static_cast<int>(candidates.size());
-    if (n == 1) return 0;
+    if (n <= 1) return 0;
 
     const int ni = nn_->n_inputs();
     const bool use_extended = (ni == EXTENDED_CONTACT_INPUTS);
 
     constexpr int STACK_MAX = 32;
 
-    // Flat input buffer: ni floats per position
-    std::vector<float> inputs_flat(n * ni);
+    // Flat input buffer: ni floats per position (reused per thread)
+    thread_local std::vector<float> inputs_flat;
+    inputs_flat.resize(static_cast<size_t>(n) * ni);
     std::array<float, NN_OUTPUTS> outputs_stack[STACK_MAX];
     int eval_indices_stack[STACK_MAX];
 
@@ -461,30 +462,8 @@ int GamePlanStrategy::best_move_index(const std::vector<Board>& candidates,
 
 int GamePlanStrategy::best_move_index(const std::vector<Board>& candidates,
                                       const Board& pre_move_board) const {
-    const int n = static_cast<int>(candidates.size());
-    if (n == 1) return 0;
-
-    // Classify the PRE-MOVE board to determine which NN to use for all candidates
-    GamePlan gp = classify_game_plan(pre_move_board);
-
-    double best_val = -1e30;
-    int best_idx = 0;
-
-    for (int i = 0; i < n; ++i) {
-        GameResult result = check_game_over(candidates[i]);
-        double val;
-        if (result != GameResult::NOT_OVER) {
-            val = terminal_equity(result);
-        } else {
-            val = evaluate_with_nn(candidates[i], gp);
-        }
-        if (val > best_val) {
-            best_val = val;
-            best_idx = i;
-        }
-    }
-
-    return best_idx;
+    if (candidates.size() <= 1) return 0;
+    return batch_evaluate_candidates_equity(candidates, pre_move_board, nullptr);
 }
 
 int GamePlanStrategy::evaluate_candidates_equity(
@@ -750,19 +729,8 @@ int GamePlanPairStrategy::best_move_index(const std::vector<Board>& candidates,
 
 int GamePlanPairStrategy::best_move_index(const std::vector<Board>& candidates,
                                            const Board& pre_move_board) const {
-    const int n = static_cast<int>(candidates.size());
-    if (n == 1) return 0;
-    int nn_idx = select_nn_idx(pre_move_board);
-
-    double best_val = -1e30;
-    int best_idx = 0;
-    for (int i = 0; i < n; ++i) {
-        GameResult result = check_game_over(candidates[i]);
-        double val = (result != GameResult::NOT_OVER)
-            ? terminal_equity(result) : evaluate_with_nn(candidates[i], nn_idx);
-        if (val > best_val) { best_val = val; best_idx = i; }
-    }
-    return best_idx;
+    if (candidates.size() <= 1) return 0;
+    return batch_evaluate_candidates_equity(candidates, pre_move_board, nullptr);
 }
 
 int GamePlanPairStrategy::evaluate_candidates_equity(
@@ -1315,19 +1283,8 @@ int RoutedStrategy::best_move_index(const std::vector<Board>& candidates,
 
 int RoutedStrategy::best_move_index(const std::vector<Board>& candidates,
                                                 const Board& pre_move_board) const {
-    const int n = static_cast<int>(candidates.size());
-    if (n == 1) return 0;
-    int nn_idx = select_nn_idx(pre_move_board);
-
-    double best_val = -1e30;
-    int best_idx = 0;
-    for (int i = 0; i < n; ++i) {
-        GameResult result = check_game_over(candidates[i]);
-        double val = (result != GameResult::NOT_OVER)
-            ? terminal_equity(result) : evaluate_with_nn(candidates[i], nn_idx);
-        if (val > best_val) { best_val = val; best_idx = i; }
-    }
-    return best_idx;
+    if (candidates.size() <= 1) return 0;
+    return batch_evaluate_candidates_equity(candidates, pre_move_board, nullptr);
 }
 
 int RoutedStrategy::evaluate_candidates_equity(

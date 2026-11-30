@@ -119,6 +119,9 @@ def test_runtime_info_contract_and_json_serializability():
     assert decoded["abi_version"] == decoded["expected_abi_version"] >= 1
     assert isinstance(decoded["accelerate_enabled"], bool)
     assert decoded["production_model"] == ng.PRODUCTION_MODEL
+    assert ng.PRODUCTION_MODEL in decoded["available_models"]
+    assert "stage9" in decoded["available_models"]
+    assert set(decoded["available_models"]) <= set(decoded["models"])
     assert decoded["max_away"] == 25
     assert decoded["serial_cubeful_1ply"] is True
     assert decoded["supports_thread_budget_observer"] is True

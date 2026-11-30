@@ -5,25 +5,10 @@
 #include "bgbot/board.h"
 #include "bgbot/moves.h"
 #include "bgbot/neural_net.h"
-#include "bgbot/rollout.h"
 #include <thread>
 #include <algorithm>
 
 namespace bgbot {
-
-namespace {
-
-int min_scenarios_per_thread(const Strategy& strategy) {
-    if (dynamic_cast<const RolloutStrategy*>(&strategy)) {
-        return 4;
-    }
-    if (dynamic_cast<const MultiPlyStrategy*>(&strategy)) {
-        return 8;
-    }
-    return 64;
-}
-
-} // namespace
 
 // Score a contiguous slice of scenarios. Pure function — no shared state.
 static BenchmarkResult score_slice(const Strategy& strategy,
@@ -99,7 +84,7 @@ BenchmarkResult score_benchmarks(const Strategy& strategy,
 
     // Heavy strategies (rollout / N-ply) benefit from parallelizing much
     // smaller scenario batches than cheap 1-ply evaluation does.
-    const int min_per_thread = min_scenarios_per_thread(strategy);
+    const int min_per_thread = strategy.benchmark_min_chunk();
     int max_useful_threads = std::max(1, n / min_per_thread);
     n_threads = std::min(n_threads, max_useful_threads);
 
@@ -110,7 +95,7 @@ BenchmarkResult score_benchmarks(const Strategy& strategy,
 
     // Parallel path: each thread gets its own result on the stack inside
     // score_slice, then writes it out — no false sharing during computation.
-    struct alignas(64) PaddedResult {
+    struct alignas(kCacheLineSize) PaddedResult {
         BenchmarkResult result;
     };
     std::vector<PaddedResult> thread_results(n_threads);
@@ -194,7 +179,7 @@ void score_benchmarks_per_scenario(const Strategy& strategy,
         if (n_threads <= 0) n_threads = 1;
     }
 
-    const int min_per_thread = min_scenarios_per_thread(strategy);
+    const int min_per_thread = strategy.benchmark_min_chunk();
     int max_useful_threads = std::max(1, n / min_per_thread);
     n_threads = std::min(n_threads, max_useful_threads);
 
@@ -355,7 +340,7 @@ PRResult score_benchmark_pr(const Strategy& strategy,
         return score_pr_slice(strategy, base_strategy, decisions.data(), n, filter);
     }
 
-    struct alignas(64) PaddedResult {
+    struct alignas(kCacheLineSize) PaddedResult {
         PRResult result;
     };
     std::vector<PaddedResult> thread_results(n_threads);
