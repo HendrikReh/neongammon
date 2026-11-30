@@ -19,6 +19,24 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+### Added
+
+- C callers can evaluate a pre-roll position and request a cube decision with PubEval or a single neural network. [C API](cpp/include/bgbot/neongammon_c.h)
+- `neongammon probe` verifies SHA-256 digests for the default model weights and the bundled bearoff database when present before running its live evaluations.
+
+### Changed
+
+- Source builds require a matching `bgbot_cpp` extension with Python extension ABI 2. Rebuild the extension when updating from 4.0.0. Cube results expose `equity_dt_unbeavered` for the value of an ordinary double/take when a beaver is available.
+- Removed the mobile build and its parity checks. The supported installation target is Apple Silicon macOS.
+
+### Fixed
+
+- Money-game batches apply each position’s Jacoby and beaver rules. Cube-point calculations rule out “too good to double” on a centered Jacoby cube. Match cash points and cubeful equity conversions honor the configured cube cap.
+- Beaver rollouts scale the double/take equity and its standard error to the same cube value and account for the original doubler’s option to drop the beaver for a two-point loss when the cube started at one.
+- Rollouts use the configured checker depth on the first move and correct a bias in variance reduction at deeper checker settings. Bearoff rollouts report exact probabilities and cubeless equity with zero standard error when a database lookup resolves the position.
+- The Python and native interfaces reject invalid boards, dice, Crawford contexts and unsupported search depths. Deep cube searches check the number of cube states before expanding them.
+- XG archive reads reject corrupt input. Supervised training validates its input sizes and learning rate and checks MLX availability before encoding positions.
+
 ## [4.0.0] - 2026-11-27
 
 ### Upgrade notes
