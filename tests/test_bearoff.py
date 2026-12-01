@@ -78,6 +78,17 @@ def test_one_sided_lookups():
     print("  PASS: one-sided lookups")
 
 
+@pytest.mark.parametrize(("post_move", "win_weight"), [(True, 78), (False, 91954)])
+def test_bearoff_duel_rare_win(post_move, win_weight):
+    # After 6/5 2/off with 2-1. The reference counts pairs of finish rolls
+    # in the shipped distributions; a tie wins only when the player goes first.
+    board = [0] * 26
+    board[1:7] = [2, 2, 0, 0, 4, 5]
+    board[21:23] = [-1, -3]
+    probs = load_db().lookup_probs(board, post_move=post_move)
+    assert probs[0] == pytest.approx(win_weight / 65535**2, rel=1e-7, abs=0)
+
+
 def test_two_sided_probabilities():
     db = load_db()
 

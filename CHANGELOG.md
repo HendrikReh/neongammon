@@ -19,6 +19,14 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-01
+
+### Fixed
+
+- Bearoff evaluations retain tiny win probabilities when the opponent is
+  almost certain to finish first. This fixes a negative probability that
+  could stop a cubeless engine duel.
+
 ## [4.0.0] - 2026-11-27
 
 ### Upgrade notes
@@ -1029,7 +1037,8 @@ The fork's first release.
   module before copying it, because `cp` over a loaded `.so` makes macOS kill
   the next import ([#12](https://github.com/HendrikReh/neongammon/pull/12)).
 
-[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/HendrikReh/neongammon/compare/v3.2.2...v4.0.0
 [3.2.2]: https://github.com/HendrikReh/neongammon/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/HendrikReh/neongammon/compare/v3.2.0...v3.2.1
