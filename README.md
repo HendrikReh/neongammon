@@ -18,16 +18,23 @@ You can use NeonGammon directly from Python or through [NeonDojo](https://github
 
 ## Quick Start
 
+Start with the [wheel installation and live probe](docs/README.md#install-and-check-the-engine). In that Python environment you can rank checker plays, evaluate the cube and simulate games.
+
 ```python
-from neongammon import BgBotAnalyzer, STARTING_BOARD, simulate_game, Difficulty, DifficultyPolicy
+from neongammon import (
+    BgBotAnalyzer, Difficulty, DifficultyPolicy, STARTING_BOARD, flip_board, simulate_game,
+)
+from neongammon.text_export import compute_move_notation
 
 # Analyze checker play and cube decisions (defaults to Stage 11, 24-NN production model)
 analyzer = BgBotAnalyzer(eval_level="2ply")
 play = analyzer.checker_play(STARTING_BOARD, 3, 1)
 for m in play.moves[:3]:
-    print(f"{m.equity:+.3f}  win={m.probs.win:.1%}  diff={m.equity_diff:+.4f}")
+    notation = compute_move_notation(STARTING_BOARD, m.board, 3, 1)
+    print(f"{notation}: equity={m.equity:+.3f}  win={m.probs.win:.1%}")
 
-cube = analyzer.cube_action(STARTING_BOARD, cube_value=1, cube_owner="centered")
+reply_board = flip_board(play.moves[0].board)
+cube = analyzer.cube_action(reply_board, cube_value=1, cube_owner="centered")
 print(cube.optimal_action, f"ND={cube.equity_nd:+.3f} DT={cube.equity_dt:+.3f}")
 
 # Simulate a complete seeded game (or play against a calibrated difficulty preset)

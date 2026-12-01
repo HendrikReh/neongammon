@@ -94,10 +94,7 @@ the truncation evaluation introduces NN bias.
 | XG Roller++ (3T)  | 360 | 7 | 3 | 2  | 2  |
 | Full Rollout (R)  | 1,296 | 0 | 1 | -1 | 20 |
 
-These are the params to **replicate XG** exactly. NeonGammon's own app levels diverge from
-these — see Standard Configurations (App Levels) below. `truncated1` (1T) uses **72**
-trials (2×36), not 42 (42 isn't a multiple of 36 and mis-weights the first roll).
-`truncated2` (2T) uses `late_threshold=1`, `ultra_late_threshold=9999`, 2-ply cube
+The table lists trial settings used for comparisons with XG. The evaluator and the policy used to play each trial also affect the resulting equities. NeonGammon’s own `truncated1` preset runs 72 trials, giving each of the 36 ordered opening rolls equal representation. `truncated2` (2T) uses `late_threshold=1`, `ultra_late_threshold=9999`, 2-ply cube
 throughout, and a 2-ply truncation eval (it beats XG Roller+: benchmark PR 0.89 → 0.36).
 
 > **3T note:** 3T also uses `ultra_late_threshold=9999` (3-ply early, then 2-ply for
