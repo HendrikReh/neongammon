@@ -4,13 +4,13 @@ NeonGammon analyzes checker plays and cube decisions on Apple Silicon Macs. To p
 
 ## Install and check the engine
 
-Use native ARM64 CPython 3.10–3.14. Choose a wheel whose tag matches the interpreter, such as `cp312` for Python 3.12. The wheel includes the production model and the bearoff database. Download it from the release using a GitHub account with repository access. This example uses the authenticated GitHub CLI. If you already have the wheel, place it in `wheelhouse/` and skip the download. [4.0.0 release assets](https://github.com/HendrikReh/neongammon/releases/tag/v4.0.0)
+Use native ARM64 CPython 3.10–3.14. Choose a wheel whose tag matches the interpreter, such as `cp312` for Python 3.12. The wheel includes the production model and the bearoff database. Download it from the release using a GitHub account with repository access. This example uses the authenticated GitHub CLI. If you already have the wheel, place it in `wheelhouse/` and skip the download. [4.0.1 release assets](https://github.com/HendrikReh/neongammon/releases/tag/v4.0.1)
 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-4.0.0-cp312-cp312-macosx_11_0_arm64.whl
-gh release download v4.0.0 --repo HendrikReh/neongammon \
+wheel=neongammon-4.0.1-cp312-cp312-macosx_11_0_arm64.whl
+gh release download v4.0.1 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2

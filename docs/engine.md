@@ -145,7 +145,7 @@ pre-roll position. [Rollout candidate selection](rollout.md#16-best-move-selecti
 
 ## Native C interface in source builds
 
-Source revisions after the 4.0.0 release include a versioned C interface in the `bgbot_lib` static library. Check `neongammon_abi_version()` against `NEONGAMMON_C_ABI_VERSION` in the header. Create a PubEval handle with `ng_engine_create_pubeval()` or load a single network with `ng_engine_create_nn()`. Both `ng_eval_position()` and `ng_cube_decision()` take a pre-roll board, cube context and search depth. Check the returned status before reading the result, and release the handle with `ng_engine_destroy()`. [C header](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
+The current development branch includes a versioned C interface in the `bgbot_lib` static library. Check `neongammon_abi_version()` against `NEONGAMMON_C_ABI_VERSION` in the header. Create a PubEval handle with `ng_engine_create_pubeval()` or load a single network with `ng_engine_create_nn()`. Both `ng_eval_position()` and `ng_cube_decision()` take a pre-roll board, cube context and search depth. Check the returned status before reading the result, and release the handle with `ng_engine_destroy()`. [C header](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
 
 For the production Stage 11 network routing, checker ranking and rollouts, use the Python `BgBotAnalyzer` interface. NeonDojo’s verified engine worker uses that Python package. Direct desktop integration would also need C entry points for analyzer sessions, rollout cancellation and progress. [Python API](api.md)
 
