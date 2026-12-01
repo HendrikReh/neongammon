@@ -26,6 +26,8 @@ A lean CLI is exposed as both `python -m neongammon` and the `neongammon` consol
 - `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, and live evaluation
 - `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--json]` — evaluate cube action or checker play
 
+The 4.0.0 probe loads the model and checks for finite checker and cube equities. Source revisions after 4.0.0 also verify SHA-256 digests of the default weights and of the bearoff database when present. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
+
 For game/match simulation (`simulate_game`, `simulate_match`, `PureTDPolicy`, `DifficultyPolicy`), see [docs/simulation.md](simulation.md) and [docs/engine.md](engine.md). For algorithmic details of multi-ply search and rollouts, see [docs/multi-ply.md](multi-ply.md) and [docs/rollout.md](rollout.md).
 
 ## Interfaces
@@ -43,9 +45,17 @@ The library provides both **Python** and **C++** interfaces across seven categor
 of functionality. All Python functions default to the production model (`stage11`); pass
 `weights=WeightConfig.from_model("stage9")` to use the other bundled model.
 
-NeonGammon match analysis supports away scores of up to 25 for each player.
-Python analysis raises `ValueError` when either player needs more points. A game
-in a longer match is supported once both players need 25 points or fewer.
+### Board, score and cube inputs
+
+| Input | Meaning |
+| --- | --- |
+| `board` | 26 integers. On points 1–24 the mover’s checkers are positive and the opponent’s are negative. Index 25 counts the mover’s checkers on the bar and index 0 counts the opponent’s. Both bar counts are nonnegative. |
+| `away1`, `away2` | Points still needed by the player and opponent, respectively. Use `(0, 0)` for money play. In a match both must be in 1–25. Longer matches are supported once both players are within that range. For example, a player leading 5–3 in a seven-point match supplies `(2, 4)`. |
+| `cube_value`, `cube_owner` | Current cube value and ownership from the player’s perspective. A fresh game starts at `1` and `"centered"`. Use `"player"` or `"opponent"` for an owned cube. |
+| `is_crawford` | Set to `True` for the Crawford game, with a centered cube at 1. After the Crawford game, pass `False`. A one-away score by itself cannot identify the Crawford game. |
+| `jacoby`, `beaver` | Both default to `True` for money analysis. Set either to `False` to match the rules of the game. Match analysis disables both. |
+
+Pass a pre-roll board to `cube_action()` and the board before moving plus both dice to `checker_play()`. Each returned move’s board and probabilities are from the mover’s perspective. Pass that board directly to `post_move_analytics()` to evaluate the play. To analyze the opponent’s next turn, use `flip_board()` and express the cube ownership and away scores from the new player’s perspective.
 
 ### 1. Checker Play Analytics
 
@@ -83,8 +93,7 @@ for (auto& c : candidates) {
 
 ### 2. Post-Move Position Analytics
 
-Given a post-move board (right before the opponent's turn) and cube information,
-return cubeful equity, cubeless equity, and cubeless probabilities.
+Given the board immediately after the player’s move and the cube context, return cubeful equity, cubeless equity and outcome probabilities. Gammon wins include backgammon wins, and gammon losses include backgammon losses.
 
 **Python (single)** — `BgBotAnalyzer.post_move_analytics()` (`python/neongammon/facade.py`):
 ```python
@@ -166,6 +175,8 @@ d = analyzer.cube_decision(board, cube_value=1, cube_owner="centered")
 Cube-owner names are case-insensitive. Use `"centered"`, `"player"`,
 `"opponent"`, or the corresponding native `CubeOwner` value. Invalid owners
 raise `ValueError` when supplied to the cube-owner resolver.
+
+For a money game, ND, DT and DP are equities in units of the cube before the offer, from the prospective doubler’s side. For example, a pass at cube 2 wins two points and reports `equity_dp = 1.0`. Match equities incorporate the away scores. Use `probs.win` for the estimated probability of winning the game. When `is_beaver` is true, `equity_dt` includes the beaver response. Source builds after 4.0.0 also expose `equity_dt_unbeavered` for the ordinary double/take branch when supplied by the evaluator.
 
 **2-Ply Detail Fields** (`incl_2ply_details=True`, requires >= 2-ply):
 
@@ -592,31 +603,24 @@ resolve the binary the same way.
 
 ## Rollout Python Examples
 
-See [docs/rollout.md](rollout.md) for the full rollout specification, `RolloutConfig` / `TrialEvalConfig` reference, and `truncated1`/`truncated2`/`truncated3` presets.
+For a fixed truncated search, choose `truncated1`, `truncated2` or `truncated3`. Each preset supplies its own trial count, checker depths and cube policy. To set the number of trials or truncation depth yourself, choose `eval_level="rollout"`. The full rollout defaults to 1,296 trials. [Preset settings](engine.md#rollouts) · [Settings used for XG comparisons](rollout.md#xg-roller-equivalences)
+
+This short example rolls out a money-game cube decision with three checkers per side left to bear off. It prints the recommended action, the no-double equity and its estimated standard error.
 
 ```python
 from neongammon import BgBotAnalyzer
 
-# XGRoller equivalent
-analyzer = BgBotAnalyzer(eval_level="rollout",
-    n_trials=42, truncation_depth=5, decision_ply=1)
+board = [0] * 26
+board[6], board[5] = 2, 1
+board[19], board[20] = -2, -1
 
-# XGRoller+ equivalent
-analyzer = BgBotAnalyzer(eval_level="rollout",
-    n_trials=360, truncation_depth=7, decision_ply=2,
-    late_ply=1, late_threshold=2)
-
-# XGRoller++ Checker equivalent
-analyzer = BgBotAnalyzer(eval_level="rollout",
-    n_trials=360, truncation_depth=5, decision_ply=3,
-    late_ply=2, late_threshold=2)
-
-# XGRoller++ Cube equivalent
-analyzer = BgBotAnalyzer(eval_level="rollout",
-    n_trials=360, truncation_depth=7, decision_ply=3,
-    late_ply=2, late_threshold=2)
+analyzer = BgBotAnalyzer(
+    eval_level="rollout", n_trials=72, truncation_depth=0,
+    decision_ply=1, seed=42, parallel_threads=2,
+)
+cube = analyzer.cube_action(board, cube_value=1, cube_owner="centered", beaver=False)
+print(cube.optimal_action, cube.equity_nd, cube.equity_nd_se)
 ```
-
 
 ### Low-Level `bgbot_cpp` Rollout API (`TrialEvalConfig` & Progress Callback)
 

@@ -143,16 +143,12 @@ initially filtered out. Cube rollouts evaluate the decision branches from the
 pre-roll position. [Rollout candidate selection](rollout.md#16-best-move-selection-via-rollout)
 · [Preset and trial configuration](rollout.md#17-configuration-reference)
 
-## Planned Engine Extensions (Stage 12 & Native C ABI)
+## Native C interface in source builds
 
-- **`NGWT` v2 topology descriptor:** `NeuralNetwork` currently loads `NGWT` v1
-  weights representing a single hidden sigmoid layer (`n_inputs -> n_hidden -> 5`).
-  Stage 12 models with multi-layer or alternative activations are planned to
-  introduce a self-describing `NGWT` v2 header (layer widths, activation IDs,
-  and residual/normalization flags) while keeping `NGWT` v1 backward-compatible.
-- **Versioned `neongammon_c` C ABI:** Desktop integration currently invokes
-  NeonGammon through the Python `bgbot_cpp` sidecar. A minimal versioned
-  `extern "C"` ABI (`neongammon_c`, exposing `AnalyzerSession` and
-  `RolloutStrategy` lifecycle, cancellation, and progress callbacks) is the
-  planned foundation for direct in-process Rust FFI in NeonDojo without
-  re-introducing platform-specific wrappers.
+Source revisions after the 4.0.0 release include a versioned C interface in the `bgbot_lib` static library. Check `neongammon_abi_version()` against `NEONGAMMON_C_ABI_VERSION` in the header. Create a PubEval handle with `ng_engine_create_pubeval()` or load a single network with `ng_engine_create_nn()`. Both `ng_eval_position()` and `ng_cube_decision()` take a pre-roll board, cube context and search depth. Check the returned status before reading the result, and release the handle with `ng_engine_destroy()`. [C header](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
+
+For the production Stage 11 network routing, checker ranking and rollouts, use the Python `BgBotAnalyzer` interface. NeonDojo’s verified engine worker uses that Python package. Direct desktop integration would also need C entry points for analyzer sessions, rollout cancellation and progress. [Python API](api.md)
+
+## Planned model format
+
+The native loader reads `NGWT` v1 weights for a single hidden sigmoid layer. The proposed Stage 12 format would describe layer widths, activations, residual connections and normalization in a v2 header while keeping v1 weights readable.
