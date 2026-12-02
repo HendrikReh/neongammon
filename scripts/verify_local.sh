@@ -89,15 +89,18 @@ extension() {
     -DPYBIND11_FINDPYTHON=ON -DPython_EXECUTABLE="$venv/bin/python" \
     -Dpybind11_DIR="$(python -m pybind11 --cmakedir)" >/dev/null
   cmake --build build/verify-ext --target bgbot_cpp --parallel
-  # Remove before copying: an in-place overwrite keeps a stale code signature.
-  mkdir -p build/verify-module
-  rm -f build/verify-module/bgbot_cpp*.so
-  cp build/verify-ext/bgbot_cpp*.so build/verify-module/
+  # Scripts find the module in build/. Replace only the file for this Python
+  # version, and remove it first: an in-place overwrite keeps a stale code
+  # signature.
+  local module
+  module="$(basename build/verify-ext/bgbot_cpp*.so)"
+  rm -f "build/$module"
+  cp "build/verify-ext/$module" "build/$module"
 }
 
 deterministic_pytest() {
   local report="build/verify-pytest.xml"
-  PYTHONPATH="$root/build/verify-module:$root/python" python -m pytest -q -rs \
+  PYTHONPATH="$root/build:$root/python" python -m pytest -q -rs \
     -m "not external_data and not gnubg and not puretd and not mlx" \
     --junitxml="$report" tests
   # Every selected deterministic test must run.
