@@ -609,11 +609,8 @@ void leaf_from_post_probs(
     bool race = is_race(board);
     auto pre_roll_probs = invert_probs(post_probs);
     clamp_probs_to_board(pre_roll_probs, board);
-    float default_x = resolve_cube_x_local(
-        pre_roll_probs,
-        (cci > 0 && aci_in[0].cube_value > 0) ? aci_in[0] : CubeInfo{},
-        board, race);
-    auto [leaf_pp, leaf_op] = pip_counts(board);
+    const auto [leaf_pp, leaf_op] = pip_counts(board);
+    const float default_x = cube_efficiency(pre_roll_probs, race, leaf_pp, leaf_op);
 
     CubeInfo aci[EVAL_MAX_CCI * 2];
     make_cube_pos_local(aci_in, cci, fTop, aci, false);
@@ -628,10 +625,12 @@ void leaf_from_post_probs(
             arCf[i] = cubeless_value(pre_roll_probs, aci[i]);
             continue;
         }
-        float x = (aci[i].cube_x_override >= 0.0f) ? aci[i].cube_x_override
-                   : (aci[i].is_money() && !race && aci[i].contact_x >= 0.0f)
-                       ? contact_cube_x(aci[i], leaf_pp, leaf_op)
-                   : default_x;
+        const bool has_override =
+            (aci[i].cube_x_override >= 0.0f) ||
+            (aci[i].is_money() && !race && aci[i].contact_x >= 0.0f);
+        const float x = has_override
+            ? resolve_cube_x(pre_roll_probs, aci[i], race, leaf_pp, leaf_op)
+            : default_x;
         arCf[i] = cl2cf_raw(pre_roll_probs, aci[i], x);
     }
 

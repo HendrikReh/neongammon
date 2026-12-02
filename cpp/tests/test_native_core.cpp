@@ -988,6 +988,30 @@ void test_p2_wave_152_153_154_155() {
         const float eq_with_cx = cubeful_equity_nply(start, match_with_cx, *pubeval, 2, MoveFilters::TINY, 1);
         require(eq_with_cx == eq_default,
                 "cubeful_equity_nply in match play with contact_x=0.95 must equal contact_x=-1.0 bit-for-bit");
+
+        // --- #174: multi-cube default_x isolation in leaf_from_post_probs ---
+        // Slot 0 sets contact_x=0.9; slot 1 uses default cube efficiency (-1.0).
+        // Slot 1 must equal single-cube money_default bit-for-bit without
+        // inheriting slot 0's contact_x via default_x.
+        ConstantStrategy const_strat({0.62f, 0.22f, 0.02f, 0.09f, 0.01f});
+        CubeInfo money_with_cx09{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true, 0, 0.9f, 0.0f};
+        CubeInfo money_default{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true, 0, -1.0f, 0.0f};
+        CubeInfo pair_cubes[2] = {money_with_cx09, money_default};
+        for (int plies : {1, 2}) {
+            clear_cubeful_eval_cache();
+            const float single_cx09 = cubeful_equity_nply(start, money_with_cx09, const_strat, plies, MoveFilters::TINY, 1);
+            clear_cubeful_eval_cache();
+            const float single_default = cubeful_equity_nply(start, money_default, const_strat, plies, MoveFilters::TINY, 1);
+            clear_cubeful_eval_cache();
+            float multi_out[2] = {0.0f, 0.0f};
+            cubeful_equity_nply_multi(start, pair_cubes, 2, const_strat, plies, multi_out, MoveFilters::TINY, 1);
+            require(single_cx09 != single_default,
+                    "contact_x=0.9 and default must yield distinct money equities");
+            require(multi_out[0] == single_cx09,
+                    "multi-cube slot 0 must equal single-cube money_with_contact_x_0.9 bit-for-bit");
+            require(multi_out[1] == single_default,
+                    "multi-cube slot 1 must equal single-cube money_default bit-for-bit (#174)");
+        }
     }
 
     // --- #153: benchmark filter.max_moves and TD training validation ---
@@ -1155,6 +1179,120 @@ void test_p2_wave_152_153_154_155() {
         cube.cube_value = 3;
         require(ng_cube_decision(eng, raw_board, &cube, 1, &cd) == NG_ERR_INVALID_ARG,
                 "ng_cube_decision with invalid cube_value=3 must return NG_ERR_INVALID_ARG");
+
+        // --- #174: C-ABI input validation for all 4 invalid-input classes ---
+        auto make_valid_cube = []() {
+            ng_cube_info_t c{};
+            c.cube_value = 1;
+            c.owner = NG_CUBE_CENTERED;
+            c.away1 = 0;
+            c.away2 = 0;
+            c.is_crawford = 0;
+            c.jacoby = 1;
+            c.beaver = 1;
+            c.max_cube_value = 0;
+            c.contact_x = -1.0f;
+            c.contact_x_pip_slope = 0.0f;
+            return c;
+        };
+        auto expect_c_invalid = [&](const std::string& label, const int32_t b[26], const ng_cube_info_t& c) {
+            require(ng_eval_position(eng, b, &c, 1, &eval_res) == NG_ERR_INVALID_ARG,
+                    "ng_eval_position must reject " + label);
+            require(ng_cube_decision(eng, b, &c, 1, &cd) == NG_ERR_INVALID_ARG,
+                    "ng_cube_decision must reject " + label);
+        };
+
+        // 1. Invalid boards (negative bar counts, >15 checkers per side, all-zero board).
+        {
+            const ng_cube_info_t valid_c = make_valid_cube();
+            int32_t neg_opp_bar[26];
+            std::copy(raw_board, raw_board + 26, neg_opp_bar);
+            neg_opp_bar[0] = -1;
+            expect_c_invalid("negative board[0]", neg_opp_bar, valid_c);
+
+            int32_t neg_mover_bar[26];
+            std::copy(raw_board, raw_board + 26, neg_mover_bar);
+            neg_mover_bar[25] = -1;
+            expect_c_invalid("negative board[25]", neg_mover_bar, valid_c);
+
+            int32_t too_many_mover[26]{};
+            too_many_mover[6] = 16;
+            too_many_mover[19] = -15;
+            expect_c_invalid(">15 mover checkers", too_many_mover, valid_c);
+
+            int32_t too_many_opp[26]{};
+            too_many_opp[6] = 15;
+            too_many_opp[19] = -16;
+            expect_c_invalid(">15 opponent checkers", too_many_opp, valid_c);
+
+            int32_t empty_board[26]{};
+            expect_c_invalid("all-zero board", empty_board, valid_c);
+        }
+
+        // 2. Invalid Crawford contexts.
+        {
+            ng_cube_info_t c_money_craw = make_valid_cube();
+            c_money_craw.is_crawford = 1;
+            expect_c_invalid("money play with is_crawford=1", raw_board, c_money_craw);
+
+            ng_cube_info_t c_neither_1away = make_valid_cube();
+            c_neither_1away.away1 = 3;
+            c_neither_1away.away2 = 3;
+            c_neither_1away.is_crawford = 1;
+            expect_c_invalid("away1!=1 && away2!=1 with is_crawford=1", raw_board, c_neither_1away);
+
+            ng_cube_info_t c_craw_cv2 = make_valid_cube();
+            c_craw_cv2.away1 = 3;
+            c_craw_cv2.away2 = 1;
+            c_craw_cv2.cube_value = 2;
+            c_craw_cv2.is_crawford = 1;
+            expect_c_invalid("cube_value!=1 with is_crawford=1", raw_board, c_craw_cv2);
+
+            ng_cube_info_t c_craw_owned = make_valid_cube();
+            c_craw_owned.away1 = 3;
+            c_craw_owned.away2 = 1;
+            c_craw_owned.owner = NG_CUBE_PLAYER;
+            c_craw_owned.is_crawford = 1;
+            expect_c_invalid("non-centered cube with is_crawford=1", raw_board, c_craw_owned);
+
+            ng_cube_info_t c_craw_ok = make_valid_cube();
+            c_craw_ok.away1 = 3;
+            c_craw_ok.away2 = 1;
+            c_craw_ok.is_crawford = 1;
+            require(ng_cube_decision(eng, raw_board, &c_craw_ok, 1, &cd) == NG_OK,
+                    "valid Crawford context must succeed");
+        }
+
+        // 3. Invalid max_cube_value.
+        {
+            ng_cube_info_t c_neg_cap = make_valid_cube();
+            c_neg_cap.max_cube_value = -2;
+            expect_c_invalid("negative max_cube_value", raw_board, c_neg_cap);
+
+            ng_cube_info_t c_non_pow2_cap = make_valid_cube();
+            c_non_pow2_cap.max_cube_value = 3;
+            expect_c_invalid("non-power-of-2 max_cube_value=3", raw_board, c_non_pow2_cap);
+
+            ng_cube_info_t c_cap_lt_cv = make_valid_cube();
+            c_cap_lt_cv.cube_value = 4;
+            c_cap_lt_cv.max_cube_value = 2;
+            expect_c_invalid("0 < max_cube_value < cube_value", raw_board, c_cap_lt_cv);
+        }
+
+        // 4. Non-finite contact_x / contact_x_pip_slope.
+        {
+            const float nan_f = std::numeric_limits<float>::quiet_NaN();
+            const float inf_f = std::numeric_limits<float>::infinity();
+            for (float bad_f : {nan_f, inf_f, -inf_f}) {
+                ng_cube_info_t c_bad_cx = make_valid_cube();
+                c_bad_cx.contact_x = bad_f;
+                expect_c_invalid("non-finite contact_x", raw_board, c_bad_cx);
+
+                ng_cube_info_t c_bad_slope = make_valid_cube();
+                c_bad_slope.contact_x_pip_slope = bad_f;
+                expect_c_invalid("non-finite contact_x_pip_slope", raw_board, c_bad_slope);
+            }
+        }
 
         ng_engine_destroy(eng);
         ng_engine_destroy(nullptr);
