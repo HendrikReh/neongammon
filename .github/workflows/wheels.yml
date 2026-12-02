@@ -34,6 +34,12 @@ jobs:
         with:
           submodules: false
 
+      # cibuildwheel sets up its own Python with actions/setup-python. On a
+      # self-hosted Mac, setup-python's installer otherwise writes to
+      # /Users/runner/hostedtoolcache, which exists only on GitHub's runners.
+      - name: Use the runner's tool cache for setup-python
+        run: echo "AGENT_TOOLSDIRECTORY=$RUNNER_TOOL_CACHE" >> "$GITHUB_ENV"
+
       - name: Build wheels and run installed-wheel pytest suite
         uses: pypa/cibuildwheel@v3.4.1
 
