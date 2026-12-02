@@ -15,15 +15,18 @@ concurrency:
 jobs:
   source_tests:
     name: macOS source build and pytest
-    runs-on: macos-15
+    # Self-hosted Apple Silicon runner (the Mac mini). It needs uv and Xcode.
+    runs-on: [self-hosted, macOS, ARM64]
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
+      # The self-hosted Mac has no hosted tool cache: uv provides an isolated
+      # Python 3.12 without sudo, in a per-job venv under RUNNER_TEMP.
+      - name: Set up Python 3.12
+        run: |
+          uv venv --seed --python 3.12 "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - name: Install source build and test dependencies
         run: python -m pip install 'numpy>=1.24' 'pybind11>=2.12' cmake ninja pytest modal
