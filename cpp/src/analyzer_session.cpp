@@ -63,22 +63,23 @@ CubeEvaluation evaluate_cube_tree(const Board& board, const CubeInfo& ci,
     if (check_budget) check_budget();
     static PubEval pubeval;
     CubeEvaluation out;
+    // The probabilities come from the decision's own tree, so they follow the
+    // cube and the match score and describe the same plays as the equities.
+    auto* probs_out = decision_only ? nullptr : &out.probs;
     if (details) {
         out.decision = cube_decision_nply_with_details(
-            board, ci, *base, plies, filter, threads, *details, &pubeval, check_budget);
-    } else if (decision_only) {
-        out.decision = cube_decision_nply(board, ci, *base, plies, filter, threads, &pubeval, check_budget);
+            board, ci, *base, plies, filter, threads, *details, &pubeval, check_budget, probs_out);
+    } else {
+        out.decision = cube_decision_nply(board, ci, *base, plies, filter, threads, &pubeval,
+                                          check_budget, probs_out);
     }
-    if (!decision_only) {
-        MultiPlyStrategy multipy(base, plies, filter, false, threads > 1, threads);
-        const ClearSearchCacheOnExit cleanup{multipy};
-        if (db && db->is_loaded()) multipy.set_bearoff_db(db);
-        if (details) {
-            if (check_budget) check_budget();
-            const Board flipped = flip(board);
-            out.probs = invert_probs(multipy.evaluate_probs(flipped, flipped));
-        } else {
-            out.decision = multipy.cube_decision_with_cubeless_probs(board, ci, &pubeval, out.probs, check_budget);
+    if (probs_out && db && db->is_loaded()) {
+        // An exact bearoff position reports the database's probabilities.
+        const Board flipped = flip(board);
+        if (db->is_bearoff(flipped)) {
+            auto post = db->lookup_probs(flipped, /*post_move=*/true);
+            clamp_probs_to_board(post, flipped);
+            out.probs = invert_probs(post);
         }
     }
     return out;

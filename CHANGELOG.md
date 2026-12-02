@@ -23,11 +23,15 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 - C callers can evaluate a pre-roll position and request a cube decision with PubEval or a single neural network. [C API](cpp/include/bgbot/neongammon_c.h)
 - `neongammon probe` verifies SHA-256 digests for the default model weights and the bundled bearoff database when present before running its live evaluations.
+- `GameConfig(first_roll=(6, 2))` fixes the first dice of a game that starts from an explicit board (from upstream `4fb3d75`). [Simulation](docs/simulation.md)
 
 ### Changed
 
 - Source builds require a matching `bgbot_cpp` extension with Python extension ABI 2. Rebuild the extension when updating from 4.0.0. Cube results expose `equity_dt_unbeavered` for the value of an ordinary double/take when a beaver is available.
 - Removed the mobile build and its parity checks. The supported installation target is Apple Silicon macOS.
+- The production model is now `stage11r` (S11R2): Stage 11 with its seven backgame, containment, snake and massive specialists retrained on Stage-11-played rollouts. The standard nets are unchanged, so ordinary play is unchanged. `stage11` (S11R1) stays in the registry; wheels bundle S11R2's specialists instead of S11R1's (from upstream `0a9f513`, `7b3c09a`). On the M4 Pro its `snake broad` PR is 13.47 / 12.37 / 11.64 / 9.32 / 6.81 at 1P / 2P / 3P / 1T / 2T (upstream: 14.16 / 13.90 / 11.64 / 8.65 / 6.59). [Model history](docs/model-history.md#s11r2-stage11r)
+- The snake routing rule counts the trapped straggler anywhere behind the prime, not only on the bar or in the holder's home board. This applies to `stage11` as well (from upstream `0a9f513`).
+- At 2-4 ply, `cube_action` reports the cubeless probabilities and cubeless equity of the cube decision's own search instead of running a second cubeless search. They now follow the cube and match score, a call with `incl_2ply_details=True` returns exactly the headline numbers of a plain call, and exact bearoff positions report the database's probabilities. The low-level `cube_decision_nply` binding does the same, and `MultiPlyStrategy::cube_decision_with_cubeless_probs` is removed (from upstream `66df861`). [Multi-ply](docs/multi-ply.md#cube-analysis-probabilities)
 
 ### Fixed
 

@@ -567,30 +567,17 @@ batched kernel rather than one full NN forward pass per candidate:
 Probabilities are not clamped before the pick; the leaf conversion clamps
 (see section 2).
 
-### Cube / Cubeless Candidate Batch Reuse (`CandidateBatchCache`)
+### Cube Analysis Probabilities
 
-`cube_decision_nply_unified` (when `decision_only=false` and
-`incl_2ply_details=false`) evaluates both the live cube decision and the
-independent cubeless probability tree through
-`MultiPlyStrategy::cube_decision_with_cubeless_probs` (at 2-, 3-, and 4-ply).
-Because the two searches visit many identical `(board, roll)` candidate lists,
-a call-local `CandidateBatchCache` lets the live cube search record evaluated
-candidate probabilities per `(roll_path, roll)` node and lets the subsequent
-dead-cube cubeless search read them back:
-
-- **Unfiltered rolls** (`n_cand <= 16`, `full == true`): the live search saves
-  all candidate probabilities and the cubeless search copies them directly
-  without calling the NN.
-- **Filtered rolls** (`n_cand > 16`, where the live search PubEval-filters to
-  15 candidates): on non-Accelerate delta builds (`share_survivors = true`), the
-  15 survivor probabilities are stored in move-generator order and merged into
-  the cubeless search's full candidate batch; on Accelerate builds
-  (`share_survivors = false`), filtered rolls evaluate as a single `cblas_sgemm`
-  batch so row-tiling float32 accumulation remains bit-identical to an
-  independent cubeless traversal (`tests/test_cube_candidate_batch_reuse.py`).
-- Any divergent continuation (where the live and cubeless policies picked
-  different moves at an ancestor roll) misses `match_node` on board, strategy,
-  or root-pin mismatch and falls back to normal evaluation.
+At 2-4 ply, `cube_action`'s cubeless probabilities (and its cubeless equity)
+come from the cube decision's own tree (`probs_out` of `cube_decision_nply` /
+`cube_decision_nply_with_details`), not from a separate cubeless search. That
+tree picks every move by 1-ply cubeful equity at the analysed cube and score,
+so the probabilities follow the match score (the same position at 1-away/4-away
+and in an unlimited game reports different gammon rates) and describe the same
+plays as the equities. A details call returns exactly the headline numbers of a
+plain call, root routing included. An exact bearoff position reports the
+bearoff database's probabilities instead (`tests/test_cube_tree_probs.py`).
 
 ### Root Routing (pinned NN selection)
 
@@ -1442,7 +1429,6 @@ DT section.
 | Max probe distance | 4 | Linear probing for cubeful eval cache |
 | Cached-state cap | cci ≤ 16 | Nodes carrying more states are recomputed |
 | `CheckerSubtrees` | 64 shards × ≤128 entries | Call-local mutex-sharded 4-ply transposition table (up to 8,192 entries) shared across `cubeful_checker_endpoints_nply` workers |
-| `CandidateBatchCache` | 1 / 22 / 463 nodes | Call-local 1-ply candidate batch cache (2-/3-/4-ply) shared between the live and cubeless passes of `cube_decision_with_cubeless_probs` |
 
 ### Move Selection (Cubeful Recursion)
 

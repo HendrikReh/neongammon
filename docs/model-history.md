@@ -658,7 +658,9 @@ massive), i.e. what the sections below arrived at. The intermediate names
 those sections use — the 20-NN trio, `stage11p` (22), `stage11s` (23),
 `stage11m` (24) — are the history of how it was built and no longer
 resolve; the C++ strategy still accepts 22 or 23 paths for A/B work.
-**`stage11` is the production model** (`PRODUCTION_MODEL` in `weights.py`).
+`stage11` was the production model until 2026-12-02; it is now S11R1, and
+**`stage11r` (S11R2) is the production model** (`PRODUCTION_MODEL` in
+`weights.py`). See [S11R2](#s11r2-stage11r).
 
 #### The categorized backgame trio (the first step)
 
@@ -952,10 +954,12 @@ prefers structure-keeping moves — and keeps, per decision, the trajectory
 position plus its top-5 candidates and up to 3 region-leaving candidates
 (routing is by the pre-move board, so the snake NN is the one asked to value
 the release moves): 18,557 decisions -> 98,515 distinct boards,
-`data/s11-bg-snake-data` holds 44,000 of them. Note the rule's own edge: a
-straggler that reaches the holder's OUTER board is still trapped behind the
-prime but no longer counts, so trajectories leave the region after ~3-4
-decisions; the benchmark is defined the same way, so the routing matches it.
+`data/s11-bg-snake-data` holds 44,000 of them. Until 2026-12-02 the rule
+counted the straggler only on the bar or in the holder's home board: a
+straggler that reached the holder's OUTER board was still trapped behind the
+prime but no longer counted, so trajectories left the region after ~3-4
+decisions. The rule now counts it anywhere behind the prime; see
+[S11R2](#s11r2-stage11r).
 
 **Snake rollouts cost ~6x containment ones.** Measured on ten random
 harvested boards at the reference convention (1,296 paths, 3-ply in-trial
@@ -1423,6 +1427,74 @@ the previous layout's 5.89 and Stage 9's 5.47 — while the ten backgame
 folders, where the rule claims up to 18% of a folder, pool to 2.98 at 1-ply
 with it, the same as without. A small, clean win at the leaves that the
 search does not amplify.
+
+### S11R2 (`stage11r`) — the second training iteration (production) { #s11r2-stage11r }
+
+Ported from upstream (`0a9f513`, `7b3c09a`, 2026-12-02). The training data
+and rollout piles stay upstream (only the weights and the `snake broad`
+reference are in this repo). The `snake broad` PRs for the installed net
+were re-measured on the M4 Pro (see the table below); the rule-change
+match result and holdout ER are upstream's.
+
+`stage11` is S11R1: its seven specialists learned from rollouts that Stage 9
+(and GNUbg) played. `stage11r` (S11R2) keeps this fork's 24-NN layout,
+routing and Stage 5 race net and replaces all seven specialists
+(`models/sl_s11r_bg_*.weights.best`). Six were retrained on rollouts Stage 11
+played (5,184 paths, 3-ply then 2-ply, never 1-ply), each by its installed
+net's own recipe.
+
+**The snake rule now counts the straggler anywhere behind the prime.** Under
+the old rule a trapped checker that stepped into the holder's outer board
+left the region and routed to the massive net, which disagrees with the snake
+net by ~0.3 equity there. `p1_holds_snake` (`neural_net_routing.cpp`), its
+Python mirror `scripts/snake_rule.py` and the benchmark family filter in
+`scripts/backgame_benchmark.py` changed together; the rule change alone, with
+the nets unchanged, took S11R2 from 48.8% to 52.6% against GNUbg 2-ply from
+the snake seed (1,000 one-point matches, same seeds). Reach outside the snake
+region is tiny (2 of 1,986 massive-folder decisions; 0 in money, pasko,
+containment and the ten backgame folders). The rule also applies to
+`stage11`, which shares the routing code.
+
+The snake net was then retrained on 79,010 boards S11R2 rolled out under the
+new rule (harvested with `harvest_snake_positions.py --model stage11r` and
+`harvest_snake_exit_replies.py`, both in `scripts/archive/stage11/`), with the
+two-round `run_s11_containment_sl.py` recipe; holdout ER 44.80. Its benchmark
+is `backgame_ref_positions/benchmark/snake broad rollout.jsonl` (1,573
+decisions, every scored pick rollout-graded). PR 1P / 2P / 3P / 1T / 2T:
+
+| S11R2 configuration | snake broad (upstream) | snake broad (M4 Pro) |
+|---|---|---|
+| previous snake net, old rule | 25.14 / 20.91 / 13.13 / 17.81 / 13.06 | — |
+| previous snake net, new rule | 19.55 / 18.56 / 14.48 / 12.33 / 6.45 | — |
+| S11R1's snake net, old rule | — | 29.15 / 28.67 / 18.29 / 21.61 / 17.66 |
+| S11R1's snake net, new rule | — | 30.19 / 28.92 / 21.29 / 19.75 / 15.92 |
+| retrained snake net, new rule (**installed**) | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 | **13.47 / 12.37 / 11.64 / 9.32 / 6.81** |
+
+**Re-measured on the M4 Pro (2026-12-02, `a64c9ec`).** `scripts/score_backgame_pr.py
+--category "snake broad" --level 1ply 2ply 3ply truncated1 truncated2`, all
+threads; 1,451 graded decisions (1,573 minus trivial cube positions), at
+least 99.4% of checker picks rollout-graded for the installed net. It lands
+within 0.7 PR of upstream at every level and matches exactly at 3-ply; the
+2-ply gain (12.37 vs 13.90) is likely this fork's 2-ply differences, and the
+1T/2T gaps are inside truncated-rollout noise. Wall time: 3-ply 156 s, 1T
+170 s, 2T 965 s.
+
+The upstream comparison rows used S11R2's *previous* snake net, which upstream
+never committed, so they cannot be reproduced here. The M4 Pro rows put
+S11R1's snake net (`sl_s11_bg_snake`) into the S11R2 layout instead (the
+other six specialists do not change any 1-3-ply pick on this reference:
+`stage11` scores the same 30.19 / 28.92 / 21.29). The old-rule row is a build
+of the pre-port commit `7933772`. S11R1's net is far weaker on this reference
+than upstream's previous net (29-30 vs 19.6-25.1 at 1-ply), and the rule
+change alone does not help it at 1-2 ply, so its gain cannot be compared with
+upstream's rule-only gain; the retrained net is what closes the gap (PR 30.2
+to 13.5 at 1-ply, 15.9 to 6.8 at 2T).
+
+Against GNUbg at 2-ply from the snake seed (1,000 luck-adjusted one-point
+matches, seats alternating): **57.9%** [56.7, 59.1], against 48.8% before the
+rule change. The test position is not settled: the retrained net values the
+crunched side at -0.05 to -0.12 cubeless, while a full 3-ply rollout with it
+playing both sides gives -0.43.
 
 ### Cube scoring: the opponent-owned-cube artifact (found and fixed 2026-09-06)
 

@@ -5,12 +5,12 @@ import bgbot_cpp
 import pytest
 
 from neongammon import STARTING_BOARD, BatchModels
-from neongammon.weights import WeightConfigPair
+from neongammon.weights import PRODUCTION_MODEL, WeightConfigPair
 
 SNAKE = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2, 3, 3, 2, 2, 1, -7, -7, 0]
 
 
-@pytest.mark.parametrize("name", ["stage9", "stage11"])
+@pytest.mark.parametrize("name", ["stage9", PRODUCTION_MODEL])
 def test_registered_routes_match_legacy_factory(name):
     weights = WeightConfigPair.from_model(name)
     configured = BatchModels(weights, bearoff_db=False).base()
@@ -23,7 +23,7 @@ def test_registered_routes_match_legacy_factory(name):
 
 
 def test_analyzer_uses_explicit_route_slots_and_pins():
-    weights = WeightConfigPair.from_model("stage11")
+    weights = WeightConfigPair.from_model(PRODUCTION_MODEL)
     weights = replace(weights, routing={
         "contact_pairs": (2,) * 16,
         "snake": 19,

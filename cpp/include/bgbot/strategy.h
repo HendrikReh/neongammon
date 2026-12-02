@@ -180,7 +180,6 @@ public:
     virtual bool cube_candidate_probs(
         const std::vector<Board>&, const int*, int, const CubeSearchNode&,
         std::array<float, NUM_OUTPUTS>*, int) const { return false; }
-    virtual bool supports_cube_candidate_reuse() const { return false; }
 
     // A single network may serve the entire 21-roll variance-reduction fan.
     virtual RolloutVRNetwork rollout_vr_network(const Board&) const { return {}; }

@@ -86,17 +86,17 @@ sdist.exclude = [
     ".github/",
     "**/*_tdinit*",
 ]
-# Exact weight manifest shared with the CMake wheel install. Stage 11 uses
+# Exact weight manifest shared with the CMake wheel install. Stage 11 (S11R2) uses
 # 21 distinct files; Stage 9 also uses its original race net and two backgame nets.
 sdist.include = [
     "data/bearoff_1sided.db",
-    "models/sl_s11_bg_containment.weights.best",
-    "models/sl_s11_bg_deep.weights.best",
-    "models/sl_s11_bg_double.weights.best",
-    "models/sl_s11_bg_massive.weights.best",
-    "models/sl_s11_bg_middle.weights.best",
-    "models/sl_s11_bg_p3.weights.best",
-    "models/sl_s11_bg_snake.weights.best",
+    "models/sl_s11r_bg_containment.weights.best",
+    "models/sl_s11r_bg_deep.weights.best",
+    "models/sl_s11r_bg_double.weights.best",
+    "models/sl_s11r_bg_massive.weights.best",
+    "models/sl_s11r_bg_middle.weights.best",
+    "models/sl_s11r_bg_p3.weights.best",
+    "models/sl_s11r_bg_snake.weights.best",
     "models/sl_s5_purerace.weights.best",
     "models/sl_s9_anch_att.weights.best",
     "models/sl_s9_anch_race.weights.best",

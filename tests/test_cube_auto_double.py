@@ -13,7 +13,7 @@ import pytest
 
 import bgbot_cpp
 from neongammon import BgBotAnalyzer, TrialEvalConfig, flip_board
-from neongammon.weights import WeightConfig
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
 
 # Short racing position where the player on roll (SP) leads slightly, so the
@@ -182,7 +182,7 @@ def test_crawford_inner_truncated_rollout_does_not_auto_double():
 def test_target_se_honored_consistently_between_checker_and_cube():
     """cubeful_evaluate_board (cubeful_rollout_position) and cube_decision must
     both honor target_se so checker_play and cube_action stay symmetric."""
-    w = WeightConfig.from_model("stage11")
+    w = WeightConfig.from_model(PRODUCTION_MODEL)
     rs = bgbot_cpp.create_rollout(
         w.strategy_type,
         w.weight_paths_list,

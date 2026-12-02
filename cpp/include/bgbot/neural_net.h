@@ -442,7 +442,6 @@ public:
         const std::vector<Board>& candidates, const int* indices, int count,
         const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out,
         int pinned) const override;
-    bool supports_cube_candidate_reuse() const override { return true; }
 
     // Raw-NN probs for a board given an NN index. Public for symmetry with
     // BackgameAwarePairStrategy so the cubeful engine's templated kernel
@@ -543,7 +542,8 @@ constexpr int NUM_BACKGAME_PAIR_NNS_PHASED_MASSIVE = 24;
 // A snake: the holder has a run of >= SNAKE_PRIME_MIN_POINTS consecutive
 // points, each held with >= 2 checkers, entirely on the opponent's half of
 // the board (indices 13-24 in the holder's frame); the opponent has >= 1
-// straggler (on the bar or in the holder's home board) and >= SNAKE_MIN_HOME
+// straggler behind the prime (on the bar, or on a point below the prime's
+// lowest point -- not only in the holder's home board) and >= SNAKE_MIN_HOME
 // checkers already in its own home board. Either side may be the holder.
 // Reference implementation: scripts/snake_rule.py (the benchmark family
 // filter in scripts/backgame_benchmark.py is the same rule).
@@ -693,7 +693,6 @@ public:
         const std::vector<Board>& candidates, const int* indices, int count,
         const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out,
         int pinned) const override;
-    bool supports_cube_candidate_reuse() const override { return true; }
 
     // Raw-NN probs for a board given an NN index; handles the blend sentinels
     // (21/22) by evaluating both backgame NNs and mixing by pip-ramped weight.
