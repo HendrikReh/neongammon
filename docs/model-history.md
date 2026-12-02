@@ -660,7 +660,7 @@ those sections use — the 20-NN trio, `stage11p` (22), `stage11s` (23),
 resolve; the C++ strategy still accepts 22 or 23 paths for A/B work.
 `stage11` was the production model until 2026-12-02; it is now S11R1, and
 **`stage11r` (S11R2) is the production model** (`PRODUCTION_MODEL` in
-`weights.py`). See [S11R2](#s11r2-stage11r-the-second-training-iteration-production).
+`weights.py`). See [S11R2](#s11r2-stage11r).
 
 #### The categorized backgame trio (the first step)
 
@@ -959,7 +959,7 @@ counted the straggler only on the bar or in the holder's home board: a
 straggler that reached the holder's OUTER board was still trapped behind the
 prime but no longer counted, so trajectories left the region after ~3-4
 decisions. The rule now counts it anywhere behind the prime; see
-[S11R2](#s11r2-stage11r-the-second-training-iteration-production).
+[S11R2](#s11r2-stage11r).
 
 **Snake rollouts cost ~6x containment ones.** Measured on ten random
 harvested boards at the reference convention (1,296 paths, 3-ply in-trial
@@ -1428,7 +1428,7 @@ folders, where the rule claims up to 18% of a folder, pool to 2.98 at 1-ply
 with it, the same as without. A small, clean win at the leaves that the
 search does not amplify.
 
-### S11R2 (`stage11r`) — the second training iteration (production)
+### S11R2 (`stage11r`) — the second training iteration (production) { #s11r2-stage11r }
 
 Ported from upstream (`0a9f513`, `7b3c09a`, 2026-12-02). The figures below
 were measured upstream and have not been re-measured on Apple Silicon; the

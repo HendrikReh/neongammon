@@ -744,7 +744,7 @@ Stage 11 figures in this file and the linked pages were measured with S11R1.
 
 Measured upstream on 2026-12-02 and not yet re-measured on Apple Silicon. Against
 GNUbg 2-ply from the snake seed, S11R2 won 57.9% of 1,000 luck-adjusted one-point
-matches (48.8% before). Details: [S11R2](model-history.md#s11r2-stage11r-the-second-training-iteration-production).
+matches (48.8% before). Details: [S11R2](model-history.md#s11r2-stage11r).
 
 - Benchmark PR rollout sample (1-in-20 sample, Stage 5 rollout & XG 4-ply referee):
   see [docs/benchmarking.md](benchmarking.md#benchmark-pr-rollout-sample-this-fork).
