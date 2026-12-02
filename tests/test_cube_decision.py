@@ -67,9 +67,12 @@ def test_last_legal_take_has_dead_cube_equity():
 def test_cube_cap_disallows_beavers_in_scalar_and_batch(level):
     analyzer = BgBotAnalyzer(eval_level=level, parallel_threads=1)
     capped = dict(board=STARTING_BOARD, max_cube_value=2, jacoby=False)
-    # Include a clearly losing race so deeper searches also exercise the
-    # beaver branch. The opponent is already within one roll of bearing off.
-    losing_race = dict(capped, board=[0, 15] + [0] * 22 + [-1, 0])
+    # Include a clearly losing race (-2.0 < actual_dt < 0.0) so deeper searches
+    # exercise the beaver branch when uncapped, while max_cube_value=2 blocks it.
+    losing_board = [0] * 26
+    losing_board[4], losing_board[5], losing_board[6] = 1, 2, 2
+    losing_board[23], losing_board[24] = -2, -3
+    losing_race = dict(capped, board=losing_board)
     assert analyzer.cube_decision(losing_race["board"], jacoby=False, beaver=True).is_beaver
     expected = [analyzer.cube_decision(**position, beaver=False)
                 for position in (capped, losing_race)]

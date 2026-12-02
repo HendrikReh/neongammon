@@ -470,10 +470,11 @@ class TestTwoPlyDetailsBeaver(unittest.TestCase):
     """Verify money beaver 2x scaling on details['dt'] at 2-ply and 3-ply (#133)."""
 
     def test_beaver_dt_details_match_headline_equity(self):
-        # Player moderately behind in bearoff (-1.0 < actual_dt < 0.0):
-        # opponent beavers a money double and the doubler takes the beaver.
+        # Player moderately behind in bearoff (4 * cubeless < actual_dt < 0.0,
+        # and actual_dt > -1.0): opponent beavers a money double and the doubler
+        # takes the beaver under both unlimited (cap=0) and dead-beaver (cap=4).
         losing = [0] * 26
-        losing[2], losing[3] = 2, 2
+        losing[2], losing[3], losing[5] = 1, 2, 1
         losing[24], losing[23] = -2, -2
 
         for max_cube_value in (0, 4):
