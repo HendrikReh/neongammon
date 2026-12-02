@@ -20,7 +20,7 @@ from neongammon import (
     possible_moves,
 )
 from neongammon.analyzer import load_bearoff_db
-from neongammon.weights import bearoff_db_path
+from neongammon.weights import PRODUCTION_MODEL, bearoff_db_path
 
 _CONTACT_BOARD = [
     1, -2, 0, 0, 2, 2, 3, 0, 3, 0, 0, 2, -3, 2, -1, 0, 0, 0,
@@ -43,7 +43,7 @@ _PURE_BEAROFF_BOARD = [
 
 def test_full_depth_opponent_3ply_parallel_matches_serial():
     """full_depth_opponent=True at 3-ply must not SIGSEGV or clobber opp_candidates."""
-    weights = WeightConfig.from_model("stage11")
+    weights = WeightConfig.from_model(PRODUCTION_MODEL)
     base = bgbot_cpp.create_strategy(
         weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list
     )
@@ -259,7 +259,7 @@ def test_double_wrapped_bearoff_strategy_parity():
     db = load_bearoff_db(db_path)
     assert db is not None
 
-    weights = WeightConfig.from_model("stage11")
+    weights = WeightConfig.from_model(PRODUCTION_MODEL)
     base = bgbot_cpp.create_strategy(
         weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list
     )
@@ -313,7 +313,7 @@ def test_double_wrapped_bearoff_strategy_parity():
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("settings", [((20, 15), (1, 1)), ((1, 1), (20, 15))])
 def test_legacy_evaluator_reconfigures_reply_prefilter(threads, settings):
-    weights = WeightConfig.from_model("stage11")
+    weights = WeightConfig.from_model(PRODUCTION_MODEL)
 
     def evaluator():
         return bgbot_cpp.create_multipy(
@@ -339,7 +339,7 @@ def test_python_thread_can_run_during_each_native_operation(operation):
     import sys
     from neongammon import BatchModels, batch_cube_action_nply
 
-    weights = WeightConfig.from_model("stage11")
+    weights = WeightConfig.from_model(PRODUCTION_MODEL)
     args = (weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
     models = BatchModels(weights, bearoff_db=False)
     base = models.base()

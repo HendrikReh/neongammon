@@ -6,6 +6,7 @@ and nested trial rollouts must preserve parent move-candidate buffers."""
 import pytest
 
 from neongammon import BgBotAnalyzer, TrialEvalConfig, WeightConfig
+from neongammon.weights import PRODUCTION_MODEL
 
 # Contact positions with live cubes that exercise move-0 / move-1 prefill and VR.
 _CONTACT_CUBE = [1, -2, 0, 0, 2, 2, 3, 0, 3, 0, 0, 2, -3, 2, -1, 0, 0, 0,
@@ -22,7 +23,7 @@ _CONTACT_CHECKER = [0, 0, 0, 2, 3, 0, 4, -2, 2, 0, 0, 0, -4,
     ],
 )
 def test_parallel_prefill_matches_serial(level, api, inputs, seed, repetitions):
-    weights = WeightConfig.from_model("stage11")
+    weights = WeightConfig.from_model(PRODUCTION_MODEL)
     serial = BgBotAnalyzer(weights=weights, eval_level=level, parallel_threads=1)
     serial.set_seed(seed)
     expected = getattr(serial, api)(**inputs)
@@ -35,7 +36,7 @@ def test_parallel_prefill_matches_serial(level, api, inputs, seed, repetitions):
 
 def test_partial_opening_stratum_preserves_shared_reply():
     options = dict(
-        weights=WeightConfig.from_model("stage11"),
+        weights=WeightConfig.from_model(PRODUCTION_MODEL),
         eval_level="rollout",
         n_trials=37,
         truncation_depth=3,
@@ -51,7 +52,7 @@ def test_partial_opening_stratum_preserves_shared_reply():
 @pytest.mark.parametrize("purpose", ["checker", "checker_late", "cube"])
 def test_nested_trial_keeps_its_parents_legal_boards(purpose):
     options = dict(
-        weights=WeightConfig.from_model("stage11"),
+        weights=WeightConfig.from_model(PRODUCTION_MODEL),
         eval_level="rollout",
         n_trials=4,
         truncation_depth=3,
