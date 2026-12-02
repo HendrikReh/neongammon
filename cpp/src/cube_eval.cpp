@@ -510,8 +510,6 @@ void eval_each_impl(const Strategy& strat, const std::vector<Board>& cands,
 
 // ======================== Core recursion ========================
 
-struct CandidateBatchCache;
-
 // Different legal checker moves can reach the same board two turns later.
 // Only the 2-ply layer of one 4-ply checker call uses this table. Every
 // endpoint starts with the same cube, model, filters and pre-move root pin.
@@ -561,12 +559,28 @@ struct EvalCtx {
                          // trial-internal calls are always serial)
     bool deep_prefilter = false;  // aggressive PubEval prune at deep nodes
                                   // (rollout-internal evaluations only)
-    CandidateBatchCache* batches = nullptr;
     int pinned_nn = -1;   // root routing: the net every node uses (-1 = per node)
     CheckerSubtrees* checker = nullptr;
     const std::function<void()>* check_budget = nullptr;
     EvalOptions options;
 };
+
+// A bearoff position reports the database's exact probabilities, as the
+// multi-ply search always has (MultiPlyStrategy::evaluate_probs); the tree
+// would average its leaf values instead. Equities still come from the tree.
+void exact_bearoff_pre_roll(const Strategy& strategy, const Board& board,
+                            std::array<float, NUM_OUTPUTS>& pre_roll_probs)
+{
+    const Board flipped = flip(board);
+    for (auto layer = strategy.bearoff_layer(); layer.base; layer = layer.base->bearoff_layer()) {
+        if (layer.db && layer.db->is_loaded() && layer.db->is_bearoff(flipped)) {
+            auto probs = layer.db->lookup_probs(flipped, /*post_move=*/true);
+            clamp_probs_to_board(probs, flipped);
+            pre_roll_probs = invert_probs(probs);
+            return;
+        }
+    }
+}
 
 // Compute leaf values from precomputed post-move probs of the previous
 // mover's chosen board. `board` is the leaf pre-roll position (leaf mover's
@@ -680,55 +694,7 @@ constexpr std::array<DiceRoll21, 21> ALL_ROLLS_21 = {{
     {5,6,2}
 }};
 
-// Candidate probabilities shared by the live and dead searches in a cube
-// call. Each path has a single writer, and the live search joins before the
-// dead search reads. A skipped or divergent path falls back to evaluation.
-struct CandidateBatchCache {
-    static constexpr int ROOT = 0;
-    static constexpr int MAX_CANDIDATES = 16;
-    using Probs = std::array<float, NUM_OUTPUTS>;
-
-    struct Roll {
-        std::array<Probs, MAX_CANDIDATES> probs;
-        std::array<int, MAX_CANDIDATES> original;
-        int count = 0;
-        int total = 0;
-        bool subset = false;
-    };
-    struct Node {
-        std::array<Roll, 21> rolls;
-        Board board;
-        const Strategy* model = nullptr;
-        int pin = -1;
-    };
-    const bool share_survivors;
-    explicit CandidateBatchCache(int plies, bool share_survivors)
-        : share_survivors(share_survivors),
-          node_count(plies == 4 ? 1 + 21 + 21 * 21 : (plies == 3 ? 1 + 21 : 1)) {}
-    const int node_count;
-    std::vector<Node> nodes;
-    bool reading = false;
-
-    Node* match_node(int path, const Board& board, const EvalCtx& ctx) {
-        // A live root already in the tree cache needs no candidate storage.
-        // Allocate on the calling thread before any parallel roll dispatch.
-        if (!reading && path == ROOT) nodes.resize(node_count);
-        if (nodes.empty()) return nullptr;
-        Node& node = nodes[path];
-        if (reading) {
-            if (node.model != ctx.strategy || node.pin != ctx.pinned_nn || node.board != board)
-                return nullptr;
-        } else {
-            node.board = board;
-            node.pin = ctx.pinned_nn;
-            node.model = ctx.strategy;
-        }
-        return &node;
-    }
-};
-
 // Forward declaration for mutual recursion with eval_roll_node.
-template<bool ShareBatches>
 void cubeful_eval_recursive(
     const Board& board,
     const CubeInfo aciCubePos[],
@@ -739,8 +705,7 @@ void cubeful_eval_recursive(
     float arCubeful[],
     std::array<float, NUM_OUTPUTS>* arProbsOut,
     bool allow_parallel = false,
-    NodeCapture* capture = nullptr,
-    int roll_path = CandidateBatchCache::ROOT);
+    NodeCapture* capture = nullptr);
 
 // Build the per-node cache fingerprint incorporating evaluator identity,
 // filter configuration, root routing pin, and active cube states.
@@ -819,83 +784,30 @@ const std::vector<Board>* prefilter_roll_candidates(
     return &filtered;
 }
 
-// Evaluate all candidate boards for a roll in one batch, optionally reading or
-// populating CandidateBatchCache when ShareBatches is enabled.
-template<bool ShareBatches>
+// Evaluate all candidate boards for a roll in one batch: terminal boards get
+// their terminal probs, the rest one batched NN evaluation.
 void score_candidates_batch(
-    const std::vector<Board>& candidates,
     const std::vector<Board>& eval_candidates,
-    const std::vector<std::pair<double, int>>& filter_scores,
     const CubeSearchNode& dice_node,
     const EvalCtx& ctx,
-    CandidateBatchCache::Node* batch_node,
-    int roll_idx,
     std::vector<int>& live_idx,
     std::vector<std::array<float, NUM_OUTPUTS>>& cand_probs)
 {
-    const int n_cand = static_cast<int>(candidates.size());
     const int n_eval = static_cast<int>(eval_candidates.size());
     cand_probs.resize(n_eval);
-
-    using SavedRoll = CandidateBatchCache::Roll;
-    auto evaluate_batch = [&](const SavedRoll* partial = nullptr) {
-        int reused = 0;
-        live_idx.clear();
-        live_idx.reserve(n_eval);
-        for (int c = 0; c < n_eval; ++c) {
-            if constexpr (ShareBatches) {
-                if (partial && reused < partial->count && partial->original[reused] == c) {
-                    cand_probs[c] = partial->probs[reused++];
-                    continue;
-                }
-            }
-            GameResult gr = check_game_over(eval_candidates[c]);
-            if (gr != GameResult::NOT_OVER) {
-                cand_probs[c] = terminal_probs(gr);
-            } else {
-                live_idx.push_back(c);
-            }
-        }
-        eval_each_impl(*ctx.strategy, eval_candidates,
-                       live_idx.data(), static_cast<int>(live_idx.size()), dice_node,
-                       cand_probs.data(), ctx.pinned_nn);
-    };
-
-    if constexpr (ShareBatches) {
-        auto* saved = batch_node ? &batch_node->rolls[roll_idx] : nullptr;
-        const bool full = (&eval_candidates == &candidates);
-        const bool hit = saved && ctx.batches->reading && full && saved->total == n_cand;
-        if (hit && !saved->subset && saved->count == n_eval) {
-            std::copy_n(saved->probs.begin(), n_eval, cand_probs.begin());
+    live_idx.clear();
+    live_idx.reserve(n_eval);
+    for (int c = 0; c < n_eval; ++c) {
+        GameResult gr = check_game_over(eval_candidates[c]);
+        if (gr != GameResult::NOT_OVER) {
+            cand_probs[c] = terminal_probs(gr);
         } else {
-            evaluate_batch(hit && saved->subset ? saved : nullptr);
-            // A first-sibling delta or a custom evaluator may depend on
-            // the ordered group. Only a built-in pair with a node base
-            // shares surviving indices between differently ordered lists.
-            if (saved && !ctx.batches->reading && n_eval <= CandidateBatchCache::MAX_CANDIDATES &&
-                (full || ctx.batches->share_survivors)) {
-                saved->count = n_eval;
-                saved->total = n_cand;
-                saved->subset = !full;
-                if (full) {
-                    std::copy_n(cand_probs.begin(), n_eval, saved->probs.begin());
-                } else {
-                    // Record survivors in the generator's order, independently of
-                    // PubEval rank. The reader scans them alongside its full list.
-                    std::array<int, CandidateBatchCache::MAX_CANDIDATES> ranks;
-                    for (int k = 0; k < n_eval; ++k) ranks[k] = k;
-                    std::sort(ranks.begin(), ranks.begin() + n_eval,
-                        [&](int a, int b) { return filter_scores[a].second < filter_scores[b].second; });
-                    for (int k = 0; k < n_eval; ++k) {
-                        saved->original[k] = filter_scores[ranks[k]].second;
-                        saved->probs[k] = cand_probs[ranks[k]];
-                    }
-                }
-            }
+            live_idx.push_back(c);
         }
-    } else {
-        evaluate_batch();
     }
+    eval_each_impl(*ctx.strategy, eval_candidates,
+                   live_idx.data(), static_cast<int>(live_idx.size()), dice_node,
+                   cand_probs.data(), ctx.pinned_nn);
 }
 
 // Per-roll evaluation context shared across the 21 rolls of one internal node.
@@ -910,15 +822,12 @@ struct RollEvalParams {
     int pf_threshold;
     int pf_keep;
     bool child_parallel;
-    CandidateBatchCache::Node* batch_node;
     const CubeSearchNode& dice_node;
     NodeCapture* capture;
-    int roll_path;
 };
 
 // Evaluate one dice roll `r` at an internal node, writing weighted results
 // into `rollCf[0..expanded_cci-1]` and `rollProbs`.
-template<bool ShareBatches>
 void eval_roll_node(
     const RollEvalParams& p,
     int r,
@@ -934,7 +843,6 @@ void eval_roll_node(
 
     if (p.ctx.check_budget) (*p.ctx.check_budget)();
     const auto& roll = ALL_ROLLS_21[r];
-    const int child_path = ShareBatches ? 21 * p.roll_path + r + 1 : 0;
     const float w = static_cast<float>(roll.weight);
     float arCfLocal[EVAL_MAX_CCI * 2];
     RollCapture* rc = p.capture ? &p.capture->rolls[r] : nullptr;
@@ -956,10 +864,10 @@ void eval_roll_node(
             leaf_from_post_probs(opp_board, p.aci, p.expanded_cci, false, post,
                                  arCfLocal, &probsTmp);
         } else {
-            cubeful_eval_recursive<ShareBatches>(
+            cubeful_eval_recursive(
                 opp_board, p.aci, p.expanded_cci, p.ctx, p.plies - 1,
                 false, arCfLocal, &probsTmp, p.child_parallel,
-                child_capture, child_path);
+                child_capture);
         }
         for (int i = 0; i < p.expanded_cci; i++) rollCf[i] = w * arCfLocal[i];
         for (int k = 0; k < NUM_OUTPUTS; k++) rollProbs[k] = w * probsTmp[k];
@@ -984,9 +892,7 @@ void eval_roll_node(
         chosen = (*eval_candidates)[0];
         chosen_terminal = (check_game_over(chosen) != GameResult::NOT_OVER);
     } else {
-        score_candidates_batch<ShareBatches>(
-            candidates, *eval_candidates, filter_scores, p.dice_node,
-            p.ctx, p.batch_node, r, live_idx, cand_probs);
+        score_candidates_batch(*eval_candidates, p.dice_node, p.ctx, live_idx, cand_probs);
 
         // Cubeful pick vs the primary cube state with money cubeless tie-break.
         const CubeInfo& primary_cube = p.aciCubePos[0];
@@ -1036,10 +942,10 @@ void eval_roll_node(
         leaf_from_post_probs(opp_pre_roll, p.aci, p.expanded_cci, false,
                              chosen_post_probs, arCfLocal, &probsTmp);
     } else {
-        cubeful_eval_recursive<ShareBatches>(
+        cubeful_eval_recursive(
             opp_pre_roll, p.aci, p.expanded_cci, p.ctx, p.plies - 1,
             false, arCfLocal, &probsTmp, p.child_parallel,
-            child_capture, child_path);
+            child_capture);
     }
     for (int i = 0; i < p.expanded_cci; i++) rollCf[i] = w * arCfLocal[i];
     for (int k = 0; k < NUM_OUTPUTS; k++) rollProbs[k] = w * probsTmp[k];
@@ -1075,7 +981,6 @@ void dispatch_rolls(const EvalCtx& ctx, bool allow_parallel, Fn&& fn)
     }
 }
 
-template<bool ShareBatches>
 void cubeful_eval_recursive(
     const Board& board,
     const CubeInfo aciCubePos[],
@@ -1086,8 +991,7 @@ void cubeful_eval_recursive(
     float arCubeful[],
     std::array<float, NUM_OUTPUTS>* arProbsOut,
     bool allow_parallel,
-    NodeCapture* capture,
-    int roll_path)
+    NodeCapture* capture)
 {
     validate_eval_cci_capacity("cubeful_eval_recursive", cci, plies);
     bool is_money = (cci > 0 && aciCubePos[0].cube_value > 0)
@@ -1191,21 +1095,18 @@ void cubeful_eval_recursive(
 
     const bool child_parallel = allow_parallel && (plies - 1 > 2)
                                 && ctx.n_threads > 21;
-    CandidateBatchCache::Node* batch_node = nullptr;
-    if constexpr (ShareBatches)
-        batch_node = ctx.batches->match_node(roll_path, board, ctx);
 
     const CubeSearchNode dice_node{board, plies, next_dice_node.fetch_add(1, std::memory_order_relaxed)};
     const RollEvalParams roll_params{
         board, aciCubePos, aci, expanded_cci, ctx, plies,
         prefilter, pf_threshold, pf_keep, child_parallel,
-        batch_node, dice_node, capture, roll_path
+        dice_node, capture
     };
 
     std::array<std::array<float, NUM_OUTPUTS>, 21> roll_probs{};
     float roll_cf[21][EVAL_MAX_CCI * 2];
     dispatch_rolls(ctx, allow_parallel, [&](int r) {
-        eval_roll_node<ShareBatches>(roll_params, r, roll_cf[r], roll_probs[r]);
+        eval_roll_node(roll_params, r, roll_cf[r], roll_probs[r]);
     });
 
     float arCf[EVAL_MAX_CCI * 2] = {};
@@ -1351,7 +1252,6 @@ static int root_roll_threads(const Board& board, int plies, int threads) {
     return threads;
 }
 
-template<bool ShareBatches>
 static void cubeful_equity_nply_multi_impl(
     const Board& board,
     const CubeInfo* cubes,
@@ -1366,7 +1266,6 @@ static void cubeful_equity_nply_multi_impl(
     std::array<float, NUM_OUTPUTS>* probs_out,
     bool deep_prefilter,
     const Board* root_board,
-    CandidateBatchCache* batches,
     CheckerSubtrees* checker = nullptr,
     const std::function<void()>& check_budget = {},
     EvalOptions options = {})
@@ -1400,12 +1299,11 @@ static void cubeful_equity_nply_multi_impl(
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
     ctx.options = options;
     ctx.pinned_nn = pinned;
-    ctx.batches = batches;
     ctx.check_budget = check_budget ? &check_budget : nullptr;
     ctx.checker = checker;
     const bool allow_parallel = n_threads > 1 && n_plies >= 2;
     float arCubeful[EVAL_MAX_CCI];
-    cubeful_eval_recursive<ShareBatches>(board, aciCubePos, n_cubes, ctx, n_plies, fTop,
+    cubeful_eval_recursive(board, aciCubePos, n_cubes, ctx, n_plies, fTop,
                    arCubeful, probs_out, allow_parallel);
 
     for (int i = 0; i < n_cubes; ++i) {
@@ -1436,9 +1334,9 @@ void cubeful_equity_nply_multi(
     const std::function<void()>& check_budget)
 {
     validate_eval_options(options);
-    cubeful_equity_nply_multi_impl<false>(
+    cubeful_equity_nply_multi_impl(
         board, cubes, n_cubes, strategy, n_plies, out, filter, n_threads,
-        move_filter, fTop, probs_out, deep_prefilter, root_board, nullptr, nullptr, check_budget, options);
+        move_filter, fTop, probs_out, deep_prefilter, root_board, nullptr, check_budget, options);
 }
 
 std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
@@ -1469,10 +1367,10 @@ std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
             try {
                 if (check_budget) check_budget();
                 auto& result = results[i];
-                cubeful_equity_nply_multi_impl<false>(
+                cubeful_equity_nply_multi_impl(
                     flip(endpoints[i]), &cube, 1, strategy, plies, &result.equity,
                     MoveFilters::TINY, roll_threads, nullptr, false, &result.probs,
-                    false, &before, nullptr, cache.get(), check_budget);
+                    false, &before, cache.get(), check_budget);
             } catch (...) {
                 errors[i] = std::current_exception();
                 failed.store(true, std::memory_order_relaxed);
@@ -1486,7 +1384,6 @@ std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
     return results;
 }
 
-template<bool ShareBatches>
 static void cube_decision_nply_multi_impl(
     const Board& board,
     const CubeInfo* cubes,
@@ -1498,7 +1395,7 @@ static void cube_decision_nply_multi_impl(
     int n_threads,
     const Strategy* move_filter,
     bool deep_prefilter,
-    CandidateBatchCache* batches, const std::function<void()>& check_budget = {},
+    std::array<float, NUM_OUTPUTS>* probs_out, const std::function<void()>& check_budget = {},
     EvalOptions options = {})
 {
     (void)filter;  // candidate selection inside the tree is single-pick
@@ -1521,6 +1418,7 @@ static void cube_decision_nply_multi_impl(
         auto post_probs = strategy.evaluate_pinned_probs(flipped, race, pinned);
         auto pre_roll_probs = invert_probs(post_probs);
         clamp_probs_to_board(pre_roll_probs, board);
+        if (probs_out) *probs_out = pre_roll_probs;
         for (int i = 0; i < n_cubes; ++i) {
             float x = resolve_cube_x_local(pre_roll_probs, cubes[i], board, race);
             out[i] = cube_decision_1ply(pre_roll_probs, cubes[i], x);
@@ -1557,12 +1455,12 @@ static void cube_decision_nply_multi_impl(
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
     ctx.options = options;
     ctx.pinned_nn = pinned;
-    ctx.batches = batches;
     ctx.check_budget = check_budget ? &check_budget : nullptr;
     const bool allow_parallel = n_threads > 1 && n_plies >= 2;
     float arCubeful[EVAL_MAX_CCI];
-    cubeful_eval_recursive<ShareBatches>(board, aciCubePos, n_states, ctx, n_plies, /*fTop=*/true,
-                   arCubeful, nullptr, allow_parallel);
+    cubeful_eval_recursive(board, aciCubePos, n_states, ctx, n_plies, /*fTop=*/true,
+                   arCubeful, probs_out, allow_parallel);
+    if (probs_out) exact_bearoff_pre_roll(strategy, board, *probs_out);
 
     // Unpack per-branch decisions.
     for (int i = 0; i < n_cubes; ++i) {
@@ -1588,9 +1486,28 @@ void cube_decision_nply_multi(
     EvalOptions options)
 {
     validate_eval_options(options);
-    cube_decision_nply_multi_impl<false>(
+    cube_decision_nply_multi_impl(
         board, cubes, n_cubes, strategy, n_plies, out, filter, n_threads,
-        move_filter, deep_prefilter, nullptr, check_budget, options);
+        move_filter, deep_prefilter, /*probs_out=*/nullptr, check_budget, options);
+}
+
+CubeDecision cube_decision_nply(
+    const Board& board,
+    const CubeInfo& cube,
+    const Strategy& strategy,
+    int n_plies,
+    const MoveFilter& filter,
+    int n_threads,
+    const Strategy* move_filter, const std::function<void()>& check_budget,
+    std::array<float, NUM_OUTPUTS>* probs_out)
+{
+    // The multi path with n=1 applies the identical 1-ply path, money/match
+    // unpack and post-Crawford auto-double logic. probs_out receives the
+    // pre-roll probabilities of the decision's own tree.
+    CubeDecision out{};
+    cube_decision_nply_multi_impl(board, &cube, 1, strategy, n_plies, &out,
+        filter, n_threads, move_filter, false, probs_out, check_budget);
+    return out;
 }
 
 // ======================== Cube decision with per-roll details ========================
@@ -1641,7 +1558,8 @@ CubeDecision cube_decision_nply_with_details(
     const MoveFilter& filter,
     int n_threads,
     TwoPlyDetails& details,
-    const Strategy* move_filter, const std::function<void()>& check_budget)
+    const Strategy* move_filter, const std::function<void()>& check_budget,
+    std::array<float, NUM_OUTPUTS>* probs_out)
 {
     (void)filter;  // candidate selection inside the tree is single-pick
     validate_cube_value(cube.cube_value);
@@ -1679,8 +1597,9 @@ CubeDecision cube_decision_nply_with_details(
     ctx.pinned_nn = strategy.root_pin_for(board);
     const bool allow_parallel = (n_threads > 1 && n_plies >= 2);
     float arCubeful[EVAL_MAX_CCI];
-    cubeful_eval_recursive<false>(board, aciCubePos, n_states, ctx, n_plies, /*fTop=*/true,
-                                  arCubeful, nullptr, allow_parallel, root.get());
+    cubeful_eval_recursive(board, aciCubePos, n_states, ctx, n_plies, /*fTop=*/true,
+                                  arCubeful, probs_out, allow_parallel, root.get());
+    if (probs_out) exact_bearoff_pre_roll(strategy, board, *probs_out);
     CubeDecision cd = decision_from_raw_equities(
         cube, arCubeful[0], arCubeful[1],
         /*dt_is_basis_scaled=*/false,
@@ -1752,11 +1671,10 @@ CubeDecision cube_decision_nply_with_details(
 // evaluation of flip(board); its accumulated probs, inverted, are the
 // post-move probs of `board`'s mover. Mirrors the dead-cube paths the
 // rollout trial loop uses for cubeless move selection and truncation.
-template<bool ShareBatches>
 static std::array<float, NUM_OUTPUTS> cubeless_post_probs(
     const Board& board, const Board& pre_move_board, int plies, int n_threads,
     bool deep_prefilter, const Strategy& base, const BearoffDB* db,
-    const Strategy* move_prefilter, CandidateBatchCache* batches, const std::function<void()>& check_budget = {})
+    const Strategy* move_prefilter, const std::function<void()>& check_budget = {})
 {
     // Exact-DB short-circuit and 1-ply base case mirror the recursion's.
     if (db && db->is_bearoff(board)) {
@@ -1782,11 +1700,11 @@ static std::array<float, NUM_OUTPUTS> cubeless_post_probs(
     }();
     float cf_unused;
     std::array<float, NUM_OUTPUTS> tree_probs{};
-    cubeful_equity_nply_multi_impl<ShareBatches>(
+    cubeful_equity_nply_multi_impl(
         flip(board), &dead, 1, base, plies, &cf_unused,
         MoveFilters::TINY, n_threads,
         move_prefilter,
-        /*fTop=*/false, &tree_probs, deep_prefilter, &pre_move_board, batches, nullptr, check_budget);
+        /*fTop=*/false, &tree_probs, deep_prefilter, &pre_move_board, nullptr, check_budget);
     auto probs = invert_probs(tree_probs);
     clamp_probs_to_board(probs, board);
     return probs;
@@ -1796,44 +1714,8 @@ std::array<float, NUM_OUTPUTS> MultiPlyStrategy::cubeless_tree_probs(
     const Board& board, const Board& pre_move_board,
     int plies, int n_threads, bool deep_prefilter) const
 {
-    return cubeless_post_probs<false>(board, pre_move_board, plies, n_threads, deep_prefilter,
-                                      *base_, bearoff_db_, move_prefilter_.get(), nullptr);
-}
-
-CubeDecision MultiPlyStrategy::cube_decision_with_cubeless_probs(
-    const Board& board, const CubeInfo& cube, const Strategy* cube_move_filter,
-    std::array<float, NUM_OUTPUTS>& pre_roll_probs, const std::function<void()>& check_budget) const
-{
-    const Board flipped = flip(board);
-    if ((n_plies_ != 2 && n_plies_ != 3 && n_plies_ != 4) || full_depth_opponent_ || filter_strat_ ||
-        (bearoff_db_ && bearoff_db_->is_bearoff(flipped)) ||
-        check_game_over(flipped) != GameResult::NOT_OVER) {
-        auto decision = cube_decision_nply(board, cube, *base_, n_plies_, move_filter_,
-                                           parallel_threads_, cube_move_filter, check_budget);
-        pre_roll_probs = invert_probs(evaluate_probs(flipped, flipped));
-        return decision;
-    }
-
-#if defined(BGBOT_USE_ACCELERATE)
-    // Accelerate cblas_sgemm chooses row-tiling kernels by batch size M, so
-    // splitting a full candidate list into a saved subset + remainder can
-    // perturb float32 accumulation in the last ULP. Full (unfiltered) roll
-    // batches still share exact results; filtered rolls evaluate as one batch.
-    const bool share_survivors = false;
-#else
-    const bool share_survivors = base_->supports_cube_candidate_reuse();
-#endif
-    CandidateBatchCache batches(n_plies_, share_survivors);
-    CubeDecision decision{};
-    cube_decision_nply_multi_impl<true>(board, &cube, 1, *base_, n_plies_, &decision,
-        move_filter_, parallel_threads_, cube_move_filter, false, &batches, check_budget);
-
-    batches.reading = true;
-    const auto post_probs = cubeless_post_probs<true>(
-        flipped, flipped, n_plies_, parallel_thread_count(n_plies_), false,
-        *base_, bearoff_db_, move_prefilter_.get(), &batches, check_budget);
-    pre_roll_probs = invert_probs(post_probs);
-    return decision;
+    return cubeless_post_probs(board, pre_move_board, plies, n_threads, deep_prefilter,
+                                      *base_, bearoff_db_, move_prefilter_.get());
 }
 
 } // namespace bgbot

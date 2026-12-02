@@ -803,21 +803,16 @@ void bind_eval(py::module_& m) {
         float cl_eq;
         {
             py::gil_scoped_release release;
+            // The decision's own tree supplies the pre-roll probabilities
+            // (the bearoff DB's for an exact bearoff position).
             if (incl_2ply_details) {
-                cd = cube_decision_nply_with_details(board, ci, *base_strat, n_plies, filter, n_threads, details);
+                cd = cube_decision_nply_with_details(board, ci, *base_strat, n_plies, filter,
+                                                     n_threads, details, nullptr, {},
+                                                     &pre_roll_probs);
             } else {
-                cd = cube_decision_nply(board, ci, *base_strat, n_plies, filter, n_threads);
+                cd = cube_decision_nply(board, ci, *base_strat, n_plies, filter, n_threads,
+                                        nullptr, {}, &pre_roll_probs);
             }
-
-            // Get N-ply cubeless pre-roll probs: flip board, evaluate at N-ply, invert.
-            Board flipped = flip(board);
-            MultiPlyStrategy multipy(base_strat, n_plies, filter);
-            if (bearoff_db && bearoff_db->is_loaded()) {
-                multipy.set_bearoff_db(bearoff_db);
-            }
-            auto post_probs = multipy.evaluate_probs(flipped, flipped);
-            multipy.clear_cache();
-            pre_roll_probs = invert_probs(post_probs);
             cl_eq = cubeless_equity(pre_roll_probs);
         }
 
@@ -1180,7 +1175,7 @@ void bind_eval(py::module_& m) {
 
     // --- Unified cubeful_probs_and_equity_nply ---
     // Returns BOTH cube-aware probs and cubeful equity from a single tree
-    // traversal — saves a redundant cubeful_recursive_multi call when callers
+    // traversal — saves a redundant tree walk when callers
     // (e.g. per-candidate checker play analytics) want both values.
     m.def("cubeful_probs_and_equity_nply",
           [](const std::vector<int>& board_vec,

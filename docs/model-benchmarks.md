@@ -730,9 +730,21 @@ ordering.
 
 ## Stage 10 & Stage 11 (24-NN Backgame-Aware Phased Model — Production)
 
-`stage11` is the current `PRODUCTION_MODEL` in `python/neongammon/weights.py`
+`stage11r` (S11R2) is the current `PRODUCTION_MODEL` in `python/neongammon/weights.py`
 (24 NNs: Stage 9's 17 pair NNs with Stage 5's 200h pure-race net + 7 specialized
-backgame/containment/snake/massive NNs).
+backgame/containment/snake/massive NNs). It is `stage11` (S11R1) with the seven
+specialists retrained upstream on Stage-11-played rollouts and the snake rule
+widened; the standard nets are identical, so ordinary play is unchanged. The
+Stage 11 figures in this file and the linked pages were measured with S11R1.
+
+| S11R2 snake net (`snake broad` reference, 1,573 decisions) | PR 1P / 2P / 3P / 1T / 2T |
+|---|---|
+| S11R1 snake net, old snake rule | 25.14 / 20.91 / 13.13 / 17.81 / 13.06 |
+| S11R2 snake net, new snake rule (installed) | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 |
+
+Measured upstream on 2026-12-02 and not yet re-measured on Apple Silicon. Against
+GNUbg 2-ply from the snake seed, S11R2 won 57.9% of 1,000 luck-adjusted one-point
+matches (48.8% before). Details: [S11R2](model-history.md#s11r2-stage11r-the-second-training-iteration-production).
 
 - Benchmark PR rollout sample (1-in-20 sample, Stage 5 rollout & XG 4-ply referee):
   see [docs/benchmarking.md](benchmarking.md#benchmark-pr-rollout-sample-this-fork).

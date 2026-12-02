@@ -284,7 +284,7 @@ Median wall time per public Python call, in milliseconds. “First” is the fir
 | Money, player owns 2-cube | 9.05 | 4.66 | 5.97 | 2.83 | Double/take |
 | SNAKE, centered money cube | 3.51 | 2.05 | 1.56 | 0.60 | No double |
 
-All shared result fields, including ND/DT/DP equities, matched exactly for every pair. A second complete run returned median times within 0.06 ms of the first. The owned money cube had the largest absolute warm gap (3.14 ms). Profile the additional cubeless probability search on that fixture first. Any change to candidate reuse also needs comparison against the independent cubeless traversal, since the cube and cubeless policies can choose different continuations. [Parity cases](https://github.com/HendrikReh/neongammon/blob/main/tests/test_cube_candidate_batch_reuse.py)
+All shared result fields, including ND/DT/DP equities, matched exactly for every pair. A second complete run returned median times within 0.06 ms of the first. The owned money cube had the largest absolute warm gap (3.14 ms). These timings predate the change that takes `cube_action`'s probabilities from the cube decision's own tree and no longer runs a second cubeless search, so the `cube_action` columns need re-measuring.
 
 To reproduce from the repository root, set `ENGINE_PYTHON` to the interpreter of the verified 3.2.0 installation and run the benchmark without concurrent builds or test suites.
 

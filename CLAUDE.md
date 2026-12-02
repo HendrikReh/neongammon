@@ -43,7 +43,7 @@ Key regression tests to run when touching sensitive areas:
 
 ### Promoting a New Production Model
 
-1. Register the model in `MODELS` and set `PRODUCTION_MODEL` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11"`, a 24-NN backgame-aware phased pair strategy).
+1. Register the model in `MODELS` and set `PRODUCTION_MODEL` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11r"`, S11R2: the 24-NN backgame-aware phased pair strategy with retrained specialists; `"stage11"` is S11R1).
 2. List the exact weight paths for all bundled models in `sdist.include` in [pyproject.toml](pyproject.toml). CMake reads the same list for wheels. Verify the packaged models in [tests/wheel_contents.py](tests/wheel_contents.py).
 3. Record results in [docs/model-benchmarks.md](docs/model-benchmarks.md) and architecture/training details in [docs/model-history.md](docs/model-history.md).
 
@@ -53,7 +53,7 @@ Key regression tests to run when touching sensitive areas:
 - **Board representation (`std::array<int, 26>`):** always from the **player on roll's** perspective. Points `1..24` (`>0` player, `<0` opponent); index `0` = opponent bar (`>=0`), index `25` = player bar (`>=0`). `flip()` reverses, negates, and swaps bars after every move.
 - **NN output semantics & tempo:** networks output `[P(win), P(gw), P(bw), P(gl), P(bl)]` for the player who **just moved** (post-move, before opponent rolls). Equity = `2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl)`. To get pre-roll probabilities: `flip(board)` → evaluate → `invert_probs()`. `evaluate(board) != invert(evaluate(flip(board)))` because of tempo.
 - **Ply convention (XG numbering everywhere):** `1-ply` = raw NN evaluation (= GNUbg `0-ply`), `2-ply` = one opponent reply (= GNUbg `1-ply` = PureTD `checker_plies=1`), etc.
-- **Experiment guardrails:** put each experiment in its own directory, compare against current `PRODUCTION_MODEL` (`stage11`), and get explicit approval before modifying `cpp/` evaluation code during an experiment. Note that XG 4-ply saturates as a referee at 3-ply; evaluating 3-ply+ gains requires a rollout-grade reference.
+- **Experiment guardrails:** put each experiment in its own directory, compare against current `PRODUCTION_MODEL` (`stage11r`), and get explicit approval before modifying `cpp/` evaluation code during an experiment. Note that XG 4-ply saturates as a referee at 3-ply; evaluating 3-ply+ gains requires a rollout-grade reference.
 
 ## Technical Gotchas
 

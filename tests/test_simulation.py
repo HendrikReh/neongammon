@@ -169,6 +169,30 @@ def test_custom_start_mover_and_crawford_context():
     assert all(t['cube_action'] is None and not t['jacoby'] and not t['beaver'] for t in result['turns'])
 
 
+def test_first_roll_fixes_the_first_dice_of_a_custom_start():
+    start = dict(start_board=tuple(STARTING_BOARD), player_on_roll=2)
+    for seed in (1, 2, 3):
+        result = simulate_game(seed=seed, players=(Policy(), Policy()),
+                               config=GameConfig(first_roll=[6, 6], **start))
+        assert result['start_player'] == 2
+        assert list(result['turns'][0]['dice']) == [6, 6]
+    plain = simulate_game(seed=1, players=(Policy(), Policy()), config=GameConfig(**start))
+    fixed = simulate_game(seed=1, players=(Policy(), Policy()),
+                          config=GameConfig(first_roll=tuple(plain['turns'][0]['dice']), **start))
+    assert fixed['turns'][0] == plain['turns'][0]
+
+
+@pytest.mark.parametrize('kwargs', [dict(first_roll=(3, 1)),
+    dict(start_board=tuple(STARTING_BOARD), first_roll=(0, 1)),
+    dict(start_board=tuple(STARTING_BOARD), first_roll=(7, 1)),
+    dict(start_board=tuple(STARTING_BOARD), first_roll=(3,)),
+    dict(start_board=tuple(STARTING_BOARD), first_roll=(3.0, 1)),
+    dict(start_board=tuple(STARTING_BOARD), first_roll=(True, 1))])
+def test_first_roll_validation(kwargs):
+    with pytest.raises(ValueError):
+        GameConfig(**kwargs)
+
+
 def test_cancellation_limit_illegal_policy():
     with pytest.raises(sim.SimulationCancelled):
         simulate_game(cancel=lambda: True)

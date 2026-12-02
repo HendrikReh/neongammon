@@ -389,7 +389,7 @@ struct PlayerRollDetail {
     float cubeful_equity;     // Player's perspective, per-initial-cube,
                               // incorporates opponent's optimal cube decision
     // Cubeless probabilities [W, Gw, Bw, Gl, Bl] in the player's perspective,
-    // averaged over the same N-ply paths as cubeful_equity (cube-independent).
+    // averaged along the checker plays used by the cube search.
     std::array<float, NUM_OUTPUTS> probs{};
     bool is_terminal = false; // Player's move ended the game (no opponent rolls)
     bool opponent_dp = false; // Opponent has Double/Pass (game over, no opponent rolls)
@@ -625,6 +625,9 @@ void cube_decision_nply_multi(
 // Returns CubeDecision with ND/DT/DP equities and optimal play decisions.
 // move_filter: optional cheap strategy (e.g. PubEval) for pre-filtering candidates
 // in move selection before evaluating survivors with the full strategy.
+// probs_out: optional pre-roll cubeless probabilities averaged along the
+// checker plays of the decision's own tree (the bearoff DB's exact
+// probabilities when `strategy` wraps a database that covers the position).
 CubeDecision cube_decision_nply(
     const Board& board,
     const CubeInfo& cube,
@@ -633,12 +636,14 @@ CubeDecision cube_decision_nply(
     const MoveFilter& filter = MoveFilters::TINY,
     int n_threads = 1,
     const Strategy* move_filter = nullptr,
-    const std::function<void()>& check_budget = {});
+    const std::function<void()>& check_budget = {},
+    std::array<float, NUM_OUTPUTS>* probs_out = nullptr);
 
 // Compute full cube decision at N-ply depth, with per-roll details for the
 // first two turns (player + opponent) under the No Double scenario.
-// Requires n_plies >= 3. Populates `details` with 21 player-roll entries,
-// each containing 21 opponent-roll entries (unless terminal or opponent D/P).
+// Requires n_plies >= 2. Populates `details` with 21 player-roll entries; at
+// 3-ply and above each has 21 opponent-roll entries (unless terminal or
+// opponent D/P). Both the details and probs_out come from the decision tree.
 // All equities are per-initial-cube, from the player's perspective.
 CubeDecision cube_decision_nply_with_details(
     const Board& board,
@@ -649,7 +654,8 @@ CubeDecision cube_decision_nply_with_details(
     int n_threads,
     TwoPlyDetails& details,
     const Strategy* move_filter = nullptr,
-    const std::function<void()>& check_budget = {});
+    const std::function<void()>& check_budget = {},
+    std::array<float, NUM_OUTPUTS>* probs_out = nullptr);
 
 // Compute cube decision from cubeless pre-roll probabilities (Janowski conversion).
 // This is the simplest form of cubeful evaluation from any source of cubeless probs

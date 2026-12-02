@@ -23,7 +23,8 @@ from typing import Any
 
 MODELS: dict[str, dict[str, Any]] = {
     "stage11": {
-        # Stage 11, the back-game-aware phased layout (24 NNs):
+        # S11R1 -- Stage 11's first round, the back-game-aware phased layout
+        # (24 NNs), superseded as the production model by S11R2 ("stage11r"):
         # Stage 9's 17 standard pair NNs carried UNCHANGED (indices 0-16) plus
         #   17 bg_deep    21/31/32  (both anchors on the 1/2/3 points)
         #   18 bg_middle  41/42/51/52 (one anchor on the 1/2 point, one higher)
@@ -61,6 +62,35 @@ MODELS: dict[str, dict[str, Any]] = {
                            "sl_s11_bg_containment.weights.best",
                            "sl_s11_bg_snake.weights.best",
                            "sl_s11_bg_massive.weights.best"],
+    },
+    "stage11r": {
+        # S11R2 (THE production model) -- upstream's second Stage 11 round:
+        # the seven specialists (indices 17-23) retrained on Stage-11-played
+        # targets (5,184 paths, 3-ply then 2-ply, never 1-ply), each by its
+        # installed net's own recipe. The snake net was retrained again after
+        # the snake rule was widened (straggler anywhere behind the prime,
+        # 2026-12-02). Same layout, routing and race net as "stage11" in this
+        # fork; only the seven specialist files differ.
+        "hidden": (200,) + (400,) * 23,
+        "pattern": "sl_s9_{plan}.weights.best",
+        "overrides": {"purerace": "sl_s5_purerace.weights.best"},
+        "plans": "backgame_pair_phased",
+        "routing": {
+            "backgame_categories": (17, 18, 19),
+            "early_containment": 20,
+            "containment": 21,
+            "snake": 22,
+            "massive": 23,
+            "root_pins": (22,),
+        },
+        "canonical_map": [0,1,2,3,4,5,6,7,8,9,10,12,12,13,14,12,12],
+        "extra_backgame": ["sl_s11r_bg_deep.weights.best",
+                           "sl_s11r_bg_middle.weights.best",
+                           "sl_s11r_bg_double.weights.best",
+                           "sl_s11r_bg_p3.weights.best",
+                           "sl_s11r_bg_containment.weights.best",
+                           "sl_s11r_bg_snake.weights.best",
+                           "sl_s11r_bg_massive.weights.best"],
     },
     "stage10": {
         # Gated blended backgame hybrid (21 NNs): Stage 9's full 19-NN model
@@ -131,7 +161,7 @@ MODELS: dict[str, dict[str, Any]] = {
 }
 
 # *** THE production model — change this single line to promote a new model ***
-PRODUCTION_MODEL: str = "stage11"
+PRODUCTION_MODEL: str = "stage11r"
 
 _PLANS = ("purerace", "racing", "attacking", "priming", "anchoring")
 
@@ -170,13 +200,13 @@ BEAROFF_DB_FILENAME = "bearoff_1sided.db"
 # source-tree checkouts (models/, data/) and installed wheels (_assets/).
 BUNDLED_ASSET_SHA256: dict[str, str] = {
     "bearoff_1sided.db": "907bbe0042dadfa14840a9f470b6b5adac213d5b2c17dc0e41aec27b087e3fe6",
-    "sl_s11_bg_containment.weights.best": "6c9b8aad4b6694cba7aa1b83c616020b6e8aa922b7b7b99cf27b7558ffe964a1",
-    "sl_s11_bg_deep.weights.best": "621031738d7def6186a98c5944bacbdcf1cc912588bac3aad7bb99d00f3a7a80",
-    "sl_s11_bg_double.weights.best": "84f4a48e7393fdf5774295d66c0c8c90d90723f46eeb83135a750dc9a9bf600b",
-    "sl_s11_bg_massive.weights.best": "d8960a41f2fd62467644546cbf9385b326e23da8cbc8e4577010aaa6bd8a0ce0",
-    "sl_s11_bg_middle.weights.best": "e2c01a4caf321a96ea85d1bb706a94deeb5facb6a3f38285e38eb41087921059",
-    "sl_s11_bg_p3.weights.best": "f793cc34fa20f5de29d0564e95d6c9408f4632e47ef9f4d502483a8a97a82268",
-    "sl_s11_bg_snake.weights.best": "4604df0029736b1117c92291fe1d0735120d9699237fb86c13b029ed13ac1ba6",
+    "sl_s11r_bg_containment.weights.best": "4b7acf206e74986c1995424360f2bb937833c5bb5dec62e11f20223c2702a0e5",
+    "sl_s11r_bg_deep.weights.best": "6d0d7d62bbaf64fffdc4beb30cc2491285b3f290725426b0fc9e59eb63d0c05e",
+    "sl_s11r_bg_double.weights.best": "b854f23bd39f95d0ca1b93240b018d56ee092f2d971ba8678cc8ce9690f3a50b",
+    "sl_s11r_bg_massive.weights.best": "1dc49300b8f1ed421b40e2645791fddf6aaff9a957f9dfe49fe61f1fc581c60d",
+    "sl_s11r_bg_middle.weights.best": "821397c84bb96c9532304bbddb92948b62a3056d36090d5a11ab8f9023e9d551",
+    "sl_s11r_bg_p3.weights.best": "09f9b98096af8f1fa8ae7b69bd54b33856cf651198662cdf73824970c61497d4",
+    "sl_s11r_bg_snake.weights.best": "2a2c0c60c3c5230bba5e3d5a21b1c43795b0e6183e261924dcefe3f0b798dd95",
     "sl_s5_purerace.weights.best": "4f3bedb89abe0fc0fa9550eea2a3dafb263ef124c0cb10f7dd6bdef415505d3d",
     "sl_s9_anch_att.weights.best": "94345949736aed37fad339d56f7c3c5a386da3303e4c975bc20fe31de4b3c3b1",
     "sl_s9_anch_race.weights.best": "522e1de2d65d7d8c0b2f571b9cfab8b5f3113c68d194b0ad3414025a86d065bf",
