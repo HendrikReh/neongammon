@@ -19,6 +19,18 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-02
+
+### Upgrade notes
+
+- Rebuild `bgbot_cpp` in a source checkout. This release raises the Python
+  extension ABI to 2, and the loader rejects an extension built from 4.0.x.
+- The default model is now `stage11r` (S11R2). Ordinary play is unchanged,
+  but backgame, containment, snake and massive positions can evaluate
+  differently from 4.0.x.
+- `cube_action` probabilities at 2-4 ply now come from the cube search itself,
+  so they differ slightly from 4.0.x and depend on cube and match score.
+
 ### Added
 
 - C callers can evaluate a pre-roll position and request a cube decision with PubEval or a single neural network. [C API](cpp/include/bgbot/neongammon_c.h)
@@ -40,6 +52,14 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - Rollouts use the configured checker depth on the first move and correct a bias in variance reduction at deeper checker settings. Bearoff rollouts report exact probabilities and cubeless equity with zero standard error when a database lookup resolves the position.
 - The Python and native interfaces reject invalid boards, dice, Crawford contexts and unsupported search depths. Deep cube searches check the number of cube states before expanding them.
 - XG archive reads reject corrupt input. Supervised training validates its input sizes and learning rate and checks MLX availability before encoding positions.
+
+## [4.0.1] - 2026-12-01
+
+### Fixed
+
+- Bearoff evaluations retain tiny win probabilities when the opponent is
+  almost certain to finish first. This fixes a negative probability that
+  could stop a cubeless engine duel.
 
 ## [4.0.0] - 2026-11-27
 
@@ -1051,7 +1071,9 @@ The fork's first release.
   module before copying it, because `cp` over a loaded `.so` makes macOS kill
   the next import ([#12](https://github.com/HendrikReh/neongammon/pull/12)).
 
-[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/HendrikReh/neongammon/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/HendrikReh/neongammon/compare/v3.2.2...v4.0.0
 [3.2.2]: https://github.com/HendrikReh/neongammon/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/HendrikReh/neongammon/compare/v3.2.0...v3.2.1

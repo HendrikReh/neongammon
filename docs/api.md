@@ -26,7 +26,7 @@ A lean CLI is exposed as both `python -m neongammon` and the `neongammon` consol
 - `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, and live evaluation
 - `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--json]` — evaluate cube action or checker play
 
-The 4.0.0 and 4.0.1 probes load the model and check for finite checker and cube equities. The current development branch also verify SHA-256 digests of the default weights and of the bearoff database when present. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
+The 4.0.x probes load the model and check for finite checker and cube equities. From 4.1.0, the probe also verifies SHA-256 digests of the default weights and of the bearoff database when present. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
 
 For game/match simulation (`simulate_game`, `simulate_match`, `PureTDPolicy`, `DifficultyPolicy`), see [docs/simulation.md](simulation.md) and [docs/engine.md](engine.md). For algorithmic details of multi-ply search and rollouts, see [docs/multi-ply.md](multi-ply.md) and [docs/rollout.md](rollout.md).
 
