@@ -3,7 +3,6 @@
 # NeonGammon
 
 [![Release](https://img.shields.io/github/v/release/HendrikReh/neongammon)](https://github.com/HendrikReh/neongammon/releases)
-[![Build wheels](https://github.com/HendrikReh/neongammon/actions/workflows/wheels.yml/badge.svg)](https://github.com/HendrikReh/neongammon/actions/workflows/wheels.yml)
 [![NeonDojo manual](https://img.shields.io/badge/NeonDojo%20manual-0969DA)](https://hendrikreh.github.io/neondojo/)
 [![NeonGammon manual](https://img.shields.io/badge/NeonGammon%20manual-0969DA)](https://hendrikreh.github.io/neongammon/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%28arm64%29-000000?logo=apple&logoColor=white)](#installation--building-on-apple-silicon)

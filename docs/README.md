@@ -76,6 +76,7 @@ The first row should be **8/5 6/5**. Its equity difference is zero. A negative d
 |---|---|
 | [model-history.md](model-history.md) | Model evolution (Stages 5–11m), cube-life and distillation experiments, Apple Silicon / Accelerate speedups, and resolved investigations |
 | [vibing.md](vibing.md) | Notes on AI-assisted development workflow in this codebase |
+| [releasing.md](releasing.md) | Local verification in a clean worktree and building, testing, and publishing release wheels |
 | [performance-handoff.md](performance-handoff.md) | Archived performance review handoff 1 (PRs #27–#36, completed) |
 | [performance-handoff-2.md](performance-handoff-2.md) | Archived performance review handoff 2 (PRs #41–#45, completed) |
 

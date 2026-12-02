@@ -34,6 +34,7 @@ nav = [
   { "History & Archives" = [
     { "Model history" = "model-history.md" },
     { "AI-assisted development" = "vibing.md" },
+    { "Verification and releases" = "releasing.md" },
     { "Performance handoff 1" = "performance-handoff.md" },
     { "Performance handoff 2" = "performance-handoff-2.md" },
   ] },
