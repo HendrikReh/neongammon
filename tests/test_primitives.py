@@ -182,46 +182,8 @@ def test_normalize_cube_context_validates_limit_and_disables_money_rules_in_matc
 
 
 # ---------------------------------------------------------------------------
-# PEP 562 lazy imports & dead-code removal
+# Dead-code removal
 # ---------------------------------------------------------------------------
-
-
-def test_pure_python_submodules_import_without_bgbot_cpp():
-    package = find_spec("neongammon")
-    assert package is not None and package.origin is not None
-    import_root = Path(package.origin).resolve().parent.parent
-    script = """
-import sys
-
-class BlockNative:
-    attempted = False
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "bgbot_cpp":
-            self.attempted = True
-            raise ModuleNotFoundError("blocked")
-
-sys.path.insert(0, sys.argv[1])
-blocker = BlockNative()
-sys.meta_path.insert(0, blocker)
-
-import neongammon
-import neongammon._primitives
-import neongammon.xg_file
-import neongammon.xg_compare
-import neongammon.text_export
-import neongammon.settings
-import neongammon.gnubg
-import neongammon.data
-import neongammon.cube_points
-
-assert neongammon.validate_board([0] * 26) == (0,) * 26
-assert not blocker.attempted and "bgbot_cpp" not in sys.modules
-"""
-    completed = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(import_root)],
-        capture_output=True, text=True, timeout=20,
-    )
-    assert completed.returncode == 0, completed.stderr
 
 
 def test_cubeful_dead_legacy_symbols_removed():

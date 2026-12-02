@@ -3,7 +3,11 @@
 
 import pytest
 
-from neongammon.text_export import compute_move_notation, export_history_to_txt
+from neongammon.text_export import (
+    _display_move_notation,
+    compute_move_notation,
+    export_history_to_txt,
+)
 
 
 def test_money_game_export_contains_utf8_metadata_and_cube_actions():
@@ -69,3 +73,54 @@ def test_move_notation_requires_valid_dice(die):
     board = [0] * 26
     with pytest.raises(ValueError, match="dice"):
         compute_move_notation(board, board, die, 1)
+
+
+@pytest.mark.parametrize(
+    "bad_move",
+    [
+        "8/2(0)",
+        "8/2(5)",
+        "8/2(999999999)",
+        "8/2(-1)",
+        "8/2(abc)",
+        "8/2()",
+    ],
+)
+def test_display_move_notation_rejects_invalid_repetition_counts(bad_move):
+    with pytest.raises(ValueError, match="repetition count"):
+        _display_move_notation(bad_move)
+    with pytest.raises(ValueError, match="repetition count"):
+        export_history_to_txt({"move_history": [{"dice": [6, 6], "move": bad_move}]})
+
+
+def test_display_move_notation_accepts_legal_repetition_counts():
+    assert _display_move_notation("6/off(1)") == "6/0"
+    assert _display_move_notation("6/off(4)") == "6/0 6/0 6/0 6/0"
+
+
+def test_export_sanitizes_header_metadata_against_injection():
+    text = export_history_to_txt({
+        "player1_name": 'Alice"\n; [Site "Evil"]\r\n',
+        "player2_name": 'Bob "Pro"\r\nInjected',
+        "history_id": 'id-1"\r\n; [Unrated "On"]',
+    }).decode("utf-8")
+    header_lines = [line for line in text.splitlines() if line.startswith("; [")]
+    assert len(header_lines) == 10
+    assert header_lines[0] == '; [Site "NeonGammon"]'
+    assert header_lines[1] == """; [Match ID "id-1' ; [Unrated 'On']"]"""
+    assert header_lines[2] == """; [Player 1 "Alice' ; [Site 'Evil']"]"""
+    assert header_lines[3] == """; [Player 2 "Bob 'Pro' Injected"]"""
+    assert "\r" not in text
+    for line in header_lines:
+        assert line.count('"') == 2
+
+    # Whitespace/newline-only names fall back to defaults and empty history_id is omitted.
+    fallback = export_history_to_txt({
+        "player1_name": "\r\n  ",
+        "player2_name": "\n\t",
+        "history_id": "\r\n",
+    }).decode("utf-8")
+    assert '; [Player 1 "You"]' in fallback
+    assert '; [Player 2 "NeonGammon"]' in fallback
+    assert "; [Match ID" not in fallback
+

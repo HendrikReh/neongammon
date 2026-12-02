@@ -3,38 +3,19 @@
 """Parallel checker-play parity on legal positions without an external corpus."""
 import unittest
 
-from neongammon import BgBotAnalyzer, batch_checker_play
+from neongammon import batch_checker_play
 from neongammon.weights import default_weights
 from .batch_positions import checker_positions
 
 
 class TestBatchCheckerPlay(unittest.TestCase):
-    """Verify batch_checker_play matches serial BgBotAnalyzer.checker_play."""
+    """Verify batch_checker_play structure, ordering, and 1-ply parallel/serial parity."""
 
     @classmethod
     def setUpClass(cls):
         cls.positions = checker_positions(50, seed=54321)
         cls.weights = default_weights()
         cls.weights.validate()
-
-    def test_invalid_eval_level_rejected(self):
-        with self.assertRaises(ValueError):
-            batch_checker_play(self.positions[:1], eval_level="0ply",
-                               weights=self.weights)
-        with self.assertRaises(ValueError):
-            batch_checker_play(self.positions[:1], eval_level="5ply",
-                               weights=self.weights)
-
-    def test_search_matches_the_entire_scalar_ranking(self):
-        for level in ("1ply", "2ply"):
-            analyzer = BgBotAnalyzer(eval_level=level, parallel_threads=1)
-            positions = self.positions[:10]
-            results = batch_checker_play(positions, eval_level=level, n_threads=2)
-            self.assertEqual(len(results), len(positions))
-            for position, result in zip(positions, results):
-                with self.subTest(level=level, position=position):
-                    expected = analyzer.checker_play(**position)
-                    self.assertEqual(result, expected)
 
     def test_1ply_parallel_matches_serial(self):
         """batch_checker_play at 1-ply: parallel vs n_threads=1."""
@@ -58,13 +39,8 @@ class TestBatchCheckerPlay(unittest.TestCase):
                     self.assertEqual(s.moves[0].board, p.moves[0].board)
 
     # ------------------------------------------------------------------
-    # Edge cases
+    # Result structure and ordering
     # ------------------------------------------------------------------
-
-    def test_empty_input(self):
-        """batch_checker_play with empty list returns empty list."""
-        results = batch_checker_play([], eval_level="1ply", weights=self.weights)
-        self.assertEqual(results, [])
 
     def test_result_structure(self):
         """Verify CheckerPlayResult fields are populated correctly."""

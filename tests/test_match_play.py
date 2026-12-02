@@ -6,7 +6,7 @@ from __future__ import annotations
 import bgbot_cpp
 import pytest
 
-from neongammon import STARTING_BOARD
+from neongammon import BgBotAnalyzer, STARTING_BOARD, batch_post_move_evaluate
 from neongammon.weights import default_weights
 
 
@@ -142,4 +142,38 @@ def test_match_live_cash_points_and_cl2cf_honor_max_cube_value():
         2, 5, 1, False, 0.2, 0.0, 0.2, 0.0, max_cube_value=2,
     )
     assert abs(cp_2a5a_cap2 - cp_2a5a_unlim) > 1e-3
+
+
+def test_post_move_1ply_match_max_cube_value_parity():
+    """Issue #173: _janowski_1ply_equity must forward max_cube_value in match play."""
+    board = list(STARTING_BOARD)
+    # Apply opening 3-1 (8/5 6/5) for a realistic post-move position.
+    board[8] -= 1
+    board[6] -= 1
+    board[5] += 2
+    analyzer = BgBotAnalyzer(eval_level="1ply", parallel_threads=1)
+    kwargs = dict(
+        cube_owner="centered",
+        cube_value=1,
+        away1=9,
+        away2=9,
+        is_crawford=False,
+    )
+    scalar_cap2 = analyzer.post_move_analytics(board, max_cube_value=2, **kwargs)
+    batch_cap2 = batch_post_move_evaluate(
+        [{"board": board, "max_cube_value": 2, **kwargs}],
+        eval_level="1ply",
+        n_threads=1,
+    )[0]
+    scalar_unlim = analyzer.post_move_analytics(board, max_cube_value=0, **kwargs)
+    batch_unlim = batch_post_move_evaluate(
+        [{"board": board, "max_cube_value": 0, **kwargs}],
+        eval_level="1ply",
+        n_threads=1,
+    )[0]
+
+    assert scalar_cap2.cubeful_equity == pytest.approx(batch_cap2.cubeful_equity, abs=1e-6)
+    assert scalar_unlim.cubeful_equity == pytest.approx(batch_unlim.cubeful_equity, abs=1e-6)
+    assert abs(scalar_cap2.cubeful_equity - scalar_unlim.cubeful_equity) > 1e-4
+
 

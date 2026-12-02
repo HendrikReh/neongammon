@@ -76,7 +76,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
     info = dict(runtime_info())
     avail = info.setdefault("available_models", available_models())
     if args.json:
-        print(json.dumps(info, indent=2, sort_keys=True))
+        print(json.dumps(info, indent=2, sort_keys=True, allow_nan=False))
         return 0
     print(f"NeonGammon {info['version']}")
     print(f"  Platform:      {info['platform']} {info['machine']} (Python {info['python_version']})")
@@ -108,7 +108,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     if not info["native_available"]:
         payload = {"ok": False, "error": info.get("native_error") or "native extension unavailable", "runtime": info}
         if args.json:
-            print(json.dumps(payload, indent=2))
+            print(json.dumps(payload, indent=2, allow_nan=False))
         else:
             print(f"PROBE FAILED: {payload['error']}", file=sys.stderr)
         return 1
@@ -117,8 +117,9 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         weights = default_weights()
         weights.validate(verify_hashes=True)
         db_path = bearoff_db_path()
-        if db_path is not None:
-            verify_file_sha256(db_path)
+        if db_path is None:
+            raise FileNotFoundError("Bundled bearoff database (data/bearoff_1sided.db) not found")
+        verify_file_sha256(db_path)
         analyzer = BgBotAnalyzer(
             weights=weights,
             eval_level=args.level,
@@ -139,7 +140,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     except Exception as exc:
         payload = {"ok": False, "error": str(exc), "runtime": info}
         if args.json:
-            print(json.dumps(payload, indent=2))
+            print(json.dumps(payload, indent=2, allow_nan=False))
         else:
             print(f"PROBE FAILED: {exc}", file=sys.stderr)
         return 1
@@ -156,7 +157,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         "cube_optimal_equity": cube.optimal_equity,
     }
     if args.json:
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(payload, indent=2, allow_nan=False))
     else:
         print(
             f"PROBE OK: NeonGammon {info['version']} (ABI {info['abi_version']}, "
@@ -217,7 +218,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                     compute_move_notation(board, entry["board"], d1, d2) or "Cannot Move"
                 )
             data["moves"] = moves_out
-            print(json.dumps(data, indent=2))
+            print(json.dumps(data, indent=2, allow_nan=False))
             return 0
         print(f"Checker play ({d1}-{d2}, {result.eval_level}):")
         limit = args.top if args.top > 0 else len(result.moves)
@@ -238,7 +239,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     cube = analyzer.cube_action(board, **context)
     if args.json:
-        print(json.dumps(asdict(cube), indent=2))
+        print(json.dumps(asdict(cube), indent=2, allow_nan=False))
         return 0
     p = cube.probs
     print(f"Cube action ({cube.eval_level}): {cube.optimal_action} (opt={cube.optimal_equity:+.4f})")
@@ -310,10 +311,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser.parse_args(raw_argv)
         return int(args.func(args))
-    except (_CliUsageError, ValueError, RuntimeError, ImportError, FileNotFoundError, KeyError) as exc:
+    except (_CliUsageError, ValueError, TypeError, RuntimeError, ImportError, OSError, KeyError) as exc:
         emit_json = bool(getattr(args, "json", want_json))
         if emit_json:
-            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, allow_nan=False))
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 2

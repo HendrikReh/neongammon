@@ -37,58 +37,20 @@ def _run_isolated(script: str, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_pure_python_lazy_exports_and_sl_train_do_not_load_native(tmp_path):
-    root = _import_root()
-    weights_file = Path(ng.WeightConfig.from_model("stage9").weight_paths_list[1])
-    out_file = tmp_path / "copy.weights"
-    script = """
-import sys
-
-class BlockNativeImport:
-    attempted = False
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "bgbot_cpp":
-            self.attempted = True
-            raise ModuleNotFoundError("native extension disabled")
-
-sys.path.insert(0, sys.argv[1])
-blocker = BlockNativeImport()
-sys.meta_path.insert(0, blocker)
-
-import neongammon
-from neongammon import (
-    STARTING_BOARD,
-    invert_probs,
-    __version__,
-    runtime_info,
-    observe_thread_budgets,
-    ThreadBudgetEvent,
-)
-from neongammon import sl_train
-
-assert isinstance(__version__, str) and len(__version__) >= 5
-assert len(STARTING_BOARD) == 26
-assert invert_probs([0.6, 0.2, 0.05, 0.1, 0.01]) == [0.4, 0.1, 0.01, 0.2, 0.05]
-
-# NumPy weight I/O in sl_train must work without bgbot_cpp.
-layers = sl_train.read_weights(sys.argv[2])
-sl_train.write_weights(sys.argv[3], *layers)
-
-assert not blocker.attempted and "bgbot_cpp" not in sys.modules
-"""
-    completed = _run_isolated(script, str(root), str(weights_file), str(out_file))
-    assert completed.returncode == 0, completed.stderr
-    assert out_file.read_bytes() == weights_file.read_bytes()
-
-
-def test_abi_version_mismatch_produces_actionable_error_everywhere():
+@pytest.mark.parametrize("bad_abi", [1, 999])
+def test_abi_version_mismatch_produces_actionable_error_everywhere(bad_abi):
     import bgbot_cpp
+
+    assert bgbot_cpp.ABI_VERSION == 2
+    assert bgbot_cpp.BEAVER_SE_SCALED is True
+    assert bgbot_cpp.BEAVER_DROP_CLAMPED is True
 
     paths = [
         str(_import_root()),
         str(Path(bgbot_cpp.__file__).resolve().parent),
     ]
     for target_call in (
+        "from neongammon._native import load_native; load_native()",
         "from neongammon import BgBotAnalyzer",
         "from neongammon.matchinfo import take_points_dead_cube; take_points_dead_cube(5, 3)",
         "from neongammon.matchinfo import gammon_prices; gammon_prices(5, 3)",
@@ -99,13 +61,13 @@ def test_abi_version_mismatch_produces_actionable_error_everywhere():
 import sys
 sys.path[:0] = sys.argv[1:]
 import bgbot_cpp
-bgbot_cpp.ABI_VERSION = 999
+bgbot_cpp.ABI_VERSION = {bad_abi}
 {target_call}
 """
         completed = _run_isolated(script, *paths)
-        assert completed.returncode != 0, target_call
+        assert completed.returncode != 0, (bad_abi, target_call)
         assert "ImportError: NeonGammon requires a matching bgbot_cpp extension" in completed.stderr
-        assert "ABI_VERSION=999" in completed.stderr
+        assert f"ABI_VERSION={bad_abi}, expected {bgbot_cpp.ABI_VERSION}" in completed.stderr
         assert "Rebuild" in completed.stderr and "reinstall" in completed.stderr
 
 
@@ -376,29 +338,58 @@ def test_sdist_contents_verifier_enforces_allowlist_and_bounds(tmp_path):
         sdist_contents.verify_sdist(leaked_tdinit, pyproject_path)
 
 
-def test_abi_version_1_is_rejected_by_load_native():
-    """Issue #147: ABI_VERSION bumped to 2; ABI_VERSION=1 must be rejected."""
-    import bgbot_cpp
+def test_cli_probe_fails_when_bearoff_db_is_missing(monkeypatch, capsys):
+    """Issue #176: probe must fail when the bundled bearoff DB is absent."""
+    from neongammon import cli, weights
 
-    assert bgbot_cpp.ABI_VERSION == 2
-    assert bgbot_cpp.BEAVER_SE_SCALED is True
-    assert bgbot_cpp.BEAVER_DROP_CLAMPED is True
+    monkeypatch.setattr(weights, "bearoff_db_path", lambda: None)
 
-    paths = [
-        str(_import_root()),
-        str(Path(bgbot_cpp.__file__).resolve().parent),
-    ]
-    script = """
-import sys
-sys.path[:0] = sys.argv[1:]
-import bgbot_cpp
-bgbot_cpp.ABI_VERSION = 1
-from neongammon._native import load_native
-load_native()
-"""
-    completed = _run_isolated(script, *paths)
-    assert completed.returncode != 0
-    assert "ABI_VERSION=1, expected 2" in completed.stderr
+    rc_json = cli.main(["probe", "--level", "1ply", "--json"])
+    assert rc_json == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert "bearoff" in payload["error"].lower()
+
+    rc_text = cli.main(["probe", "--level", "1ply"])
+    assert rc_text == 1
+    captured = capsys.readouterr()
+    assert "PROBE FAILED:" in captured.err
+    assert "bearoff" in captured.err.lower()
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        PermissionError("permission denied"),
+        TypeError("unexpected type"),
+    ],
+)
+def test_cli_main_catches_oserror_and_typeerror_in_json_mode(monkeypatch, capsys, exc):
+    """Issue #176: cli.main catches generic OSError and TypeError cleanly in --json mode."""
+    from neongammon import cli
+
+    def _boom(_args):
+        raise exc
+
+    monkeypatch.setattr(cli, "_cmd_eval", _boom)
+    rc = cli.main(["eval", "--level", "1ply", "--json"])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload == {"ok": False, "error": str(exc)}
+
+
+def test_cli_json_rejects_non_finite_values(monkeypatch, capsys):
+    """Issue #176: CLI JSON serialization passes allow_nan=False."""
+    from neongammon import cli
+
+    monkeypatch.setattr(cli, "runtime_info", lambda: {"version": "test", "bad": float("nan")})
+    rc = cli.main(["info", "--json"])
+    assert rc == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert "nan" in payload["error"].lower() or "json" in payload["error"].lower()
 
 
 def test_runtime_info_beaver_flags_come_from_native(monkeypatch):

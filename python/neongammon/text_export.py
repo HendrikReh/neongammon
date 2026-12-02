@@ -379,8 +379,16 @@ def _display_move_notation(move: str | None) -> str:
         if "(" in token and token.endswith(")"):
             base, count_part = token.rsplit("(", 1)
             token = base
-            if count_part[:-1].isdigit():
-                count = max(1, int(count_part[:-1]))
+            count_str = count_part[:-1]
+            if not (count_str.isascii() and count_str.isdigit()) or len(count_str) > 4:
+                raise ValueError(
+                    f"Invalid move repetition count {count_str!r} in {raw!r}; must be 1..4"
+                )
+            count = int(count_str)
+            if not (1 <= count <= 4):
+                raise ValueError(
+                    f"Invalid move repetition count {count} in {raw!r}; must be 1..4"
+                )
 
         if "/" not in token:
             continue
@@ -482,6 +490,15 @@ def _coerce_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _sanitize_header_value(value: Any, default: str = "") -> str:
+    """Sanitize header metadata so it cannot inject lines or break quoted fields."""
+    if not value:
+        return default
+    cleaned = str(value).replace("\r", " ").replace("\n", " ").replace('"', "'")
+    cleaned = " ".join(cleaned.split())
+    return cleaned or default
+
+
 def export_history_to_txt(record_dict: dict[str, Any]) -> bytes:
     """Export a match-history dict to plain-text match notation (UTF-8 bytes).
 
@@ -507,11 +524,11 @@ def export_history_to_txt(record_dict: dict[str, Any]) -> bytes:
     - ``cube_action``: one of ``"double/take"`` / ``"double/pass"`` /
       ``"no double"`` / ``"resign"`` / ``None``
     """
-    p1 = (record_dict.get("player1_name") or "").strip() or "You"
-    p2 = (record_dict.get("player2_name") or "").strip() or "NeonGammon"
+    p1 = _sanitize_header_value(record_dict.get("player1_name"), "You")
+    p2 = _sanitize_header_value(record_dict.get("player2_name"), "NeonGammon")
     mode = (record_dict.get("mode") or "unlimited").strip().lower()
     started = _parse_iso(record_dict.get("started_at"))
-    history_id = (record_dict.get("history_id") or "").strip()
+    history_id = _sanitize_header_value(record_dict.get("history_id"), "")
 
     lines: list[str] = [
         '; [Site "NeonGammon"]',

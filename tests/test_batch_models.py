@@ -25,7 +25,7 @@ from neongammon import (
     batch_evaluate, batch_post_move_evaluate, flip_board,
 )
 from neongammon.analyzer import CUBEFUL_FILTERED_PLIES, _contact_cube_life, _contact_cube_slope
-from neongammon.weights import WeightConfig, default_weights
+from neongammon.weights import WeightConfig, available_models, default_weights
 
 from .batch_positions import random_positions
 
@@ -39,7 +39,9 @@ CUBES = [
 POSITIONS = random_positions(12, seed=5, contexts=CUBES)
 PRE_ROLL = [{k: v for k, v in p.items() if k not in ("die1", "die2")} for p in POSITIONS]
 
-MODELS = {"stage11": default_weights(), "stage5": WeightConfig.from_model("stage5")}
+MODELS = {"stage11": default_weights()}
+if "stage5" in available_models():
+    MODELS["stage5"] = WeightConfig.from_model("stage5")
 
 
 def _rows(results):
@@ -190,7 +192,7 @@ def test_weights_and_models_together_must_agree():
     models = BatchModels()
     assert batch_evaluate(PRE_ROLL[:1], weights=models.weights, models=models)
     with pytest.raises(ValueError):
-        batch_evaluate(PRE_ROLL[:1], weights=MODELS["stage5"], models=models)
+        batch_evaluate(PRE_ROLL[:1], weights=WeightConfig.from_model("stage9"), models=models)
 
 
 def test_concurrent_calls_can_share_models():

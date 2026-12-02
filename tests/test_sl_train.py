@@ -235,3 +235,86 @@ def test_supervised_train_rejects_empty_dataset_and_missing_mlx_before_encoding(
     monkeypatch.setattr(sl_train, "mlx_available", lambda: False)
     with pytest.raises(RuntimeError, match="MLX is not installed"):
         sl_train.supervised_train(boards, targets)
+
+
+def test_mlx_supervised_train_rejects_non_finite_and_negative_sample_weights():
+    base_x = np.zeros((4, 196), dtype=np.float32)
+    base_y = np.zeros((4, 5), dtype=np.float32)
+    base_sw = np.ones((4,), dtype=np.float32)
+
+    bad_x_nan = base_x.copy()
+    bad_x_nan[0, 0] = np.nan
+    with pytest.raises(ValueError, match="inputs"):
+        sl_train._mlx_supervised_train(
+            bad_x_nan, base_y, "", 8, 196, 0.1, 1, 4, 1, 1, "", None, None, ""
+        )
+
+    bad_x_inf = base_x.copy()
+    bad_x_inf[1, 2] = np.inf
+    with pytest.raises(ValueError, match="inputs"):
+        sl_train._mlx_supervised_train(
+            bad_x_inf, base_y, "", 8, 196, 0.1, 1, 4, 1, 1, "", None, None, ""
+        )
+
+    bad_y = base_y.copy()
+    bad_y[2, 1] = -np.inf
+    with pytest.raises(ValueError, match="targets"):
+        sl_train._mlx_supervised_train(
+            base_x, bad_y, "", 8, 196, 0.1, 1, 4, 1, 1, "", None, None, ""
+        )
+
+    bad_sw_nan = base_sw.copy()
+    bad_sw_nan[0] = np.nan
+    with pytest.raises(ValueError, match="sample_weights"):
+        sl_train._mlx_supervised_train(
+            base_x, base_y, "", 8, 196, 0.1, 1, 4, 1, 1, "", None, bad_sw_nan, ""
+        )
+
+    bad_sw_neg = base_sw.copy()
+    bad_sw_neg[3] = -0.25
+    with pytest.raises(ValueError, match="non-negative"):
+        sl_train._mlx_supervised_train(
+            base_x, base_y, "", 8, 196, 0.1, 1, 4, 1, 1, "", None, bad_sw_neg, ""
+        )
+
+
+def test_initial_weights_validates_output_shape(tmp_path):
+    bad_path = tmp_path / "bad_out.weights"
+    w_h = np.zeros((8, 196), dtype=np.float32)
+    b_h = np.zeros((8,), dtype=np.float32)
+    w_o = np.zeros((3, 8), dtype=np.float32)
+    b_o = np.zeros((3,), dtype=np.float32)
+    sl_train.write_weights(str(bad_path), w_h, b_h, w_o, b_o)
+
+    with pytest.raises(RuntimeError, match="output shape"):
+        sl_train._initial_weights(str(bad_path), n_hidden=8, n_inputs=196, seed=1)
+
+
+def test_write_weights_rejects_non_finite_and_cleans_up_temp_on_failure(tmp_path, monkeypatch):
+    w_h = np.zeros((4, 196), dtype=np.float32)
+    b_h = np.zeros((4,), dtype=np.float32)
+    w_o = np.zeros((5, 4), dtype=np.float32)
+    b_o = np.zeros((5,), dtype=np.float32)
+
+    for idx in range(4):
+        arrays = [w_h.copy(), b_h.copy(), w_o.copy(), b_o.copy()]
+        arrays[idx].flat[0] = np.nan if idx % 2 == 0 else np.inf
+        target = tmp_path / f"bad_{idx}.weights"
+        with pytest.raises(ValueError, match="finite"):
+            sl_train.write_weights(str(target), *arrays)
+        assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+    target = tmp_path / "atomic.weights"
+    target.write_bytes(b"original")
+
+    def fail_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(sl_train.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        sl_train.write_weights(str(target), w_h, b_h, w_o, b_o)
+
+    assert target.read_bytes() == b"original"
+    assert [p.name for p in tmp_path.iterdir()] == ["atomic.weights"]
+

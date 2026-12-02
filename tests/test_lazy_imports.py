@@ -6,10 +6,14 @@ import subprocess
 import sys
 
 
-def test_pure_python_modules_do_not_import_the_extension():
+def test_pure_python_modules_do_not_import_the_extension(tmp_path):
+    from neongammon.weights import WeightConfig
+
     package = find_spec("neongammon")
     assert package is not None and package.origin is not None
     import_root = Path(package.origin).resolve().parent.parent
+    weights_file = Path(WeightConfig.from_model("stage9").weight_paths_list[1])
+    out_file = tmp_path / "copy.weights"
     script = """
 import sys
 
@@ -27,11 +31,33 @@ sys.meta_path.insert(0, blocker)
 
 import neongammon
 path_before = sys.path.copy()
-from neongammon import data, settings, weights, text_export
+import neongammon._primitives
+import neongammon.cube_points
+import neongammon.gnubg
+import neongammon.xg_compare
+import neongammon.xg_file
+from neongammon import (
+    STARTING_BOARD,
+    ThreadBudgetEvent,
+    __version__,
+    data,
+    invert_probs,
+    observe_thread_budgets,
+    runtime_info,
+    settings,
+    sl_train,
+    text_export,
+    validate_board,
+    weights,
+)
 from neongammon.settings import gnubg_path
-from neongammon.weights import WeightConfig
 from neongammon.text_export import export_history_to_txt
+from neongammon.weights import WeightConfig
 
+assert isinstance(__version__, str) and len(__version__) >= 5
+assert len(STARTING_BOARD) == 26
+assert validate_board([0] * 26) == (0,) * 26
+assert invert_probs([0.6, 0.2, 0.05, 0.1, 0.01]) == [0.4, 0.1, 0.01, 0.2, 0.05]
 assert neongammon.WeightConfig is WeightConfig and callable(gnubg_path)
 assert callable(export_history_to_txt)
 assert settings is neongammon.settings
@@ -39,14 +65,20 @@ assert weights is neongammon.weights
 assert text_export is neongammon.text_export
 assert data.board_from_gnubg_position_string('A' * 20) == [0] * 26
 assert sys.path == path_before
+
+# NumPy weight I/O in sl_train must work without bgbot_cpp.
+layers = sl_train.read_weights(sys.argv[2])
+sl_train.write_weights(sys.argv[3], *layers)
+
 assert not blocker.attempted and "bgbot_cpp" not in sys.modules
 assert "BgBotAnalyzer" in dir(neongammon)
 """
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(import_root)],
-        capture_output=True, text=True, timeout=20,
+        [sys.executable, "-I", "-c", script, str(import_root), str(weights_file), str(out_file)],
+        capture_output=True, text=True, timeout=30,
     )
     assert completed.returncode == 0, completed.stderr
+    assert out_file.read_bytes() == weights_file.read_bytes()
 
 
 def test_stale_extension_explains_how_to_load_matching_version():

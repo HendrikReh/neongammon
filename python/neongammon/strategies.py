@@ -191,6 +191,7 @@ def _janowski_1ply_equity(
         return bgbot_cpp.cl2cf(
             probs, cube_value, owner, x,
             away1, away2, is_crawford, jacoby=jacoby,
+            **_cube_limit_kwargs(max_cube_value),
         )
     jacoby_active = jacoby and owner == bgbot_cpp.CubeOwner.CENTERED
     return bgbot_cpp.cl2cf_money(probs, owner, x, jacoby_active=jacoby_active)

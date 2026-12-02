@@ -88,6 +88,13 @@ def _board_simple_str(checkers):
     return ' '.join(parts)
 
 
+def _validate_gnubg_plies(n_plies):
+    """Validate raw GNUbg ply depth (0..3); reject bools, strings, and out-of-range ints."""
+    if type(n_plies) is not int or not (0 <= n_plies <= 3):
+        raise ValueError(f"n_plies must be an int between 0 and 3, got {n_plies!r}")
+    return n_plies
+
+
 def _build_cube_analytics_command(checkers, n_plies=0, jacoby=True):
     """Build a gnubg command file to get pre-roll cube analytics for a position.
 
@@ -104,6 +111,7 @@ def _build_cube_analytics_command(checkers, n_plies=0, jacoby=True):
     Returns:
         Command string for gnubg.
     """
+    n_plies = _validate_gnubg_plies(n_plies)
     cmd = 'new session\n'
     cmd += f'set jacoby {"on" if jacoby else "off"}\n'
     cmd += f'set evaluation chequer eval plies {n_plies}\n'
@@ -142,14 +150,22 @@ def _parse_cube_analytics(output, n_plies=0):
 
     section = output[output.index('Cube analysis'):]
     lines = section.split('\n')
+    if len(lines) < 3:
+        raise ValueError(f"Truncated cube analysis in gnubg output:\n{output}")
 
     # Line 1: "N-ply cubeless equity +X.XXX" or "0-ply cubeless equity +X.XXX"
     eq_line = lines[1].strip()
-    eq_cubeless = float(eq_line.split()[-1])
+    eq_tokens = eq_line.split()
+    if not eq_tokens:
+        raise ValueError(f"Missing cubeless equity line in gnubg output:\n{output}")
+    eq_cubeless = float(eq_tokens[-1])
 
     # Line 2: "  0.527 0.148 0.008 - 0.473 0.128 0.005"
     prob_line = lines[2].strip()
     bits = prob_line.split()
+    if len(bits) < 7:
+        raise ValueError(
+            f"Truncated cube probability line in gnubg output: {prob_line!r}")
     # Format: p_win p_gw p_bw "-" p_loss p_gl p_bl
     p_win = float(bits[0])
     p_gw = float(bits[1])
@@ -189,6 +205,8 @@ def _parse_cube_section_full(lines):
     Returns:
         dict with cubeless probs/equity + cubeful ND/DT/DP + action info.
     """
+    if len(lines) < 3:
+        raise ValueError(f"Truncated cube analysis section: {lines!r}")
     # Line 0: "Cube analysis"
     # Line 1: "N-ply cubeless equity +X.XXX" or "+X.XXX (Money: +Y.YYY)" in match play
     eq_line = lines[1].strip()
@@ -200,6 +218,8 @@ def _parse_cube_section_full(lines):
     # Line 2: "  0.527 0.148 0.008 - 0.473 0.128 0.005"
     prob_line = lines[2].strip()
     bits = prob_line.split()
+    if len(bits) < 7:
+        raise ValueError(f"Truncated cube probability line: {prob_line!r}")
     p_win = float(bits[0])
     p_gw = float(bits[1])
     p_bw = float(bits[2])
@@ -422,6 +442,7 @@ def post_move_analytics(checkers, n_plies=0, timeout=60, jacoby=True, gnubg_path
             probs: [P(win), P(gw), P(bw), P(gl), P(bl)] from mover's perspective
             equity: cubeless equity from mover's perspective
     """
+    n_plies = _validate_gnubg_plies(n_plies)
     checkers = _validate_analysis_board(checkers)
 
     # Check for game-over: if the mover has no checkers left, they've won
@@ -508,6 +529,7 @@ def post_move_analytics_many(checkers_list, n_plies=0, max_workers=None, timeout
     from concurrent.futures import ThreadPoolExecutor, as_completed
     import multiprocessing
 
+    n_plies = _validate_gnubg_plies(n_plies)
     if not checkers_list:
         return []
 

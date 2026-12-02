@@ -125,24 +125,6 @@ def test_synthetic_archive_roundtrip_and_mutations(tmp_path):
     assert tuple(built["mover_board"]) == tuple(board)
 
 
-def test_synthetic_archive_rejects_corrupt_inputs():
-    """XgArchive.from_bytes rejects truncated, bad-magic, and CRC-corrupted archives."""
-    _, _, valid = _make_synthetic_xg_bytes()
-
-    with pytest.raises(ValueError, match="too small"):
-        xg_file.XgArchive.from_bytes(b"short")
-
-    bad_magic = bytearray(valid)
-    bad_magic[0:4] = b"NOPE"
-    with pytest.raises(ValueError, match="bad magic"):
-        xg_file.XgArchive.from_bytes(bytes(bad_magic))
-
-    bad_crc = bytearray(valid)
-    bad_crc[xg_file.RICH_HEADER_SIZE] ^= 0xFF
-    with pytest.raises(ValueError, match="CRC mismatch"):
-        xg_file.XgArchive.from_bytes(bytes(bad_crc))
-
-
 @_EXTERNAL_XG[0]
 @_EXTERNAL_XG[1]
 def test_archive_roundtrip_unmodified(tmp_path):

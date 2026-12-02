@@ -30,6 +30,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -143,6 +144,8 @@ def _pack_layers(w_h, b_h, w_o, b_o):
 def write_weights(path: str, w_h, b_h, w_o, b_o, *, versioned: bool = False) -> None:
     """Write bias in the last column, with an optional versioned header."""
     hidden, output = _pack_layers(w_h, b_h, w_o, b_o)
+    if not (np.all(np.isfinite(hidden)) and np.all(np.isfinite(output))):
+        raise ValueError("weights must contain only finite values")
     nh, columns = hidden.shape
     ni = columns - 1
     if versioned:
@@ -152,12 +155,26 @@ def write_weights(path: str, w_h, b_h, w_o, b_o, *, versioned: bool = False) -> 
         header = _WEIGHT_MAGIC + struct.pack("<5I", _WEIGHT_SCHEMA, encoder, nh, ni, 5)
     else:
         header = struct.pack("<3i", nh, ni, output.shape[0])
-    tmp = f"{path}.tmp{os.getpid()}"
-    with open(tmp, "wb") as f:
-        f.write(header)
-        f.write(hidden.astype("<f4").tobytes())
-        f.write(output.astype("<f4").tobytes())
-    os.replace(tmp, path)
+    target = os.fspath(path)
+    parent = os.path.dirname(os.path.abspath(target))
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=parent, prefix=".weights_", suffix=".tmp", delete=False
+        ) as f:
+            tmp_path = f.name
+            f.write(header)
+            f.write(hidden.astype("<f4").tobytes())
+            f.write(output.astype("<f4").tobytes())
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def _initial_weights(weights_path: str, n_hidden: int, n_inputs: int, seed: int):
@@ -167,6 +184,10 @@ def _initial_weights(weights_path: str, n_hidden: int, n_inputs: int, seed: int)
             raise RuntimeError(
                 f"{weights_path} is {w[0].shape[0]}h x {w[0].shape[1]} inputs, "
                 f"expected {n_hidden}h x {n_inputs}")
+        if w[2].shape != (NUM_OUTPUTS, n_hidden):
+            raise RuntimeError(
+                f"{weights_path} has output shape {w[2].shape[0]} x {w[2].shape[1]}, "
+                f"expected {NUM_OUTPUTS} x {n_hidden}")
         return w
     # Random init: NeuralNetwork(nh, ni, eps=0.1, seed), as the C++ trainers use.
     bgbot_cpp = load_native()
@@ -221,10 +242,18 @@ def _mlx_supervised_train(inputs, targets, weights_path, n_hidden, n_inputs, alp
     alpha, epochs, batch_size = _validate_train_args(n_pos, alpha, epochs, batch_size)
     if targets.shape != (n_pos, NUM_OUTPUTS):
         raise RuntimeError(f"targets must be [{n_pos}, 5], got {targets.shape}")
+    if not np.all(np.isfinite(inputs)):
+        raise ValueError("inputs must contain only finite values")
+    if not np.all(np.isfinite(targets)):
+        raise ValueError("targets must contain only finite values")
     if sample_weights is not None:
         sample_weights = np.ascontiguousarray(sample_weights, dtype=np.float32)
         if sample_weights.shape != (n_pos,):
             raise RuntimeError(f"sample_weights must be [{n_pos}], got {sample_weights.shape}")
+        if not np.all(np.isfinite(sample_weights)):
+            raise ValueError("sample_weights must contain only finite values")
+        if not np.all(sample_weights >= 0):
+            raise ValueError("sample_weights must be non-negative")
     import mlx.core as mx
     print_interval = max(1, int(print_interval))
 

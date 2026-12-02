@@ -26,10 +26,12 @@ project_dir = os.path.dirname(script_dir)  # the neongammon repo root
 from neongammon.gnubg import (
     GnuBgAnalyzer,
     _board_simple_str,
+    _build_cube_analytics_command,
     _flip_board,
     _flip_cube_owner,
     _parse_cube_analytics,
     _parse_cube_analytics_full,
+    _parse_cube_section_full,
     _parse_eval_batch,
     _parse_eval_section,
     _parse_eval_single,
@@ -780,6 +782,28 @@ class TestGnubgCommandGeneration(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analyzer.checker_play(_STARTING_BOARD, 3, 1, cube_value=2, cube_owner="opponent")
 
+    def test_invalid_n_plies_rejected_before_command_or_subprocess(self):
+        """Issue #175: reject bools, strings, newlines, and out-of-range n_plies."""
+        from unittest.mock import patch
+        import neongammon.gnubg as gnubg_mod
+
+        bad_plies = [True, False, -1, 4, 1.0, "0", "0\n!sh", None]
+        with patch.object(
+            gnubg_mod,
+            "_run_gnubg",
+            side_effect=AssertionError("_run_gnubg must not run for invalid n_plies"),
+        ):
+            for bad in bad_plies:
+                with self.subTest(n_plies=bad):
+                    with self.assertRaises(ValueError):
+                        _build_cube_analytics_command(_RACE_BOARD, n_plies=bad)
+                    with self.assertRaises(ValueError):
+                        post_move_analytics(_RACE_BOARD, n_plies=bad)
+                    with self.assertRaises(ValueError):
+                        post_move_analytics_many([_RACE_BOARD], n_plies=bad)
+                    with self.assertRaises(ValueError):
+                        post_move_analytics_many([], n_plies=bad)
+
 
 class TestGnubgParsers(unittest.TestCase):
     """Binary-free parser unit tests on real captured GNUbg eval/hint outputs."""
@@ -876,6 +900,21 @@ class TestGnubgParsers(unittest.TestCase):
             _parse_eval_single("no evaluation here", n_plies=0)
         with self.assertRaises(ValueError):
             _parse_eval_section("Evaluator:\tRace\n(no rows)", n_plies=0)
+
+    def test_parse_cube_parsers_raise_value_error_on_truncated_output(self):
+        """Issue #175: truncated cube sections raise ValueError instead of IndexError."""
+        malformed_outputs = [
+            "Cube analysis",
+            "Cube analysis\n0-ply cubeless equity +0.100",
+            "Cube analysis\n   \n  0.500 0.100 0.000 - 0.500 0.100 0.000",
+            "Cube analysis\n0-ply cubeless equity +0.100\n  0.500 0.100 0.000",
+        ]
+        for text in malformed_outputs:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    _parse_cube_analytics(text)
+                with self.assertRaises(ValueError):
+                    _parse_cube_section_full(text.split("\n"))
 
     def test_cube_action_no_double_returns_clean_result(self):
         """Mocked cube_action when opponent owns cube returns should_double=False

@@ -17,7 +17,7 @@ from neongammon import (
     BatchModels, BgBotAnalyzer, STARTING_BOARD, batch_checker_play, batch_evaluate,
     batch_post_move_evaluate,
 )
-from neongammon.weights import WeightConfig, bearoff_db_path
+from neongammon.weights import WeightConfig, available_models, bearoff_db_path
 
 FACTORIES = ("create_strategy", "create_multipy", "create_multipy_from_base",
              "create_multipy_5nn", "GamePlanStrategy", "BearoffDB")
@@ -91,9 +91,16 @@ def _results(a):
     return out
 
 
-@pytest.mark.parametrize("model,bearoff_db", [
-    ("stage11", True), ("stage11", False), ("stage5", True), ("stage11", "path"),
-])
+_REUSE_MODEL_CASES = [
+    ("stage11", True),
+    ("stage11", False),
+    ("stage11", "path"),
+]
+if "stage5" in available_models():
+    _REUSE_MODEL_CASES.append(("stage5", True))
+
+
+@pytest.mark.parametrize("model,bearoff_db", _REUSE_MODEL_CASES)
 @pytest.mark.parametrize("level", ["2ply", "3ply"])
 def test_results_equal_the_old_construction(model, bearoff_db, level):
     w = WeightConfig.from_model(model) if model != "stage11" else None

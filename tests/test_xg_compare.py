@@ -551,6 +551,16 @@ def test_compute_game_pr_stats_cube_ownership_and_idempotency():
     empty = xg_compare.compute_game_pr_stats([])
     assert empty["total_dec"] == 0 and math.isnan(empty["pr"])
 
+    # Forced single-move / trivial-cube turn counts 0 decisions and produces NaN PR.
+    forced = xg_compare.compute_game_pr_stats([{
+        "player": "user",
+        "cube_action": "double/take",
+        "cube_analysis": {"equity_nd": 1.0, "equity_dt": 1.0, "equity_dp": 1.0},
+        "checker_analysis": [{"equity": 0.5}],
+    }])
+    assert forced["total_dec"] == forced["total_err"] == 0
+    assert math.isnan(forced["pr"])
+
 
 @pytest.mark.external_data
 def test_real_pilot_xg_file_if_present():
