@@ -737,14 +737,17 @@ specialists retrained upstream on Stage-11-played rollouts and the snake rule
 widened; the standard nets are identical, so ordinary play is unchanged. The
 Stage 11 figures in this file and the linked pages were measured with S11R1.
 
-| S11R2 snake net (`snake broad` reference, 1,573 decisions) | PR 1P / 2P / 3P / 1T / 2T |
-|---|---|
-| S11R1 snake net, old snake rule | 25.14 / 20.91 / 13.13 / 17.81 / 13.06 |
-| S11R2 snake net, new snake rule (installed) | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 |
+| `snake broad` reference (1,573 decisions), PR 1P / 2P / 3P / 1T / 2T | M4 Pro (this fork) | Upstream |
+|---|---|---|
+| S11R2 as installed (retrained snake net, new snake rule) | 13.47 / 12.37 / 11.64 / 9.32 / 6.81 | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 |
+| S11R1's snake net in S11R2, old snake rule | 29.15 / 28.67 / 18.29 / 21.61 / 17.66 | — |
+| S11R1's snake net in S11R2, new snake rule | 30.19 / 28.92 / 21.29 / 19.75 / 15.92 | — |
 
-Measured upstream on 2026-12-02 and not yet re-measured on Apple Silicon. Against
-GNUbg 2-ply from the snake seed, S11R2 won 57.9% of 1,000 luck-adjusted one-point
-matches (48.8% before). Details: [S11R2](model-history.md#s11r2-stage11r).
+The M4 Pro figures were measured on 2026-12-02 with `scripts/score_backgame_pr.py`
+(see [S11R2](model-history.md#s11r2-stage11r) for the method and upstream's
+comparison rows). Against GNUbg 2-ply from the snake seed, S11R2 won 57.9% of
+1,000 luck-adjusted one-point matches upstream (48.8% before); that match test
+needs upstream's head-to-head framework and has not been re-run here.
 
 - Benchmark PR rollout sample (1-in-20 sample, Stage 5 rollout & XG 4-ply referee):
   see [docs/benchmarking.md](benchmarking.md#benchmark-pr-rollout-sample-this-fork).

@@ -1430,10 +1430,11 @@ search does not amplify.
 
 ### S11R2 (`stage11r`) — the second training iteration (production) { #s11r2-stage11r }
 
-Ported from upstream (`0a9f513`, `7b3c09a`, 2026-12-02). The figures below
-were measured upstream and have not been re-measured on Apple Silicon; the
-training data and rollout piles stay upstream (only the weights and the
-`snake broad` reference are in this repo).
+Ported from upstream (`0a9f513`, `7b3c09a`, 2026-12-02). The training data
+and rollout piles stay upstream (only the weights and the `snake broad`
+reference are in this repo). The `snake broad` PRs for the installed net
+were re-measured on the M4 Pro (see the table below); the rule-change
+match result and holdout ER are upstream's.
 
 `stage11` is S11R1: its seven specialists learned from rollouts that Stage 9
 (and GNUbg) played. `stage11r` (S11R2) keeps this fork's 24-NN layout,
@@ -1461,11 +1462,33 @@ two-round `run_s11_containment_sl.py` recipe; holdout ER 44.80. Its benchmark
 is `backgame_ref_positions/benchmark/snake broad rollout.jsonl` (1,573
 decisions, every scored pick rollout-graded). PR 1P / 2P / 3P / 1T / 2T:
 
-| S11R2 configuration | snake broad |
-|---|---|
-| previous snake net, old rule | 25.14 / 20.91 / 13.13 / 17.81 / 13.06 |
-| previous snake net, new rule | 19.55 / 18.56 / 14.48 / 12.33 / 6.45 |
-| retrained snake net, new rule (**installed**) | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 |
+| S11R2 configuration | snake broad (upstream) | snake broad (M4 Pro) |
+|---|---|---|
+| previous snake net, old rule | 25.14 / 20.91 / 13.13 / 17.81 / 13.06 | — |
+| previous snake net, new rule | 19.55 / 18.56 / 14.48 / 12.33 / 6.45 | — |
+| S11R1's snake net, old rule | — | 29.15 / 28.67 / 18.29 / 21.61 / 17.66 |
+| S11R1's snake net, new rule | — | 30.19 / 28.92 / 21.29 / 19.75 / 15.92 |
+| retrained snake net, new rule (**installed**) | 14.16 / 13.90 / 11.64 / 8.65 / 6.59 | **13.47 / 12.37 / 11.64 / 9.32 / 6.81** |
+
+**Re-measured on the M4 Pro (2026-12-02, `a64c9ec`).** `scripts/score_backgame_pr.py
+--category "snake broad" --level 1ply 2ply 3ply truncated1 truncated2`, all
+threads; 1,451 graded decisions (1,573 minus trivial cube positions), at
+least 99.4% of checker picks rollout-graded for the installed net. It lands
+within 0.7 PR of upstream at every level and matches exactly at 3-ply; the
+2-ply gain (12.37 vs 13.90) is likely this fork's 2-ply differences, and the
+1T/2T gaps are inside truncated-rollout noise. Wall time: 3-ply 156 s, 1T
+170 s, 2T 965 s.
+
+The upstream comparison rows used S11R2's *previous* snake net, which upstream
+never committed, so they cannot be reproduced here. The M4 Pro rows put
+S11R1's snake net (`sl_s11_bg_snake`) into the S11R2 layout instead (the
+other six specialists do not change any 1-3-ply pick on this reference:
+`stage11` scores the same 30.19 / 28.92 / 21.29). The old-rule row is a build
+of the pre-port commit `7933772`. S11R1's net is far weaker on this reference
+than upstream's previous net (29-30 vs 19.6-25.1 at 1-ply), and the rule
+change alone does not help it at 1-2 ply, so its gain cannot be compared with
+upstream's rule-only gain; the retrained net is what closes the gap (PR 30.2
+to 13.5 at 1-ply, 15.9 to 6.8 at 2T).
 
 Against GNUbg at 2-ply from the snake seed (1,000 luck-adjusted one-point
 matches, seats alternating): **57.9%** [56.7, 59.1], against 48.8% before the
