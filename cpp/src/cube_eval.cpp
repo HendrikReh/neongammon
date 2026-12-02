@@ -118,7 +118,8 @@ void make_cube_pos_local(
 
 void get_ecf3_local(
     float arCubeful[], int cci,
-    const float arCf[], const CubeInfo aci[])
+    const float arCf[], const CubeInfo aci[],
+    const std::array<float, NUM_OUTPUTS>& pre_roll_probs)
 {
     for (int ici = 0, i = 0; ici < cci; ici++, i += 2) {
         if (aci[i + 1].cube_value > 0) {
@@ -132,8 +133,14 @@ void get_ecf3_local(
                 rDT = arCf[i + 1];
             }
 
-            if (can_beaver_after_double(aci[i]) && rDT < 0.0f) {
-                rDT = std::max(-2.0f, 2.0f * rDT);
+            if (can_beaver_after_double(aci[i])) {
+                const float beaver_take_eq = beaver_cube_is_dead(aci[i])
+                    ? (4.0f * cubeless_equity(pre_roll_probs))
+                    : (2.0f * rDT);
+                const float beaver_eq = std::max(-2.0f, beaver_take_eq);
+                if (beaver_eq < rDT) {
+                    rDT = beaver_eq;
+                }
             }
 
             float rDP;
@@ -628,7 +635,7 @@ void leaf_from_post_probs(
         arCf[i] = cl2cf_raw(pre_roll_probs, aci[i], x);
     }
 
-    get_ecf3_local(arCubeful, cci, arCf, aci);
+    get_ecf3_local(arCubeful, cci, arCf, aci, pre_roll_probs);
     if (arProbsOut) *arProbsOut = pre_roll_probs;
 }
 
@@ -682,6 +689,7 @@ struct NodeCapture {
     int expanded_cci = 0;
     float arCf[EVAL_MAX_CCI * 2] = {};       // after the perspective flip, before the collapse
     CubeInfo aci[EVAL_MAX_CCI * 2];          // expanded cube states, this node's perspective
+    std::array<float, NUM_OUTPUTS> probs{};  // pre-roll probs, this node's perspective
 };
 
 struct DiceRoll21 { int d1, d2, weight; };
@@ -1142,9 +1150,10 @@ void cubeful_eval_recursive(
         capture->expanded_cci = expanded_cci;
         std::copy(arCf, arCf + expanded_cci, capture->arCf);
         std::copy(aci, aci + expanded_cci, capture->aci);
+        capture->probs = probs_final;
     }
 
-    get_ecf3_local(arCubeful, cci, arCf, aci);
+    get_ecf3_local(arCubeful, cci, arCf, aci, probs_final);
     if (all_dead) {
         for (int i = 0; i < cci; ++i) {
             arCubeful[i] = (aciCubePos[i].cube_value <= 0)
@@ -1524,6 +1533,7 @@ static void opponent_roll_equities(
     int away1, int away2, bool is_crawford, bool is_money)
 {
     int idx = nd_idx, cv = branch_cv;
+    bool use_dead_beaver = false;
     if (opp.aci[dt_idx].cube_value > 0) {
         const CubeInfo& nd = opp.aci[nd_idx];
         float rND = opp.arCf[nd_idx];
@@ -1531,20 +1541,38 @@ static void opponent_roll_equities(
         float rDP = is_money ? 1.0f
                              : dp_mwc(nd.match.away1, nd.match.away2,
                                       nd.cube_value, nd.match.is_crawford);
-        const bool opp_beaver = is_money && can_beaver_after_double(nd) && rDT < 0.0f;
-        const bool opp_beaver_dropped = opp_beaver && (2.0f * rDT < -2.0f);
-        if (opp_beaver) rDT = std::max(-2.0f, 2.0f * rDT);
+        bool opp_beaver = false;
+        bool opp_beaver_dropped = false;
+        bool opp_beaver_dead = false;
+        if (is_money && can_beaver_after_double(nd)) {
+            opp_beaver_dead = beaver_cube_is_dead(nd);
+            const float beaver_take_eq = opp_beaver_dead
+                ? (4.0f * cubeless_equity(opp.probs))
+                : (2.0f * rDT);
+            const float beaver_eq = std::max(-2.0f, beaver_take_eq);
+            if (beaver_eq < rDT) {
+                opp_beaver = true;
+                opp_beaver_dropped = (beaver_take_eq <= -2.0f);
+                rDT = beaver_eq;
+            }
+        }
         const bool doubles = (rDT >= rND && rDP >= rND);
         if (doubles && (rDT > rDP || opp_beaver_dropped)) {
             detail.opponent_dp = true;
             detail.opponent_rolls.clear();
             return;
         }
-        if (doubles) { idx = dt_idx; cv = opp_beaver ? 2 * redouble_cv : redouble_cv; }
+        if (doubles) {
+            idx = dt_idx;
+            cv = opp_beaver ? 2 * redouble_cv : redouble_cv;
+            use_dead_beaver = opp_beaver && opp_beaver_dead;
+        }
     }
     const float scale = static_cast<float>(cv) / static_cast<float>(initial_cv);
     for (int o = 0; o < 21; ++o) {
-        const float raw = opp.rolls[o].cf[idx];
+        const float raw = use_dead_beaver
+            ? cubeless_equity(opp.rolls[o].probs)
+            : opp.rolls[o].cf[idx];
         detail.opponent_rolls[o].cubeful_equity = is_money
             ? scale * raw : mwc2eq(raw, away1, away2, initial_cv, is_crawford);
     }

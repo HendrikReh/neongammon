@@ -40,7 +40,7 @@ void RolloutStrategy::apply_cube_decision(
 {
     if (!cd.should_double) return;
     if (cd.is_beaver) {
-        if (cd.equity_dt_unbeavered < -1.0f) {
+        if (cd.equity_dt <= -2.0f) {
             // Original doubler drops an unprofitable beaver: pays 2 * cube_value.
             double sp_val = -2.0 * static_cast<double>(branch.cube.cube_value)
                             / branch.basis_cube;
@@ -217,7 +217,7 @@ bool RolloutStrategy::run_phase1_cube_check(
                 if (move_num == 1 && move1_cache &&
                     move0_roll_idx >= 0 &&
                     move0_roll_idx < Move0Cache::N_ROLLS &&
-                    n_branches <= 2) {
+                    n_branches <= 4) {
                     const int st = cas_claim_or_wait(
                         move1_cache->cd_state[move0_roll_idx], [&]() {
                             CubeDecision tmp[8];
@@ -272,12 +272,14 @@ bool RolloutStrategy::run_phase1_cube_check(
                 if (!can_double(branches[b].cube)) continue;
 
                 auto cfr = cube_rollout->cubeful_cube_decision(board, branches[b].cube);
+                const float beaver_raw = static_cast<float>(cfr.beaver_equity);
                 cd_branch[n_cd] = b;
                 cds[n_cd] = decision_from_raw_equities(
                     branches[b].cube,
                     static_cast<float>(cfr.nd_equity),
                     static_cast<float>(cfr.dt_equity),
-                    /*dt_is_basis_scaled=*/true);
+                    /*dt_is_basis_scaled=*/true,
+                    cfr.has_beaver ? &beaver_raw : nullptr);
                 ++n_cd;
             }
         }
@@ -328,7 +330,7 @@ void RolloutStrategy::run_phase3_vr_mean(
     std::array<int, 21>& best_candidate_idx,
     std::array<double, NUM_OUTPUTS>& cl_mean_probs,
     double& cl_mean_eq,
-    double mean_cf_branch[2]) const
+    double mean_cf_branch[4]) const
 {
     ROLLOUT_TIMER_START;
     std::array<CubeInfo, 4> vr_sel_cubes;
@@ -364,6 +366,8 @@ void RolloutStrategy::run_phase3_vr_mean(
 
     mean_cf_branch[0] = 0.0;
     mean_cf_branch[1] = 0.0;
+    mean_cf_branch[2] = 0.0;
+    mean_cf_branch[3] = 0.0;
     cl_mean_probs = {0, 0, 0, 0, 0};
     cl_mean_eq = 0.0;
 
@@ -470,9 +474,9 @@ Board RolloutStrategy::run_phase4_select_move(
             }
             chosen = move0_cache->chosen[actual_idx];
         } else {
-            std::array<CubeInfo, 2> active_cubes;
+            std::array<CubeInfo, 4> active_cubes;
             int n_active = 0;
-            for (int b = 0; b < n_branches; ++b) {
+            for (int b = 0; b < n_branches && b < 4; ++b) {
                 if (!branches[b].finished) {
                     active_cubes[n_active++] = branches[b].cube;
                 }
@@ -480,7 +484,7 @@ Board RolloutStrategy::run_phase4_select_move(
             if (n_active == 0) {
                 chosen = candidates[current_strat.rollout_cubeless_move(candidates, board)];
             } else {
-                std::array<int, 2> picks{0, 0};
+                std::array<int, 4> picks{0, 0, 0, 0};
                 current_strat.best_move_index_cubeful_multi(
                     candidates, board,
                     active_cubes.data(), n_active, cube_x,
@@ -541,7 +545,7 @@ void RolloutStrategy::run_phase4b_vr_luck(
     const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_best_probs,
     const std::array<double, NUM_OUTPUTS>& cl_mean_probs,
     double cl_mean_eq,
-    const double mean_cf_branch[2],
+    const double mean_cf_branch[4],
     CubefulBranch branches[], int n_branches,
     std::array<double, NUM_OUTPUTS>& cl_accumulated_luck,
     double& cl_scalar_eq_luck) const
@@ -927,7 +931,7 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
         std::array<int, 21> best_candidate_idx{};
         std::array<double, NUM_OUTPUTS> cl_mean_probs{};
         double cl_mean_eq = 0.0;
-        double mean_cf_branch[2] = {0.0, 0.0};
+        double mean_cf_branch[4] = {0.0, 0.0, 0.0, 0.0};
         run_phase3_vr_mean(board, d1, d2, actual_idx,
                            do_vr, using_base, cube_active, is_match,
                            use_cubeful_select_now, cube_x, branches, n_branches,

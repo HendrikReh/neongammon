@@ -538,10 +538,18 @@ CubeDecision decision_from_raw_equities(
         result.equity_dt_unbeavered = actual_dt;
         result.equity_dp = 1.0f;
 
-        if (can_beaver_after_double(cube) && actual_dt < 0.0f) {
-            const float beaver_take_eq = beaver_raw ? (4.0f * (*beaver_raw)) : (2.0f * actual_dt);
-            result.equity_dt = std::max(-2.0f, beaver_take_eq);  // DB equity with beaver-drop floor
-            result.is_beaver = true;
+        if (can_beaver_after_double(cube)) {
+            const float beaver_take_eq = beaver_raw
+                ? (dt_is_basis_scaled ? *beaver_raw : (4.0f * (*beaver_raw)))
+                : (2.0f * actual_dt);
+            const float beaver_eq = std::max(-2.0f, beaver_take_eq);
+            if (beaver_eq < actual_dt) {
+                result.equity_dt = beaver_eq;  // DB equity with beaver-drop floor
+                result.is_beaver = true;
+            } else {
+                result.equity_dt = actual_dt;
+                result.is_beaver = false;
+            }
         } else {
             result.equity_dt = actual_dt;
             result.is_beaver = false;
