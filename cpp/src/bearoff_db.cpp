@@ -188,29 +188,19 @@ std::array<float, NUM_OUTPUTS> BearoffDB::lookup_probs(
 
     constexpr float SCALE = 1.0f / 65535.0f;
 
-    float opp_cdf[MAX_ROLLS];
-    {
-        float cum_o = 0.0f;
-        for (int k = 0; k < MAX_ROLLS; ++k) {
-            cum_o += o_dist[k] * SCALE;
-            opp_cdf[k] = cum_o;
-        }
+    // Sum pairs of finish rolls in the table's integer units. Computing
+    // 1 - CDF in float can turn a rare win into a negative probability.
+    constexpr uint64_t total_weight = 65535;
+    uint64_t win_weight = p_dist[0] * total_weight;
+    uint64_t opp_later = 0;
+    for (int i = MAX_ROLLS - 1; i >= 1; --i) {
+        // The player wins equal roll counts only when rolling first.
+        const auto winning_weight = opp_later + (post_move ? 0 : o_dist[i]);
+        win_weight += p_dist[i] * winning_weight;
+        opp_later += o_dist[i];
     }
-
-    float p_win = p_dist[0] * SCALE;
-    if (!post_move) {
-        for (int i = 1; i < MAX_ROLLS; ++i) {
-            float p_player_i = p_dist[i] * SCALE;
-            if (p_player_i == 0.0f) continue;
-            p_win += p_player_i * (1.0f - opp_cdf[i - 1]);
-        }
-    } else {
-        for (int i = 1; i < MAX_ROLLS; ++i) {
-            float p_player_i = p_dist[i] * SCALE;
-            if (p_player_i == 0.0f) continue;
-            p_win += p_player_i * (1.0f - opp_cdf[i]);
-        }
-    }
+    const float p_win = static_cast<float>(
+        static_cast<double>(win_weight) / (total_weight * total_weight));
 
     float p_gammon_win = 0.0f;
     float p_gammon_loss = 0.0f;
