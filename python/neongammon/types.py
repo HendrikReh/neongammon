@@ -143,6 +143,7 @@ class CubeActionResult:
     cubeless_se: float | None = None  # Rollout cubeless standard error
     equity_nd_se: float | None = None  # Rollout ND cubeful standard error
     equity_dt_se: float | None = None  # Rollout DT cubeful standard error
+    equity_dt_unbeavered_se: float | None = None  # Rollout plain DT standard error (before beaver scaling/clamping)
     details: dict | None = None  # 2-ply details {"nd": [...], "dt": [...]} (only when incl_2ply_details=True)
 
 

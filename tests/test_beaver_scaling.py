@@ -125,7 +125,7 @@ def test_beaver_drop_floor_and_unbeavered_dt_preserved(eval_level, max_cube_valu
 
 
 def test_rollout_beaver_drop_floor_and_unbeavered_dt():
-    """Issues #145, #171: rollout beaver drops at -2.0 with zero DT SE while preserving equity_dt_unbeavered."""
+    """Issues #145, #171, #172: rollout beaver drops at -2.0 with zero DT SE while exposing equity_dt_unbeavered_se."""
     w = default_weights()
     base = bgbot_cpp.create_strategy(w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
     ro = bgbot_cpp.create_rollout_from_base(
@@ -139,6 +139,27 @@ def test_rollout_beaver_drop_floor_and_unbeavered_dt():
     assert with_b["equity_dt"] == pytest.approx(-2.0, abs=1e-5)
     assert with_b["equity_dt_unbeavered"] == pytest.approx(no_b["equity_dt"], rel=1e-4)
     assert with_b["equity_dt_se"] == 0.0
+    assert with_b["equity_dt_unbeavered_se"] > 0.0
+    assert with_b["equity_dt_unbeavered_se"] == pytest.approx(no_b["equity_dt_se"], rel=1e-5)
+
+    an = BgBotAnalyzer(
+        eval_level="rollout", cubeful=True, parallel_threads=1,
+        n_trials=36, truncation_depth=2, decision_ply=1, seed=42,
+    )
+    r_no_b = an.cube_action(
+        DROPPED_BEAVER_BOARD, cube_value=1, cube_owner="centered",
+        jacoby=False, beaver=False,
+    )
+    r = an.cube_action(
+        DROPPED_BEAVER_BOARD, cube_value=1, cube_owner="centered",
+        jacoby=False, beaver=True,
+    )
+    assert r.is_beaver is True
+    assert r.equity_dt == pytest.approx(-2.0, abs=1e-5)
+    assert r.equity_dt_se == 0.0
+    assert r.equity_dt_unbeavered_se is not None
+    assert r.equity_dt_unbeavered_se > 0.0
+    assert r.equity_dt_unbeavered_se == pytest.approx(r_no_b.equity_dt_se, rel=1e-5)
 
 
 @pytest.mark.parametrize("max_cube_value", [0, 4])

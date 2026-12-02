@@ -380,6 +380,7 @@ class _RolloutAnalyzer(_CubelessBase):
         except bgbot_cpp.RolloutCancelled:
             raise RolloutCancelled()
         result = self._format_cube_result(r, eval_level="Rollout")
+        result["equity_dt_unbeavered_se"] = r.get("equity_dt_unbeavered_se")
 
         # Override cubeless probs with exact bearoff DB values when available.
         # The rollout's cubeful equities (ND/DT/DP) are still valuable, but
