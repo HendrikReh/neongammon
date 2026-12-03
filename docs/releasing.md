@@ -1,6 +1,6 @@
 # Verification and releases
 
-NeonGammon has one developer and one target platform, Apple Silicon macOS. Both scripts below run on that Mac and replace the GitHub Actions source-test and wheel workflows, which are disabled. The documentation workflow still publishes this manual.
+NeonGammon supports Apple Silicon macOS. Run source checks, build release packages, and verify the handbook locally on that Mac. GitHub Actions is disabled for this repository.
 
 ## Verify a commit
 
@@ -20,6 +20,19 @@ The script needs `uv` and the Xcode Command Line Tools. It stops at the first fa
 4. It runs the deterministic pytest suite: every test except those marked `external_data`, `gnubg`, `puretd` or `mlx`. The run fails if any selected test is skipped.
 
 `--package` adds two checks. It builds the sdist and checks its manifest and size with `tests/sdist_contents.py`. Then it builds a wheel from that sdist, installs it in a fresh venv, runs the wheel-content, runtime, encoding-golden and native-safety tests, and calls `neongammon info`, `probe` and `eval --level 1ply`.
+
+## Verify the handbook
+
+Run these commands from the repository root with Python 3.11 or newer:
+
+```bash
+python3 -m venv build/docs-venv
+build/docs-venv/bin/python -m pip install -r requirements-docs.txt
+build/docs-venv/bin/zensical build --clean --strict
+test -s site/index.html
+```
+
+The strict build checks links and section anchors and writes the searchable site to `site/`. GitHub Pages serves the last published build.
 
 ## Build and publish a release
 

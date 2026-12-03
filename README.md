@@ -110,7 +110,7 @@ Full results and replication instructions — including running XG under CrossOv
 
 ## Documentation
 
-The guides below are also published as a searchable site at **[hendrikreh.github.io/neongammon](https://hendrikreh.github.io/neongammon/)**, rebuilt by Zensical when the documentation or its build configuration changes on `main`.
+The guides below are also available as a searchable snapshot on GitHub Pages. Build current documentation locally with Zensical. [Published handbook](https://hendrikreh.github.io/neongammon/)
 
 To preview the site locally, use Python 3.11 or newer and run these commands from the repository root:
 
