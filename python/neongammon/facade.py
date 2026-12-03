@@ -794,6 +794,7 @@ class BgBotAnalyzer:
             cubeless_se=raw.get("cubeless_se"),
             equity_nd_se=raw.get("equity_nd_se"),
             equity_dt_se=raw.get("equity_dt_se"),
+            equity_dt_unbeavered_se=raw.get("equity_dt_unbeavered_se"),
             details=raw.get("details"),
         )
 

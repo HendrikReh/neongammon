@@ -442,8 +442,10 @@ CubeBenchmarkResult evaluate_rollout(
 
     const float nd_raw = static_cast<float>(cfr.nd_equity);
     const float dt_raw = static_cast<float>(cfr.dt_equity);
+    const float beaver_raw = static_cast<float>(cfr.beaver_equity);
     const CubeDecision dec = decision_from_raw_equities(
-        pos.cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true);
+        pos.cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true,
+        cfr.has_beaver ? &beaver_raw : nullptr);
 
     out.equity_nd = dec.equity_nd;
     out.equity_dt = dec.equity_dt;
@@ -464,7 +466,14 @@ CubeBenchmarkResult evaluate_rollout(
             static_cast<float>(cfr.dt_se), dt_raw, a1, a2, cv, craw);
     } else {
         out.equity_nd_se = cfr.nd_se;
-        out.equity_dt_se = cfr.dt_se;
+        const bool beaver_dropped = dec.is_beaver && (dec.equity_dt <= -2.0f);
+        if (beaver_dropped) {
+            out.equity_dt_se = 0.0;
+        } else if (dec.is_beaver) {
+            out.equity_dt_se = cfr.has_beaver ? cfr.beaver_se : (2.0 * cfr.dt_se);
+        } else {
+            out.equity_dt_se = cfr.dt_se;
+        }
     }
     return out;
 }

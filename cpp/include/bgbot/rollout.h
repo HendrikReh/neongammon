@@ -212,6 +212,9 @@ public:
         double nd_se = 0.0;         // Standard error of ND
         double dt_equity = 0.0;     // DT cubeful equity (basis cube units)
         double dt_se = 0.0;         // Standard error of DT
+        bool has_beaver = false;    // True when a dead 4*cv beaver branch was rolled out
+        double beaver_equity = 0.0; // Dead 4*cv beaver branch equity (basis cube units)
+        double beaver_se = 0.0;     // Standard error of dead 4*cv beaver branch
 
         // Cubeless pre-roll rollout (from player-on-roll's perspective)
         RolloutResult cubeless;
@@ -425,8 +428,8 @@ private:
         // branch's cube fingerprint for defensive validation.
         AlignedAtomic<int> cd_state[Move0Cache::N_ROLLS];  // 0=empty,1=computing,2=ready
         uint8_t cd_mask[Move0Cache::N_ROLLS] = {};       // bit b: cd[r][b] valid
-        uint64_t cd_fp[Move0Cache::N_ROLLS][2] = {};
-        CubeDecision cd[Move0Cache::N_ROLLS][2] = {};
+        uint64_t cd_fp[Move0Cache::N_ROLLS][4] = {};
+        CubeDecision cd[Move0Cache::N_ROLLS][4] = {};
 
         // Shared between trials of this position, including after move 1.
         std::unique_ptr<VarianceReductionCache> vr_cache;
@@ -503,7 +506,7 @@ private:
         std::array<int, 21>& best_candidate_idx,
         std::array<double, NUM_OUTPUTS>& cl_mean_probs,
         double& cl_mean_eq,
-        double mean_cf_branch[2]) const;
+        double mean_cf_branch[4]) const;
 
     Board run_phase4_select_move(
         const Board& board, int move_num, int actual_idx,
@@ -523,7 +526,7 @@ private:
         const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_best_probs,
         const std::array<double, NUM_OUTPUTS>& cl_mean_probs,
         double cl_mean_eq,
-        const double mean_cf_branch[2],
+        const double mean_cf_branch[4],
         CubefulBranch branches[], int n_branches,
         std::array<double, NUM_OUTPUTS>& cl_accumulated_luck,
         double& cl_scalar_eq_luck) const;

@@ -277,6 +277,9 @@ struct RolloutStatsAccumulator {
     double sum_nd_sq = 0.0;
     double sum_dt = 0.0;
     double sum_dt_sq = 0.0;
+    double sum_beaver = 0.0;
+    double sum_beaver_sq = 0.0;
+    bool has_beaver = false;
     long long count = 0;
 
     void add_cubeless(const std::array<float, NUM_OUTPUTS>& probs,
@@ -297,11 +300,18 @@ struct RolloutStatsAccumulator {
     void add_cubeful(double nd_equity,
                      double dt_equity,
                      const std::array<float, NUM_OUTPUTS>& probs,
-                     double cl_equity) {
+                     double cl_equity,
+                     bool has_beaver_branch = false,
+                     double beaver_equity = 0.0) {
         sum_nd += nd_equity;
         sum_nd_sq += nd_equity * nd_equity;
         sum_dt += dt_equity;
         sum_dt_sq += dt_equity * dt_equity;
+        if (has_beaver_branch) {
+            has_beaver = true;
+            sum_beaver += beaver_equity;
+            sum_beaver_sq += beaver_equity * beaver_equity;
+        }
         for (int k = 0; k < NUM_OUTPUTS; ++k) {
             const double v = probs[k];
             sum_probs[k] += v;
@@ -355,6 +365,11 @@ struct RolloutStatsAccumulator {
             result.nd_se = std_error_from_sums(sum_nd, sum_nd_sq, count);
             result.dt_equity = sum_dt / count;
             result.dt_se = std_error_from_sums(sum_dt, sum_dt_sq, count);
+            if (has_beaver) {
+                result.has_beaver = true;
+                result.beaver_equity = sum_beaver / count;
+                result.beaver_se = std_error_from_sums(sum_beaver, sum_beaver_sq, count);
+            }
             result.cubeless = finalize_cubeless(/*equity_from_mean_probs=*/true);
         }
         result.n_batches = n_batches;

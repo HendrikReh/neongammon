@@ -11,6 +11,8 @@
 #include "bgbot/pubeval.h"
 #include "bgbot/strategy.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <ios>
 #include <memory>
 #include <stdexcept>
@@ -22,9 +24,27 @@ struct ng_engine {
 namespace {
 
 bgbot::Board to_board(const int32_t raw[26]) {
+    if (raw[0] < 0 || raw[25] < 0) {
+        throw std::invalid_argument("bar checker counts must be >= 0");
+    }
+    int64_t mover_checkers = raw[25];
+    int64_t opp_checkers = raw[0];
     bgbot::Board b{};
-    for (int i = 0; i < 26; ++i) {
+    b[0] = static_cast<int>(raw[0]);
+    b[25] = static_cast<int>(raw[25]);
+    for (int i = 1; i <= 24; ++i) {
+        if (raw[i] > 0) {
+            mover_checkers += static_cast<int64_t>(raw[i]);
+        } else if (raw[i] < 0) {
+            opp_checkers -= static_cast<int64_t>(raw[i]);
+        }
         b[i] = static_cast<int>(raw[i]);
+    }
+    if (mover_checkers > 15 || opp_checkers > 15) {
+        throw std::invalid_argument("each side may have at most 15 checkers");
+    }
+    if (mover_checkers == 0 && opp_checkers == 0) {
+        throw std::invalid_argument("board cannot have 0 checkers for both sides");
     }
     return b;
 }
@@ -37,6 +57,23 @@ bgbot::CubeInfo to_cube_info(const ng_cube_info_t& c) {
     }
     if (c.max_cube_value < 0) {
         throw std::invalid_argument("max_cube_value must be >= 0");
+    }
+    if (c.max_cube_value > 0 &&
+        ((c.max_cube_value & (c.max_cube_value - 1)) != 0 ||
+         c.max_cube_value < c.cube_value)) {
+        throw std::invalid_argument(
+            "max_cube_value must be 0 or a power of 2 >= cube_value");
+    }
+    if (c.is_crawford != 0) {
+        if (c.away1 <= 0 || c.away2 <= 0 ||
+            (c.away1 != 1 && c.away2 != 1) ||
+            c.cube_value != 1 ||
+            c.owner != NG_CUBE_CENTERED) {
+            throw std::invalid_argument("invalid Crawford context");
+        }
+    }
+    if (!std::isfinite(c.contact_x) || !std::isfinite(c.contact_x_pip_slope)) {
+        throw std::invalid_argument("contact_x and contact_x_pip_slope must be finite");
     }
     bgbot::CubeInfo ci;
     ci.cube_value = c.cube_value;

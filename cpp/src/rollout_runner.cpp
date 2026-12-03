@@ -155,9 +155,20 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     dt_template.cube.owner = CubeOwner::OPPONENT;
     dt_template.basis_cube = cube.cube_value;
 
+    const bool has_dead_beaver = beaver_cube_is_dead(cube);
+    const int n_branches = has_dead_beaver ? 3 : 2;
+    CubefulBranch beaver_template{};
+    if (has_dead_beaver) {
+        beaver_template.cube = cube;
+        beaver_template.cube.cube_value = 4 * cube.cube_value;
+        beaver_template.cube.owner = CubeOwner::OPPONENT;
+        beaver_template.basis_cube = cube.cube_value;
+    }
+
     struct CubefulTrialResult {
         double nd_equity;
         double dt_equity;
+        double beaver_equity;
         TrialResult cubeless;
     };
     std::vector<CubefulTrialResult> trial_results(n_trials);
@@ -168,12 +179,13 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
         (config_.truncation_depth == 0) || (config_.truncation_depth > 1);
 
     const bool cube_active = !cube_is_dead(nd_template.cube) || !cube_is_dead(dt_template.cube);
-    std::array<CubeInfo, 2> select_cubes_for_cache{nd_template.cube, dt_template.cube};
+    std::array<CubeInfo, 3> select_cubes_for_cache{
+        nd_template.cube, dt_template.cube, beaver_template.cube};
     const CubeInfo* select_cubes_ptr = nullptr;
     int n_select_cubes = 0;
     if (config_.cubeful_trial_moves && cube_active) {
         select_cubes_ptr = select_cubes_for_cache.data();
-        n_select_cubes = 2;
+        n_select_cubes = n_branches;
     }
 
     Move0Cache move0_cache;
@@ -242,12 +254,13 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
         if (n_threads == 1) {
             for (int t = 0; t < n_trials; ++t) {
                 if (is_cancelled()) throw RolloutCancelled();
-                CubefulBranch branches[2] = {nd_template, dt_template};
+                CubefulBranch branches[3] = {nd_template, dt_template, beaver_template};
                 trial_results[t].cubeless = run_trial_unified(
-                    pre_roll_board, false, branches, 2,
+                    pre_roll_board, false, branches, n_branches,
                     batch_dice[t].data(), max_moves, &move0_cache, &move1_cache);
                 trial_results[t].nd_equity = branches[0].final_equity;
                 trial_results[t].dt_equity = branches[1].final_equity;
+                trial_results[t].beaver_equity = has_dead_beaver ? branches[2].final_equity : 0.0;
                 if (report_interval && ((t + 1) % report_interval == 0 || t + 1 == n_trials)) {
                     progress(t + 1, n_trials);
                 }
@@ -318,12 +331,14 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
                     }
                     int end = std::min(start + chunk_size, n_trials);
                     for (int t = start; t < end; ++t) {
-                        CubefulBranch branches[2] = {nd_template, dt_template};
+                        CubefulBranch branches[3] = {nd_template, dt_template, beaver_template};
                         trial_results[t].cubeless = run_trial_unified(
-                            pre_roll_board, false, branches, 2,
+                            pre_roll_board, false, branches, n_branches,
                             batch_dice[t].data(), max_moves, &move0_cache, &move1_cache);
                         trial_results[t].nd_equity = branches[0].final_equity;
                         trial_results[t].dt_equity = branches[1].final_equity;
+                        trial_results[t].beaver_equity =
+                            has_dead_beaver ? branches[2].final_equity : 0.0;
                     }
                     progress_reporter.report_chunk(end - start);
                 }
@@ -339,7 +354,9 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
                 trial_results[t].nd_equity,
                 trial_results[t].dt_equity,
                 trial_results[t].cubeless.probs,
-                trial_results[t].cubeless.equity);
+                trial_results[t].cubeless.equity,
+                has_dead_beaver,
+                trial_results[t].beaver_equity);
         }
         batches_done = b + 1;
 
@@ -421,16 +438,24 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
 
     const float nd_raw = static_cast<float>(cfr.nd_equity);
     const float dt_raw = static_cast<float>(cfr.dt_equity);
+    const float beaver_raw = static_cast<float>(cfr.beaver_equity);
     const CubeDecision cd = decision_from_raw_equities(
-        opp_cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true);
+        opp_cube, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true,
+        cfr.has_beaver ? &beaver_raw : nullptr);
 
     double opt_se = 0.0;
     if (opp_cube.is_money()) {
         if (cd.should_double && !cd.should_take) {
             opt_se = 0.0;
         } else if (cd.should_double) {
-            const bool beaver_dropped = cd.is_beaver && (cd.equity_dt_unbeavered < -1.0f);
-            opt_se = beaver_dropped ? 0.0 : (cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se);
+            const bool beaver_dropped = cd.is_beaver && (cd.equity_dt <= -2.0f);
+            if (beaver_dropped) {
+                opt_se = 0.0;
+            } else if (cd.is_beaver) {
+                opt_se = cfr.has_beaver ? cfr.beaver_se : (2.0 * cfr.dt_se);
+            } else {
+                opt_se = cfr.dt_se;
+            }
         } else {
             opt_se = cfr.nd_se;
         }

@@ -139,10 +139,12 @@ py::dict cubeful_rollout_to_dict(
 {
     const float nd_raw = static_cast<float>(cfr.nd_equity);
     const float dt_raw = static_cast<float>(cfr.dt_equity);
+    const float beaver_raw = static_cast<float>(cfr.beaver_equity);
     const CubeDecision cd = decision_from_raw_equities(
-        ci, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true);
+        ci, nd_raw, dt_raw, /*dt_is_basis_scaled=*/true,
+        cfr.has_beaver ? &beaver_raw : nullptr);
 
-    float equity_nd_se, equity_dt_se;
+    float equity_nd_se, equity_dt_se, equity_dt_unbeavered_se;
     if (!ci.is_money()) {
         const int a1 = ci.match.away1;
         const int a2 = ci.match.away2;
@@ -152,11 +154,19 @@ py::dict cubeful_rollout_to_dict(
             static_cast<float>(cfr.nd_se), nd_raw, a1, a2, cv, craw);
         equity_dt_se = mwc_se_to_eq_se(
             static_cast<float>(cfr.dt_se), dt_raw, a1, a2, cv, craw);
+        equity_dt_unbeavered_se = equity_dt_se;
     } else {
         equity_nd_se = static_cast<float>(cfr.nd_se);
-        const bool beaver_dropped = cd.is_beaver && (cd.equity_dt_unbeavered < -1.0f);
-        equity_dt_se = static_cast<float>(
-            beaver_dropped ? 0.0 : (cd.is_beaver ? 2.0 * cfr.dt_se : cfr.dt_se));
+        equity_dt_unbeavered_se = static_cast<float>(cfr.dt_se);
+        const bool beaver_dropped = cd.is_beaver && (cd.equity_dt <= -2.0f);
+        if (beaver_dropped) {
+            equity_dt_se = 0.0f;
+        } else if (cd.is_beaver) {
+            equity_dt_se = static_cast<float>(
+                cfr.has_beaver ? cfr.beaver_se : (2.0 * cfr.dt_se));
+        } else {
+            equity_dt_se = static_cast<float>(cfr.dt_se);
+        }
     }
 
     const auto& cl = cfr.cubeless;
@@ -170,6 +180,7 @@ py::dict cubeful_rollout_to_dict(
     result["equity_dt"] = cd.equity_dt;
     result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
     result["equity_dt_se"] = equity_dt_se;
+    result["equity_dt_unbeavered_se"] = equity_dt_unbeavered_se;
     result["equity_dp"] = cd.equity_dp;
     result["should_double"] = cd.should_double;
     result["should_take"] = cd.should_take;

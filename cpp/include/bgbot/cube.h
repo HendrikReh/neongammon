@@ -410,7 +410,10 @@ struct TwoPlyDetails {
 //     cubeful equity per *doubled* cube (dt_is_basis_scaled == false, as
 //     produced by cl2cf_money / cubeful_eval_recursive, multiplied by 2 here)
 //     or already scaled to current-cube units (dt_is_basis_scaled == true, as
-//     produced by cubeful_cube_decision rollouts).
+//     produced by cubeful_cube_decision rollouts). When beaver_raw is non-null
+//     (capped dead-beaver 4*cv branch), it follows the same convention: per
+//     4*cv cube when dt_is_basis_scaled == false (multiplied by 4 here), or
+//     already in current-cube units when dt_is_basis_scaled == true.
 //   - Match play: nd_raw and dt_raw are both MWC values (dt_is_basis_scaled is
 //     ignored). The decision is made in MWC space (including post-Crawford
 //     auto-double) and all reported equities are normalized via mwc2eq at
