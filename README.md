@@ -9,15 +9,24 @@
 [![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.14-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MPL-2.0](https://img.shields.io/github/license/HendrikReh/neongammon)](LICENSE)
 
-NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). Its Python interface exposes a C++17 core for comparing checker plays, evaluating cube decisions, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
+NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). It pairs a C++17 core with a Python package, a command-line interface, and a C ABI facade for ranking checker plays, evaluating cube decisions, running rollouts, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
-You can use NeonGammon directly from Python or through [NeonDojo](https://github.com/HendrikReh/neondojo), its companion desktop study app. In NeonDojo, you can play against NeonGammon, review its analysis of your imported matches, and practice the positions where you made mistakes.
+Use NeonGammon directly from Python or the CLI, or inside its companion desktop study app [NeonDojo](https://github.com/HendrikReh/neondojo) (which bundles an in-process Rust port of NeonGammon 4.1.0 and also supports the Python wheel).
 
-> **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Smartphones and tablets are outside the supported platforms for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple's Accelerate framework on the CPU's matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream's Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 image used by `scripts/modal_rollout.py` for cloud rollouts.
+> **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Mobile platforms are outside the supported scope for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple’s Accelerate framework on the CPU matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream’s Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 container image used by `scripts/modal_rollout.py` for cloud rollouts.
+
+[Quick Start](#quick-start) · [What It Contains](#what-it-contains) · [Installation & Building](#installation--building-on-apple-silicon) · [Evaluation Levels](#evaluation-levels) · [Interfaces](#interfaces) · [Comparison to XG](#how-does-it-compare-to-xg) · [Documentation](#documentation) · [License](#license)
 
 ## Quick Start
 
-Start with the [wheel installation and live probe](docs/README.md#install-and-check-the-engine). In that Python environment you can rank checker plays, evaluate the cube and simulate games.
+Install a prebuilt wheel following the [wheel installation and live probe guide](docs/README.md#install-and-check-the-engine), then verify the installation (including SHA-256 digests for the bundled weights and bearoff database) and evaluate a position from the CLI:
+
+```bash
+python -m neongammon probe --level 2ply --threads 2
+python -m neongammon eval --dice 3 1 --level 2ply --top 3
+```
+
+From Python, use `BgBotAnalyzer` for analysis and `simulate_game()` / `simulate_match()` for play:
 
 ```python
 from neongammon import (
@@ -25,7 +34,7 @@ from neongammon import (
 )
 from neongammon.text_export import compute_move_notation
 
-# Analyze checker play and cube decisions (defaults to Stage 11, 24-NN production model)
+# Analyze checker play and cube decisions (defaults to S11R2 / stage11r, 24-NN production model)
 analyzer = BgBotAnalyzer(eval_level="2ply")
 play = analyzer.checker_play(STARTING_BOARD, 3, 1)
 for m in play.moves[:3]:
@@ -43,20 +52,20 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 
 ## What It Contains
 
-- **24-NN production evaluator (`stage11`):** 17 game-plan pair networks (with Stage 5's 200h pure-race network) plus 7 specialized backgame, containment, snake, and massive-backgame networks, combined with an exact one-sided bearoff database (`data/bearoff_1sided.db`). See [docs/engine.md](docs/engine.md).
-- **Multi-ply search & rollouts:** Parallelized CPU N-ply cubeful search ([docs/multi-ply.md](docs/multi-ply.md)) and full/truncated Monte Carlo rollouts with stratified dice and variance reduction ([docs/rollout.md](docs/rollout.md)).
+- **24-NN production evaluator (`stage11r` / S11R2):** 17 game-plan pair networks (with Stage 5’s 200h pure-race network) plus 7 retrained backgame, containment, snake, and massive-backgame specialists, paired with an exact one-sided bearoff database (`data/bearoff_1sided.db`) and pinned SHA-256 integrity checks. See [docs/engine.md](docs/engine.md) and [docs/model-history.md](docs/model-history.md).
+- **Multi-ply search & rollouts:** Parallelized CPU N-ply cubeful search with tree-based cube probabilities at 2–4 ply ([docs/multi-ply.md](docs/multi-ply.md)) and full/truncated Monte Carlo rollouts with stratified dice and variance reduction ([docs/rollout.md](docs/rollout.md)).
 - **Game & match simulation:** Seeded `simulate_game()` and `simulate_match()` with full turn/dice/cube recording, optional PureTD hybrid money play (`PureTDPolicy`), and calibrated opponent presets (`DifficultyPolicy`). See [docs/simulation.md](docs/simulation.md).
+- **CLI & C ABI facade:** `neongammon` command-line tool (`info`, `probe`, `eval`) for diagnostics and scripted evaluation, plus a minimal stable C ABI in [cpp/include/bgbot/neongammon_c.h](cpp/include/bgbot/neongammon_c.h) for direct C/Rust integration.
 - **Training & benchmarking framework:** CPU TD(0) self-play, Apple GPU supervised learning via MLX (`neongammon.sl_train`), Modal cloud rollouts (`scripts/modal_rollout.py`), and benchmark/XG comparison tooling.
-- **Test suite:** Automated `pytest` coverage across move generation, encoding golden fixtures, cubeful/match rules, simulation, PureTD, difficulty presets, and MLX training.
+- **Test suite & local verification:** Automated `pytest` coverage (encoding golden fixtures, cubeful/match rules, 2-ply parity, simulation, PureTD, difficulty presets, MLX training) plus ASan/UBSan native C++ unit tests.
 
 ## Installation & Building on Apple Silicon
 
-Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases).
+Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` weights and one-sided bearoff database.
 
-For GPU training, select the `mlx` extra when installing the wheel or when running
-`pip install '.[mlx]'` from a checkout. The `dev` extra adds the build and test tools.
+For GPU training, select the `mlx` extra when installing the wheel or running `pip install '.[mlx]'` from a checkout. The `dev` extra adds build and test tools.
 
-To build from source, you need Xcode Command Line Tools (`xcode-select --install`) and Python 3.10+. From the repo root:
+To build from source, you need Xcode Command Line Tools (`xcode-select --install`) and Python 3.10+. From the repository root:
 
 ```bash
 python3 -m venv build/venv
@@ -71,9 +80,21 @@ rm -f build/bgbot_cpp*.so && cp build/cmake_accel/bgbot_cpp*.so build/
 PYTHONPATH="$PWD/build:$PWD/python" python -m pytest -q tests
 ```
 
-After a C++ change, rerun the `ninja` and `rm`/`cp` lines. **Remove the old module before copying:** on macOS, overwriting an installed `.so` in place leaves a stale cached code signature for that inode, causing subsequent `import bgbot_cpp` calls to die with `SIGKILL` (exit 137, no output).
+After a C++ change, rerun the `ninja` and `rm`/`cp` lines. **Always remove the old module before copying:** on macOS, overwriting an `.so` in place leaves a stale cached code signature for that inode, causing subsequent `import bgbot_cpp` calls to terminate with `SIGKILL` (exit 137, no output).
 
-Accelerate is enabled by default; `-DBGBOT_USE_ACCELERATE=OFF` builds the NEON delta kernels instead. For measured speedups see [docs/model-history.md](docs/model-history.md); for GNUbg CLI configuration (`NEONGAMMON_GNUBG` or `neongammon.settings.set_gnubg_path`), see [docs/api.md](docs/api.md#gnubg-path).
+Accelerate is enabled by default; pass `-DBGBOT_USE_ACCELERATE=OFF` to build the NEON delta kernels instead. For measured speedups see [docs/model-history.md](docs/model-history.md); for GNUbg CLI configuration (`NEONGAMMON_GNUBG` or `neongammon.settings.set_gnubg_path`), see [docs/api.md](docs/api.md#gnubg-path).
+
+### Local verification and releases
+
+GitHub Actions test and wheel workflows are disabled; verify and package locally on Apple Silicon:
+
+```bash
+scripts/verify_local.sh                # committed HEAD in a clean worktree (ASan/UBSan + pytest)
+scripts/verify_local.sh --package      # also verify sdist manifest and installed wheel + CLI
+scripts/release_local.sh v4.1.0        # build & test arm64 wheels for Python 3.10–3.14
+```
+
+See [docs/releasing.md](docs/releasing.md) for details and `--upload` publishing steps.
 
 ## Evaluation Levels
 
@@ -92,27 +113,27 @@ See [docs/engine.md](docs/engine.md) for filter behavior and default simulation 
 
 ## Interfaces
 
-Both Python (`neongammon`) and C++ (`bgbot` / `bgbot_cpp`) interfaces are provided — prefer the Python public API ([docs/api.md](docs/api.md)) unless targeting low-level C++ internals:
+Prefer the Python public API ([docs/api.md](docs/api.md)) or the `neongammon` CLI unless targeting low-level C/C++ internals:
 
 - **Checker play analytics** (`BgBotAnalyzer.checker_play`, `batch_checker_play`): ranks all legal moves by cubeful or cubeless equity with post-move probabilities.
-- **Post-move analytics** (`BgBotAnalyzer.post_move_analytics`, `batch_post_move_evaluate`): cubeful equity, cubeless equity, and probabilities right before the opponent's turn.
-- **Cube action analytics** (`BgBotAnalyzer.cube_action`, `cube_decision`, `batch_cube_action`, `batch_evaluate`): No Double / Double-Take / Double-Pass equities, optimal action, and optional 2-ply per-roll details (`incl_2ply_details=True`).
+- **Post-move analytics** (`BgBotAnalyzer.post_move_analytics`, `batch_post_move_evaluate`): cubeful equity, cubeless equity, and probabilities right before the opponent’s turn.
+- **Cube action analytics** (`BgBotAnalyzer.cube_action`, `cube_decision`, `batch_cube_action`, `batch_evaluate`): No Double / Double-Take / Double-Pass equities, `equity_dt_unbeavered`, optimal action, tree-based probabilities at 2–4 ply, and optional 2-ply per-roll details (`incl_2ply_details=True`).
 - **Per-roll luck & match info** (`roll_luck`, `luck_from_equities`, `neongammon.matchinfo`): signed dice-fortune equity from cube details, plus MET take points and gammon prices.
 - **Bearoff database & EPC** (`BgBotAnalyzer.epc`, `BearoffDB`): exact home-board bearoff probabilities and Effective Pip Count.
 - **Game plan classification & board utilities** (`classify_game_plans`, `possible_moves`, `flip_board`, `is_race`, `is_crashed`, `check_game_over`).
 - **Simulation & difficulty presets** (`simulate_game`, `simulate_match`, `PureTDPolicy`, `Difficulty`, `DifficultyPolicy`).
+- **CLI & runtime diagnostics** (`neongammon info` / `probe` / `eval`, `runtime_info()`, `observe_thread_budgets()`): installation checks, SHA-256 asset verification, thread budgets, and JSON output.
+- **C ABI & C++ core** ([cpp/include/bgbot/neongammon_c.h](cpp/include/bgbot/neongammon_c.h), `bgbot` / `bgbot_cpp`): minimal C ABI facade for pre-roll position evaluation and cube decisions alongside the underlying C++17 engine.
 
 ## How Does It Compare to XG?
 
-Money games, 5-point matches, backgames, Paskogammon, and real tournament matches were benchmarked against eXtreme Gammon (XG). At matched truncated-rollout strength (`3T` vs XG Roller++), NeonGammon and XG are very close — with NeonGammon slightly ahead in the rollout PR studies and matching XG's tournament match PR ratings to within `+0.002` PR (`r = 0.98`).
+Money games, 5-point matches, backgames, Paskogammon, and real tournament matches were benchmarked against eXtreme Gammon (XG). At matched truncated-rollout strength (`3T` vs XG Roller++), NeonGammon and XG are very close — with NeonGammon slightly ahead in the rollout PR studies and matching XG’s tournament match PR ratings to within `+0.002` PR (`r = 0.98`).
 
 Full results and replication instructions — including running XG under CrossOver on macOS with Batch Analyze and `scripts/xg_h2h.py` — are in [docs/xg-comparison.md](docs/xg-comparison.md) and [docs/benchmarking.md](docs/benchmarking.md).
 
 ## Documentation
 
-The guides below are also available as a searchable snapshot on GitHub Pages. Build current documentation locally with Zensical. [Published handbook](https://hendrikreh.github.io/neongammon/)
-
-To preview the site locally, use Python 3.11 or newer and run these commands from the repository root:
+The guides below are also published as a searchable handbook on GitHub Pages ([published handbook](https://hendrikreh.github.io/neongammon/)). To preview or verify links locally with Zensical (Python 3.11+):
 
 ```bash
 python3 -m venv build/docs-venv
@@ -121,10 +142,11 @@ python -m pip install -r requirements-docs.txt
 zensical serve
 ```
 
-Run `zensical build --clean --strict` to check page links and section anchors before publishing. The generated site is written to `site/`.
+Run `zensical build --clean --strict` to verify page links and section anchors before publishing (writes to `site/`).
 
 | Document | Contents |
 |---|---|
+| [docs/README.md](docs/README.md) | Standalone wheel installation, `neongammon probe`/`eval` walkthrough, and documentation map |
 | [docs/engine.md](docs/engine.md) | Engine behavior by game situation, Stage 11 routing, PureTD hybrid, difficulty presets, filters, rollouts |
 | [docs/simulation.md](docs/simulation.md) | `simulate_game` / `simulate_match`, `GameConfig`, `PureTDPolicy`, `DifficultyPolicy` |
 | [docs/api.md](docs/api.md) | Full Python & C++ API reference, batch APIs, 2-ply detail schema, luck, matchinfo, GNUbg path, glossary |
@@ -136,7 +158,8 @@ Run `zensical build --clean --strict` to check page links and section anchors be
 | [docs/xg-comparison.md](docs/xg-comparison.md) | Head-to-head and Batch Analyze PR studies against eXtreme Gammon + `.xg` workflows |
 | [docs/model-benchmarks.md](docs/model-benchmarks.md) | Historical benchmark tables across model stages and five-point difficulty profiles |
 | [docs/strength-references.md](docs/strength-references.md) | Primary sources on playing strength, PureTD preprint, GNUbg/XG specs & usage rights, and rollout policy dependence |
-| [docs/model-history.md](docs/model-history.md) | Model evolution (Stages 5–11m), tuning experiments, Apple Silicon speedups, and resolved investigations |
+| [docs/model-history.md](docs/model-history.md) | Model evolution (Stages 5–11R2 / `stage11r`), tuning experiments, Apple Silicon speedups, and resolved investigations |
+| [docs/releasing.md](docs/releasing.md) | Local verification in a clean worktree, strict handbook checks, and building/publishing release wheels |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [docs/vibing.md](docs/vibing.md) | Notes on AI-assisted development workflow in this codebase |
 
