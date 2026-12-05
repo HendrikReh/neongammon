@@ -45,7 +45,7 @@ Do NOT call low-level `bgbot_cpp` functions directly (e.g.
 specific model type or need parameters not exposed by the public API.
 
 The library provides both **Python** and **C++** interfaces across seven categories
-of functionality, plus a minimal [C-ABI facade](#native-c-abi-neongammon_ch) in source builds.
+of functionality.
 All Python functions default to the production model (`stage11r`); pass
 `weights=WeightConfig.from_model("stage9")` to use the other bundled model.
 
@@ -628,45 +628,6 @@ transcript export (importable without `bgbot_cpp`):
   validated as ASCII integers in `1..4` (raising `ValueError` otherwise), and header
   metadata (`player1_name`, `player2_name`, `history_id`) is sanitized to strip
   CR/LF characters and replace double quotes so it cannot break quoted header fields.
-
-
-## Native C-ABI (`neongammon_c.h`)
-
-Source builds expose a minimal versioned C-ABI facade in `bgbot_lib` declared by
-[`cpp/include/bgbot/neongammon_c.h`](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
-(implemented in `cpp/src/neongammon_c.cpp`) for direct C/Rust FFI:
-
-| Symbol | Kind | Purpose |
-|---|---|---|
-| `NEONGAMMON_C_ABI_VERSION` | macro (`1u`) | Compile-time C-ABI version constant |
-| `ng_status_t` | enum | `NG_OK` (0), `NG_ERR_NULL_ARG` (1), `NG_ERR_INVALID_ARG` (2), `NG_ERR_IO` (3), `NG_ERR_INTERNAL` (4) |
-| `ng_cube_owner_t` | enum | `NG_CUBE_CENTERED` (0), `NG_CUBE_PLAYER` (1), `NG_CUBE_OPPONENT` (2) |
-| `ng_engine_t` | opaque struct | Owned engine handle |
-| `ng_cube_info_t` | struct | `cube_value`, `owner`, `away1`, `away2`, `is_crawford`, `jacoby`, `beaver`, `max_cube_value`, `contact_x`, `contact_x_pip_slope` |
-| `ng_eval_result_t` | struct | `probs[5]`, `cubeless_equity`, `cubeful_equity` |
-| `ng_cube_decision_t` | struct | `equity_nd`, `equity_dt`, `equity_dt_unbeavered`, `equity_dp`, `optimal_equity`, `should_double`, `should_take`, `is_beaver` |
-| `neongammon_abi_version()` | function | Returns `NEONGAMMON_C_ABI_VERSION` at runtime |
-| `ng_status_string(status)` | function | Static NUL-terminated status description |
-| `ng_engine_create_pubeval(&out)` | function | Create a lightweight PubEval engine handle (no weight files) |
-| `ng_engine_create_nn(path, n_hidden, n_inputs, &out)` | function | Create a single-NN engine handle from a weights file (`n_hidden > 0`, `n_inputs > 0`) |
-| `ng_engine_destroy(engine)` | function | Destroy an engine handle (safe on `NULL`) |
-| `ng_eval_position(engine, board, cube, plies, &out)` | function | Evaluate a pre-roll 26-int board at `plies >= 1` |
-| `ng_cube_decision(engine, board, cube, plies, &out)` | function | Compute a cube decision for a pre-roll 26-int board at `plies >= 1` |
-
-**Input validation:** Any null required pointer returns `NG_ERR_NULL_ARG`. Invalid
-arguments return `NG_ERR_INVALID_ARG`, including:
-- **Board:** `board[0] < 0` or `board[25] < 0` (negative bar counts), more than 15
-  checkers for either side, or an all-zero board (0 checkers for both sides).
-- **Cube & match context:** `cube_value` not a power of 2 in `[1, 32768]`; `owner`
-  outside `0..2`; `away1`/`away2` neither both `0` (money) nor both in `1..25` (match);
-  `max_cube_value < 0`, or when `> 0`, not a power of 2 or `< cube_value`; `is_crawford != 0`
-  unless match play (`away1 > 0 && away2 > 0`), at least one side is 1-away
-  (`away1 == 1 || away2 == 1`), `cube_value == 1`, and `owner == NG_CUBE_CENTERED`;
-  non-finite (`NaN`/`±Inf`) `contact_x` or `contact_x_pip_slope`.
-- **Search depth / model args:** `plies < 1`; `n_hidden <= 0` or `n_inputs <= 0`.
-
-In match play, `jacoby` and `beaver` are automatically disabled regardless of the
-flags passed in `ng_cube_info_t`.
 
 
 ## Rollout Python Examples

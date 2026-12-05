@@ -74,7 +74,7 @@ private:
 };
 
 std::shared_ptr<MultiPlyStrategy> make_multipy(std::shared_ptr<Strategy> base, int n_plies,
-    int filter_max_moves, float filter_threshold, bool full_depth_opponent,
+    int filter_max_moves, float filter_threshold,
     bool parallel_evaluate, int parallel_threads);
 
 std::vector<ScoredMove> ranked_checker_moves_1ply(const CheckerPosition& pos,

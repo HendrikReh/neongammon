@@ -61,12 +61,11 @@ add_library(bgbot_lib STATIC
     ${BGBOT_CPU_ROOT}/src/match_equity.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_strategy.cpp
-    ${BGBOT_CPU_ROOT}/src/neongammon_c.cpp
 )
 target_include_directories(bgbot_lib PUBLIC ${BGBOT_CPU_ROOT}/include)
 target_compile_options(bgbot_lib PRIVATE ${BGBOT_OPT_FLAGS})
 if(NOT BGBOT_BUILD_PYTHON)
-    # Standalone C++ / C-ABI builds disable RTTI across bgbot_lib and its C++ consumers.
+    # Standalone C++ builds disable RTTI across bgbot_lib and its C++ consumers.
     target_compile_options(bgbot_lib PUBLIC -fno-rtti)
 else()
     # pybind11 requires RTTI typeinfo for the 6 TUs that own key virtual functions
@@ -89,7 +88,6 @@ else()
         ${BGBOT_CPU_ROOT}/src/cube_eval.cpp
         ${BGBOT_CPU_ROOT}/src/match_equity.cpp
         ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
-        ${BGBOT_CPU_ROOT}/src/neongammon_c.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-rtti"
     )
 endif()
@@ -111,15 +109,7 @@ if(APPLE AND BGBOT_TARGET_ARCH MATCHES "^(arm64|aarch64)$")
     if(BGBOT_USE_ACCELERATE)
         find_library(BGBOT_ACCELERATE_FRAMEWORK Accelerate REQUIRED)
         target_link_libraries(bgbot_lib PUBLIC ${BGBOT_ACCELERATE_FRAMEWORK})
-        target_compile_definitions(bgbot_lib PRIVATE BGBOT_USE_ACCELERATE=1)
-        # The new CBLAS interface needs macOS 13.3+ at runtime; with an older
-        # deployment target keep the classic one (it emits deprecation warnings).
-        if(NOT CMAKE_OSX_DEPLOYMENT_TARGET OR
-           CMAKE_OSX_DEPLOYMENT_TARGET VERSION_GREATER_EQUAL "13.3")
-            target_compile_definitions(bgbot_lib PRIVATE ACCELERATE_NEW_LAPACK)
-        else()
-            target_compile_options(bgbot_lib PRIVATE -Wno-deprecated-declarations)
-        endif()
+        target_compile_definitions(bgbot_lib PRIVATE BGBOT_USE_ACCELERATE=1 ACCELERATE_NEW_LAPACK)
         message(STATUS "bgbot: Accelerate batched NN evaluation ON")
     endif()
 endif()

@@ -118,21 +118,6 @@ void bind_core(py::module_& m) {
              py::arg("ranked_boards"), py::arg("ranked_errors"))
         .def("__len__", &ScenarioSet::size);
 
-    // --- BenchmarkScenario (kept for backward compat) ---
-    py::class_<BenchmarkScenario>(m, "BenchmarkScenario")
-        .def(py::init<>())
-        .def_readwrite("die1", &BenchmarkScenario::die1)
-        .def_readwrite("die2", &BenchmarkScenario::die2);
-
-    // Factory function to build a BenchmarkScenario from Python data
-    m.def("make_scenario", [](const std::vector<int>& start_board,
-                               int die1, int die2,
-                               const std::vector<std::vector<int>>& ranked_boards,
-                               const std::vector<double>& ranked_errors) {
-        return make_validated_scenario(
-            start_board, die1, die2, ranked_boards, ranked_errors);
-    }, "Create a BenchmarkScenario from Python data");
-
     // --- BenchmarkResult ---
     py::class_<BenchmarkResult>(m, "BenchmarkResult")
         .def(py::init<>())
@@ -142,35 +127,11 @@ void bind_core(py::module_& m) {
 
     // --- PubEval ---
     py::enum_<PubEval::WeightSource>(m, "PubEvalWeights")
-        .value("TESAURO", PubEval::WeightSource::TESAURO)
-        .value("LISTNET", PubEval::WeightSource::LISTNET);
+        .value("TESAURO", PubEval::WeightSource::TESAURO);
 
     py::class_<PubEval>(m, "PubEval")
         .def(py::init<PubEval::WeightSource>(),
              py::arg("weights") = PubEval::WeightSource::TESAURO);
-
-    // --- Benchmark scoring ---
-    m.def("score_benchmarks_pubeval", [](const ScenarioSet& ss,
-                                          PubEval::WeightSource weights,
-                                          int n_threads) {
-        PubEval strat(weights);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, ss.scenarios, n_threads);
-    }, "Score benchmark scenarios using PubEval strategy",
-       py::arg("scenarios"),
-       py::arg("weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
-
-    m.def("score_benchmarks_pubeval", [](const std::vector<BenchmarkScenario>& scenarios,
-                                          PubEval::WeightSource weights,
-                                          int n_threads) {
-        PubEval strat(weights);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, scenarios, n_threads);
-    }, "Score benchmark scenarios using PubEval strategy (list)",
-       py::arg("scenarios"),
-       py::arg("weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
 
     // --- Game simulation ---
     py::class_<GameStats>(m, "GameStats")
@@ -182,20 +143,6 @@ void bind_core(py::module_& m) {
         .def_readonly("p2_gammons", &GameStats::p2_gammons)
         .def_readonly("p2_backgammons", &GameStats::p2_backgammons)
         .def("avg_ppg", &GameStats::avg_ppg);
-
-    m.def("play_games_pubeval", [](int n_games, uint32_t seed,
-                                    PubEval::WeightSource w1,
-                                    PubEval::WeightSource w2,
-                                    int n_threads) {
-        PubEval strat1(w1);
-        PubEval strat2(w2);
-        py::gil_scoped_release release;
-        return play_games_parallel(strat1, strat2, n_games, seed, n_threads);
-    }, "Play games between two PubEval strategies",
-       py::arg("n_games"), py::arg("seed") = 42,
-       py::arg("weights1") = PubEval::WeightSource::TESAURO,
-       py::arg("weights2") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
 
     // --- NeuralNetwork ---
     py::class_<NeuralNetwork, std::shared_ptr<NeuralNetwork>>(m, "NeuralNetwork")
@@ -277,24 +224,9 @@ void bind_core(py::module_& m) {
        py::arg("n_inputs") = 196,
        py::arg("n_threads") = 0);
 
-    m.def("score_benchmarks_nn", [](const std::vector<BenchmarkScenario>& scenarios,
-                                     const std::string& weights_path,
-                                     int n_hidden,
-                                     int n_inputs,
-                                     int n_threads) {
-        NNStrategy strat(weights_path, n_hidden, n_inputs);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, scenarios, n_threads);
-    }, "Score benchmark scenarios using NN strategy (list)",
-       py::arg("scenarios"),
-       py::arg("weights_path"),
-       py::arg("n_hidden") = 120,
-       py::arg("n_inputs") = 196,
-       py::arg("n_threads") = 0);
-
     // The MLX trainer already has the two bias-augmented matrices on the host.
     m.def("_score_benchmarks_nn_arrays", [](
-        const py::object& scenarios,
+        const ScenarioSet& ss,
         const py::array_t<float, py::array::c_style | py::array::forcecast>& hidden,
         const py::array_t<float, py::array::c_style | py::array::forcecast>& output,
         int n_threads
@@ -314,127 +246,10 @@ void bind_core(py::module_& m) {
         std::copy_n(hidden.data(), hidden.size(), nn->hidden_weights().begin());
         std::copy_n(output.data(), output.size(), nn->output_weights().begin());
         NNStrategy strat(std::move(nn));
-        if (py::isinstance<ScenarioSet>(scenarios)) {
-            const auto& ss = scenarios.cast<const ScenarioSet&>();
-            py::gil_scoped_release release;
-            return score_benchmarks(strat, ss.scenarios, n_threads);
-        }
-        const auto legacy_scenarios = scenarios.cast<std::vector<BenchmarkScenario>>();
         py::gil_scoped_release release;
-        return score_benchmarks(strat, legacy_scenarios, n_threads);
+        return score_benchmarks(strat, ss.scenarios, n_threads);
     }, "Score benchmark scenarios directly from weight matrices",
        py::arg("scenarios"), py::arg("hidden"), py::arg("output"),
-       py::arg("n_threads") = 0);
-
-    // --- Benchmark scoring with MultiNNStrategy (2-NN: contact+race) ---
-    m.def("score_benchmarks_multi_nn", [](const ScenarioSet& ss,
-                                           const std::string& contact_weights,
-                                           const std::string& race_weights,
-                                           int n_hidden,
-                                           int n_threads) {
-        MultiNNStrategy strat(contact_weights, race_weights, n_hidden);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, ss.scenarios, n_threads);
-    }, "Score benchmarks using MultiNNStrategy (contact+race)",
-       py::arg("scenarios"),
-       py::arg("contact_weights"),
-       py::arg("race_weights"),
-       py::arg("n_hidden") = 120,
-       py::arg("n_threads") = 0);
-
-    // --- Benchmark scoring with MultiNNStrategy (3-NN: contact+crashed+race, separate hidden sizes) ---
-    m.def("score_benchmarks_3nn", [](const ScenarioSet& ss,
-                                      const std::string& contact_weights,
-                                      const std::string& crashed_weights,
-                                      const std::string& race_weights,
-                                      int n_hidden_contact,
-                                      int n_hidden_crashed,
-                                      int n_hidden_race,
-                                      int n_threads) {
-        MultiNNStrategy strat(contact_weights, crashed_weights, race_weights,
-                              n_hidden_contact, n_hidden_crashed, n_hidden_race);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, ss.scenarios, n_threads);
-    }, "Score benchmarks using 3-NN MultiNNStrategy (separate hidden sizes)",
-       py::arg("scenarios"),
-       py::arg("contact_weights"),
-       py::arg("crashed_weights"),
-       py::arg("race_weights"),
-       py::arg("n_hidden_contact") = 120,
-       py::arg("n_hidden_crashed") = 120,
-       py::arg("n_hidden_race") = 80,
-       py::arg("n_threads") = 0);
-
-    // --- NN vs PubEval game simulation (parallelized) ---
-    m.def("play_games_nn_vs_pubeval", [](const std::string& weights_path,
-                                          int n_hidden,
-                                          int n_games,
-                                          uint32_t seed,
-                                          PubEval::WeightSource pe_weights,
-                                          int n_threads) {
-        auto nn_ptr = std::make_shared<NeuralNetwork>(n_hidden);
-        if (!nn_ptr->load_weights(weights_path)) {
-            throw std::runtime_error("Failed to load weights: " + weights_path);
-        }
-        NNStrategy nn_strat(nn_ptr);
-        PubEval pe_strat(pe_weights);
-        py::gil_scoped_release release;
-        return play_games_parallel(nn_strat, pe_strat, n_games, seed, n_threads);
-    }, "Play games: NN (p1) vs PubEval (p2)",
-       py::arg("weights_path"),
-       py::arg("n_hidden") = 120,
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("pe_weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
-
-    // --- MultiNN vs PubEval (2-NN) ---
-    m.def("play_games_multi_nn_vs_pubeval", [](const std::string& contact_weights,
-                                                const std::string& race_weights,
-                                                int n_hidden,
-                                                int n_games,
-                                                uint32_t seed,
-                                                PubEval::WeightSource pe_weights,
-                                                int n_threads) {
-        MultiNNStrategy nn_strat(contact_weights, race_weights, n_hidden);
-        PubEval pe_strat(pe_weights);
-        py::gil_scoped_release release;
-        return play_games_parallel(nn_strat, pe_strat, n_games, seed, n_threads);
-    }, "Play games: MultiNN (p1) vs PubEval (p2)",
-       py::arg("contact_weights"),
-       py::arg("race_weights"),
-       py::arg("n_hidden") = 120,
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("pe_weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
-
-    // --- 3-NN vs PubEval (separate hidden sizes) ---
-    m.def("play_games_3nn_vs_pubeval", [](const std::string& contact_weights,
-                                           const std::string& crashed_weights,
-                                           const std::string& race_weights,
-                                           int n_hidden_contact,
-                                           int n_hidden_crashed,
-                                           int n_hidden_race,
-                                           int n_games,
-                                           uint32_t seed,
-                                           PubEval::WeightSource pe_weights,
-                                           int n_threads) {
-        MultiNNStrategy nn_strat(contact_weights, crashed_weights, race_weights,
-                                 n_hidden_contact, n_hidden_crashed, n_hidden_race);
-        PubEval pe_strat(pe_weights);
-        py::gil_scoped_release release;
-        return play_games_parallel(nn_strat, pe_strat, n_games, seed, n_threads);
-    }, "Play games: 3-NN (p1) vs PubEval (p2), separate hidden sizes",
-       py::arg("contact_weights"),
-       py::arg("crashed_weights"),
-       py::arg("race_weights"),
-       py::arg("n_hidden_contact") = 120,
-       py::arg("n_hidden_crashed") = 120,
-       py::arg("n_hidden_race") = 80,
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("pe_weights") = PubEval::WeightSource::TESAURO,
        py::arg("n_threads") = 0);
 
     // --- Strategy base class (for polymorphic dispatch in unified bindings) ---
@@ -468,106 +283,6 @@ void bind_core(py::module_& m) {
             return evaluate_board_dict(self, board, pre_move_board);
         }, "Evaluate board at 1-ply (raw NN), returns probs and equity",
            py::arg("board"), py::arg("pre_move_board"));
-
-    // --- Benchmark scoring with GamePlanStrategy (5-NN) ---
-    m.def("score_benchmarks_5nn", [](const ScenarioSet& ss,
-                                      const std::string& purerace_w,
-                                      const std::string& racing_w,
-                                      const std::string& attacking_w,
-                                      const std::string& priming_w,
-                                      const std::string& anchoring_w,
-                                      int n_h_purerace,
-                                      int n_h_racing,
-                                      int n_h_attacking,
-                                      int n_h_priming,
-                                      int n_h_anchoring,
-                                      int n_threads) {
-        GamePlanStrategy strat(purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-                               n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, ss.scenarios, n_threads);
-    }, "Score benchmarks using 5-NN GamePlanStrategy",
-       py::arg("scenarios"),
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 80,
-       py::arg("n_hidden_racing") = 120,
-       py::arg("n_hidden_attacking") = 120,
-       py::arg("n_hidden_priming") = 120,
-       py::arg("n_hidden_anchoring") = 120,
-       py::arg("n_threads") = 0);
-
-    // --- 5-NN vs PubEval ---
-    m.def("play_games_5nn_vs_pubeval", [](const std::string& purerace_w,
-                                           const std::string& racing_w,
-                                           const std::string& attacking_w,
-                                           const std::string& priming_w,
-                                           const std::string& anchoring_w,
-                                           int n_h_purerace,
-                                           int n_h_racing,
-                                           int n_h_attacking,
-                                           int n_h_priming,
-                                           int n_h_anchoring,
-                                           int n_games,
-                                           uint32_t seed,
-                                           PubEval::WeightSource pe_weights,
-                                           int n_threads) {
-        GamePlanStrategy nn_strat(purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-                                  n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        PubEval pe_strat(pe_weights);
-        py::gil_scoped_release release;
-        return play_games_parallel(nn_strat, pe_strat, n_games, seed, n_threads);
-    }, "Play games: 5-NN GamePlan (p1) vs PubEval (p2)",
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 80,
-       py::arg("n_hidden_racing") = 120,
-       py::arg("n_hidden_attacking") = 120,
-       py::arg("n_hidden_priming") = 120,
-       py::arg("n_hidden_anchoring") = 120,
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("pe_weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
-
-    // 5-NN self-play (same strategy vs itself)
-    m.def("play_games_5nn_vs_self", [](const std::string& purerace_w,
-                                       const std::string& racing_w,
-                                       const std::string& attacking_w,
-                                       const std::string& priming_w,
-                                       const std::string& anchoring_w,
-                                       int n_h_purerace,
-                                       int n_h_racing,
-                                       int n_h_attacking,
-                                       int n_h_priming,
-                                       int n_h_anchoring,
-                                       int n_games,
-                                       uint32_t seed,
-                                       int n_threads) {
-        GamePlanStrategy strat(purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-                               n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        py::gil_scoped_release release;
-        return play_games_parallel(strat, strat, n_games, seed, n_threads);
-    }, "Play games: 5-NN GamePlan vs itself (self-play outcome distribution)",
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 80,
-       py::arg("n_hidden_racing") = 120,
-       py::arg("n_hidden_attacking") = 120,
-       py::arg("n_hidden_priming") = 120,
-       py::arg("n_hidden_anchoring") = 120,
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("n_threads") = 0);
 
     // --- Encoding utilities for testing/validation ---
     m.def("is_race", [](const std::vector<int>& board) {
@@ -872,17 +587,6 @@ void bind_core(py::module_& m) {
         .def("parallel_threads", &MultiPlyStrategy::parallel_threads)
         .def("effective_parallel_threads", &MultiPlyStrategy::effective_parallel_threads)
         .def("clear_cache", &MultiPlyStrategy::clear_cache)
-        .def("cache_size", &MultiPlyStrategy::cache_size)
-        .def("cache_hits", &MultiPlyStrategy::cache_hits)
-        .def("cache_misses", &MultiPlyStrategy::cache_misses)
-        .def("set_prefilter_params", &MultiPlyStrategy::set_prefilter_params,
-             py::arg("threshold"), py::arg("keep"),
-             "PubEval pre-filter of the opponent's replies inside N-ply: when a reply "
-             "list is longer than `threshold`, PubEval keeps the best `keep` before the "
-             "NN sees them. A huge threshold disables the pre-filter.")
-        .def("set_cache_enabled", &MultiPlyStrategy::set_cache_enabled,
-             py::arg("enabled") = true)
-        .def("cache_enabled", &MultiPlyStrategy::cache_enabled)
         .def("best_move_index", [](MultiPlyStrategy& self,
                                     const py::list& candidates_list,
                                     const std::vector<int>& pre_move_board) {
@@ -944,128 +648,6 @@ void bind_core(py::module_& m) {
     m.attr("MOVE_FILTER_LARGE")  = MoveFilters::LARGE;
     m.attr("MOVE_FILTER_HUGE")   = MoveFilters::HUGE_;
 
-    // Create N-ply strategy wrapping a 5-NN GamePlanStrategy
-    m.def("create_multipy_5nn", [](const std::string& purerace_w,
-                                    const std::string& racing_w,
-                                    const std::string& attacking_w,
-                                    const std::string& priming_w,
-                                    const std::string& anchoring_w,
-                                    int n_h_purerace,
-                                    int n_h_racing,
-                                    int n_h_attacking,
-                                    int n_h_priming,
-                                    int n_h_anchoring,
-                                    int n_plies,
-                                    int filter_max_moves,
-                                    float filter_threshold,
-                                    bool full_depth_opponent,
-                                    bool parallel_evaluate,
-                                    int parallel_threads) {
-        auto base = std::make_shared<GamePlanStrategy>(
-            purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-            n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        return make_multipy(std::move(base), n_plies, filter_max_moves,
-                            filter_threshold, full_depth_opponent,
-                            parallel_evaluate, parallel_threads);
-    }, "Create N-ply strategy wrapping 5-NN GamePlanStrategy",
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 120,
-       py::arg("n_hidden_racing") = 250,
-       py::arg("n_hidden_attacking") = 250,
-       py::arg("n_hidden_priming") = 250,
-       py::arg("n_hidden_anchoring") = 250,
-       py::arg("n_plies") = 2,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
-       py::arg("parallel_evaluate") = false,
-       py::arg("parallel_threads") = 0);
-
-    // Create hybrid N-ply strategy with separate filter and leaf 5-NN strategies.
-    // The filter strategy (small/fast) is used for 1-ply filtering and opponent
-    // move selection. The leaf strategy (large/accurate) is used for leaf evaluations.
-    m.def("create_multipy_hybrid_5nn", [](
-            // Leaf (accurate) strategy weights
-            const std::string& purerace_w,
-            const std::string& racing_w,
-            const std::string& attacking_w,
-            const std::string& priming_w,
-            const std::string& anchoring_w,
-            int n_h_purerace, int n_h_racing, int n_h_attacking,
-            int n_h_priming, int n_h_anchoring,
-            // Filter (fast) strategy weights
-            const std::string& filter_purerace_w,
-            const std::string& filter_racing_w,
-            const std::string& filter_attacking_w,
-            const std::string& filter_priming_w,
-            const std::string& filter_anchoring_w,
-            int filter_n_h_purerace, int filter_n_h_racing, int filter_n_h_attacking,
-            int filter_n_h_priming, int filter_n_h_anchoring,
-            // Multi-ply config
-            int n_plies, int filter_max_moves, float filter_threshold,
-            bool full_depth_opponent, bool parallel_evaluate, int parallel_threads) {
-        auto leaf = std::make_shared<GamePlanStrategy>(
-            purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-            n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        auto filter = std::make_shared<GamePlanStrategy>(
-            filter_purerace_w, filter_racing_w, filter_attacking_w,
-            filter_priming_w, filter_anchoring_w,
-            filter_n_h_purerace, filter_n_h_racing, filter_n_h_attacking,
-            filter_n_h_priming, filter_n_h_anchoring);
-        MoveFilter mf{filter_max_moves, filter_threshold};
-        auto strat = std::make_shared<MultiPlyStrategy>(
-            leaf, filter, n_plies, mf, full_depth_opponent,
-            parallel_evaluate, parallel_threads);
-        static auto pubeval = std::make_shared<PubEval>();
-        strat->set_move_prefilter(pubeval);
-        return strat;
-    }, "Create hybrid N-ply strategy with separate filter and leaf 5-NN strategies",
-       py::arg("purerace_weights"), py::arg("racing_weights"),
-       py::arg("attacking_weights"), py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 200, py::arg("n_hidden_racing") = 400,
-       py::arg("n_hidden_attacking") = 400, py::arg("n_hidden_priming") = 400,
-       py::arg("n_hidden_anchoring") = 400,
-       py::arg("filter_purerace_weights"), py::arg("filter_racing_weights"),
-       py::arg("filter_attacking_weights"), py::arg("filter_priming_weights"),
-       py::arg("filter_anchoring_weights"),
-       py::arg("filter_n_hidden_purerace") = 100, py::arg("filter_n_hidden_racing") = 200,
-       py::arg("filter_n_hidden_attacking") = 200, py::arg("filter_n_hidden_priming") = 200,
-       py::arg("filter_n_hidden_anchoring") = 200,
-       py::arg("n_plies") = 2, py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f, py::arg("full_depth_opponent") = false,
-       py::arg("parallel_evaluate") = false, py::arg("parallel_threads") = 0);
-
-    // Create N-ply strategy wrapping a single NNStrategy
-    m.def("create_multipy_nn", [](const std::string& weights_path,
-                                   int n_hidden,
-                                   int n_inputs,
-                                   int n_plies,
-                                   int filter_max_moves,
-                                   float filter_threshold,
-                                   bool full_depth_opponent,
-                                   bool parallel_evaluate,
-                                   int parallel_threads) {
-        auto base = std::make_shared<NNStrategy>(weights_path, n_hidden, n_inputs);
-        MoveFilter filter{filter_max_moves, filter_threshold};
-        return std::make_shared<MultiPlyStrategy>(
-            base, n_plies, filter, full_depth_opponent,
-            parallel_evaluate, parallel_threads);
-    }, "Create N-ply strategy wrapping a single NNStrategy",
-       py::arg("weights_path"),
-       py::arg("n_hidden") = 120,
-       py::arg("n_inputs") = 196,
-       py::arg("n_plies") = 2,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
-       py::arg("parallel_evaluate") = false,
-       py::arg("parallel_threads") = 0);
-
     // Benchmark scoring with MultiPlyStrategy
     m.def("score_benchmarks_multipy", [](const ScenarioSet& ss,
                                           std::shared_ptr<MultiPlyStrategy> strat,
@@ -1079,153 +661,25 @@ void bind_core(py::module_& m) {
        py::arg("strategy"),
        py::arg("n_threads") = 0);
 
-    // Multi-ply vs PubEval game simulation
-    m.def("play_games_multipy_vs_pubeval", [](std::shared_ptr<MultiPlyStrategy> strat,
-                                               int n_games,
-                                               uint32_t seed,
-                                               PubEval::WeightSource pe_weights,
-                                               int n_threads) {
-        require_non_null(strat, "strategy");
-        strat->clear_cache();
-        PubEval pe_strat(pe_weights);
-        py::gil_scoped_release release;
-        return play_games_parallel(*strat, pe_strat, n_games, seed, n_threads);
-    }, "Play games: multi-ply strategy (p1) vs PubEval (p2)",
-       py::arg("strategy"),
-       py::arg("n_games") = 1000,
-       py::arg("seed") = 42,
-       py::arg("pe_weights") = PubEval::WeightSource::TESAURO,
-       py::arg("n_threads") = 0);
-
     // ======================== Per-scenario benchmark scoring ========================
 
-    m.def("score_benchmarks_per_scenario_5nn", [](const ScenarioSet& ss,
-                                                   const std::string& purerace_w,
-                                                   const std::string& racing_w,
-                                                   const std::string& attacking_w,
-                                                   const std::string& priming_w,
-                                                   const std::string& anchoring_w,
-                                                   int n_h_purerace,
-                                                   int n_h_racing,
-                                                   int n_h_attacking,
-                                                   int n_h_priming,
-                                                   int n_h_anchoring,
-                                                   int n_threads) {
-        GamePlanStrategy strat(purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-                               n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
+    m.def("score_benchmarks_per_scenario", [](const ScenarioSet& ss,
+                                              std::shared_ptr<Strategy> strategy,
+                                              int n_threads) {
+        require_non_null(strategy, "strategy");
         const int n = static_cast<int>(ss.scenarios.size());
         std::vector<double> errors(n);
         {
             py::gil_scoped_release release;
-            score_benchmarks_per_scenario(strat, ss.scenarios, errors.data(), n_threads);
+            score_benchmarks_per_scenario(*strategy, ss.scenarios, errors.data(), n_threads);
         }
         return errors;
-    }, "Score benchmarks per-scenario using 5-NN, returns list of errors",
+    }, "Score benchmarks per-scenario using any Strategy, returns list of errors",
        py::arg("scenarios"),
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 120,
-       py::arg("n_hidden_racing") = 250,
-       py::arg("n_hidden_attacking") = 250,
-       py::arg("n_hidden_priming") = 250,
-       py::arg("n_hidden_anchoring") = 250,
+       py::arg("strategy"),
        py::arg("n_threads") = 0);
 
     // ======================== Benchmark PR scoring ========================
-
-    // Score a 1-ply strategy against benchmark PR data.
-    // decisions: list of dicts with 'board', 'dice', 'candidates', 'rollout_equities'
-    // Returns a dict with overall PR, per-plan PR, per-plan counts, etc.
-    m.def("score_benchmark_pr_1ply", [](py::list decisions_py,
-                                         const std::string& purerace_w,
-                                         const std::string& racing_w,
-                                         const std::string& attacking_w,
-                                         const std::string& priming_w,
-                                         const std::string& anchoring_w,
-                                         int n_h_purerace,
-                                         int n_h_racing,
-                                         int n_h_attacking,
-                                         int n_h_priming,
-                                         int n_h_anchoring,
-                                         int n_threads) {
-        std::vector<PRDecision> decisions = pr_decisions_from_py(decisions_py);
-
-        GamePlanStrategy strat(purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-                               n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        MoveFilter filter{5, 0.08f};  // TINY (unused for 1-ply but needed by signature)
-        PRResult result;
-        {
-            py::gil_scoped_release release;
-            result = score_benchmark_pr(strat, nullptr, decisions, filter, n_threads);
-        }
-
-        return pr_result_to_py(result);
-    }, "Score 1-ply strategy against benchmark PR data (parallel)",
-       py::arg("decisions"),
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 200,
-       py::arg("n_hidden_racing") = 400,
-       py::arg("n_hidden_attacking") = 400,
-       py::arg("n_hidden_priming") = 400,
-       py::arg("n_hidden_anchoring") = 400,
-       py::arg("n_threads") = 0);
-
-    // Score an N-ply strategy against benchmark PR data.
-    // Uses 1-ply pre-filter + full-depth scoring on survivors.
-    m.def("score_benchmark_pr_nply", [](py::list decisions_py,
-                                         const std::string& purerace_w,
-                                         const std::string& racing_w,
-                                         const std::string& attacking_w,
-                                         const std::string& priming_w,
-                                         const std::string& anchoring_w,
-                                         int n_h_purerace,
-                                         int n_h_racing,
-                                         int n_h_attacking,
-                                         int n_h_priming,
-                                         int n_h_anchoring,
-                                         int n_plies,
-                                         int filter_max_moves,
-                                         float filter_threshold,
-                                         int n_threads) {
-        std::vector<PRDecision> decisions = pr_decisions_from_py(decisions_py);
-
-        auto base = std::make_shared<GamePlanStrategy>(
-            purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-            n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        MoveFilter filter{filter_max_moves, filter_threshold};
-        MultiPlyStrategy strat(base, n_plies, filter);
-        strat.clear_cache();
-
-        PRResult result;
-        {
-            py::gil_scoped_release release;
-            result = score_benchmark_pr(strat, base.get(), decisions, filter, n_threads);
-        }
-
-        return pr_result_to_py(result);
-    }, "Score N-ply strategy against benchmark PR data (parallel)",
-       py::arg("decisions"),
-       py::arg("purerace_weights"),
-       py::arg("racing_weights"),
-       py::arg("attacking_weights"),
-       py::arg("priming_weights"),
-       py::arg("anchoring_weights"),
-       py::arg("n_hidden_purerace") = 200,
-       py::arg("n_hidden_racing") = 400,
-       py::arg("n_hidden_attacking") = 400,
-       py::arg("n_hidden_priming") = 400,
-       py::arg("n_hidden_anchoring") = 400,
-       py::arg("n_plies") = 2,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("n_threads") = 0);
 
     // Score any Strategy object (create_strategy / create_multipy, so every
     // registered model type) against benchmark PR data. For N-ply, pass the
@@ -1347,58 +801,6 @@ void bind_core(py::module_& m) {
         }, "Evaluate board at 1-ply (raw NN), returns probs and equity",
            py::arg("board"), py::arg("pre_move_board"));
 
-    // --- Pair strategy scoring ---
-    m.def("score_benchmarks_pair", [](const ScenarioSet& ss,
-                                      const std::vector<std::string>& weight_paths,
-                                      const std::vector<int>& hidden_sizes,
-                                      int n_threads) {
-        GamePlanPairStrategy strat(weight_paths, hidden_sizes);
-        py::gil_scoped_release release;
-        return score_benchmarks(strat, ss.scenarios, n_threads);
-    }, "Score benchmarks using 17-NN GamePlanPairStrategy",
-       py::arg("scenarios"),
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
-       py::arg("n_threads") = 0);
-
-    m.def("score_benchmarks_per_scenario_pair", [](const ScenarioSet& ss,
-                                                   const std::vector<std::string>& weight_paths,
-                                                   const std::vector<int>& hidden_sizes,
-                                                   int n_threads) {
-        GamePlanPairStrategy strat(weight_paths, hidden_sizes);
-        const int n = static_cast<int>(ss.scenarios.size());
-        std::vector<double> errors(n);
-        {
-            py::gil_scoped_release release;
-            score_benchmarks_per_scenario(strat, ss.scenarios, errors.data(), n_threads);
-        }
-        return errors;
-    }, "Score benchmarks per-scenario using 17-NN Pair strategy, returns list of errors",
-       py::arg("scenarios"),
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
-       py::arg("n_threads") = 0);
-
-    // --- Pair strategy multipy creation ---
-    m.def("create_multipy_pair", [](const std::vector<std::string>& weight_paths,
-                                     const std::vector<int>& hidden_sizes,
-                                     int n_plies,
-                                     int filter_max_moves, float filter_threshold,
-                                     bool full_depth_opponent,
-                                     bool parallel_evaluate, int parallel_threads) {
-        auto base = std::make_shared<GamePlanPairStrategy>(weight_paths, hidden_sizes);
-        return make_multipy(std::move(base), n_plies, filter_max_moves, filter_threshold,
-                            full_depth_opponent, parallel_evaluate, parallel_threads);
-    }, "Create MultiPlyStrategy from 17-NN Pair base strategy",
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
-       py::arg("n_plies") = 2,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
-       py::arg("parallel_evaluate") = false,
-       py::arg("parallel_threads") = 0);
-
     // --- Pair classification batch ---
     m.def("classify_game_plan_pairs_batch", [](CArray<int32_t> boards_np) {
         auto info = boards_np.request();
@@ -1484,26 +886,6 @@ void bind_core(py::module_& m) {
 
     m.attr("RoutedStrategy") = m.attr("BackgameAwarePairStrategy");
 
-    // --- Stage 9 multipy creation ---
-    m.def("create_multipy_stage9", [](const std::vector<std::string>& weight_paths,
-                                       const std::vector<int>& hidden_sizes,
-                                       int n_plies,
-                                       int filter_max_moves, float filter_threshold,
-                                       bool full_depth_opponent,
-                                       bool parallel_evaluate, int parallel_threads) {
-        auto base = std::make_shared<BackgameAwarePairStrategy>(weight_paths, hidden_sizes);
-        return make_multipy(std::move(base), n_plies, filter_max_moves, filter_threshold,
-                            full_depth_opponent, parallel_evaluate, parallel_threads);
-    }, "Create MultiPlyStrategy from 19-NN Backgame-Aware Pair base strategy",
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
-       py::arg("n_plies") = 2,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
-       py::arg("parallel_evaluate") = false,
-       py::arg("parallel_threads") = 0);
-
     m.def("create_strategy", [](const std::string& strategy_type,
                                  const std::vector<std::string>& weight_paths,
                                  const std::vector<int>& hidden_sizes,
@@ -1527,12 +909,11 @@ void bind_core(py::module_& m) {
                                               const std::vector<int>& hidden_sizes,
                                               int n_plies,
                                               int filter_max_moves, float filter_threshold,
-                                              bool full_depth_opponent,
                                               bool parallel_evaluate, int parallel_threads) {
         py::gil_scoped_release release;
         return make_multipy(
             make_strategy_from_type(strategy_type, weight_paths, hidden_sizes),
-            n_plies, filter_max_moves, filter_threshold, full_depth_opponent,
+            n_plies, filter_max_moves, filter_threshold,
             parallel_evaluate, parallel_threads);
     }, "Create MultiPlyStrategy from any base strategy type",
        py::arg("strategy_type"),
@@ -1541,18 +922,16 @@ void bind_core(py::module_& m) {
        py::arg("n_plies") = 2,
        py::arg("filter_max_moves") = 5,
        py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
        py::arg("parallel_evaluate") = false,
        py::arg("parallel_threads") = 0);
 
     m.def("create_multipy_from_base", [](std::shared_ptr<Strategy> base,
                                           int n_plies,
                                           int filter_max_moves, float filter_threshold,
-                                          bool full_depth_opponent,
                                           bool parallel_evaluate, int parallel_threads) {
         require_non_null(base, "base");
         return make_multipy(std::move(base), n_plies, filter_max_moves,
-                            filter_threshold, full_depth_opponent,
+                            filter_threshold,
                             parallel_evaluate, parallel_threads);
     }, "Create MultiPlyStrategy around an already loaded base strategy (e.g.\n"
        "from create_strategy), so no weights are loaded again. The result is\n"
@@ -1561,7 +940,6 @@ void bind_core(py::module_& m) {
        py::arg("n_plies") = 2,
        py::arg("filter_max_moves") = 5,
        py::arg("filter_threshold") = 0.08f,
-       py::arg("full_depth_opponent") = false,
        py::arg("parallel_evaluate") = false,
        py::arg("parallel_threads") = 0);
 }

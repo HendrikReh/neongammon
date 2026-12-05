@@ -10,7 +10,7 @@ The Cubeful Benchmark PR measures both:
 
 Game simulation:
 - Both players use Stage 5 0-ply strategy for checker play
-- Cube decisions use 0-ply Janowski (evaluate_cube_decision)
+- Cube decisions use 1-ply Janowski (evaluate_cube_decision_unified)
 - First move: both roll one die, higher die goes first with that roll
 - Every subsequent turn: player considers doubling before rolling
 
@@ -221,9 +221,10 @@ def simulate_game(strategy, wt, rng, max_turns=300):
                 else:
                     owner_enum = bgbot_cpp.CubeOwner.OPPONENT
 
-                cube_result = bgbot_cpp.evaluate_cube_decision(
+                cube_result = bgbot_cpp.evaluate_cube_decision_unified(
                     board, cube_value, owner_enum,
-                    *wt, NH_PR, NH_RC, NH_AT, NH_PM, NH_AN)
+                    "5nn", list(wt), [NH_PR, NH_RC, NH_AT, NH_PM, NH_AN],
+                    strategy=strategy)
 
                 equity_nd = cube_result['equity_nd']
                 equity_dt = cube_result['equity_dt']

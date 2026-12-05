@@ -584,7 +584,7 @@ int main(int argc, char* argv[]) {
         } else if (level != "1ply") {
             const int n_plies = level[0] - '0';
             ctx.nply = std::make_shared<MultiPlyStrategy>(
-                ctx.base, n_plies, MoveFilters::TINY, false, true, N_THREADS);
+                ctx.base, n_plies, MoveFilters::TINY, true, N_THREADS);
             if (ctx.bearoff_db) {
                 ctx.nply->set_bearoff_db(ctx.bearoff_db.get());
             }

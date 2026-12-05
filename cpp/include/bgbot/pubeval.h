@@ -11,7 +11,7 @@ namespace bgbot {
 // Uses 122 inputs and separate weight vectors for race and contact positions.
 class PubEval : public Strategy {
 public:
-    enum class WeightSource { TESAURO, LISTNET };
+    enum class WeightSource { TESAURO };
 
     explicit PubEval(WeightSource src = WeightSource::TESAURO);
 

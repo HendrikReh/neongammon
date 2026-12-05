@@ -181,37 +181,21 @@ class TestGnubgVsStage4(unittest.TestCase):
                 "GNUbg benchmark files not present (gitignored): "
                 + ", ".join(os.path.relpath(f, project_dir) for f in missing))
 
-        cls.NH = {'purerace': 120, 'racing': 250, 'attacking': 250,
-                  'priming': 250, 'anchoring': 250}
+        from neongammon.weights import default_weights
 
-        # Load Stage 4 weights (fall back to Stage 3 .best files)
-        cls.weights = {}
-        for t in ['purerace', 'racing', 'attacking', 'priming', 'anchoring']:
-            for prefix in ['sl_s4_', 'sl_']:
-                path = os.path.join(MODELS_DIR, f'{prefix}{t}.weights.best')
-                if os.path.exists(path):
-                    cls.weights[t] = path
-                    break
-            else:
-                raise FileNotFoundError(f"No weights found for {t}")
+        w = default_weights()
+        base = bgbot_cpp.create_strategy(
+            w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
 
         # Load contact + crashed benchmarks
         print("Loading benchmarks...")
         scenarios_contact = load_benchmark_file(contact_file)
         scenarios_crashed = load_benchmark_file(crashed_file)
 
-        # Score at 0-ply to find worst positions
-        print("Scoring at 0-ply to find top-100 worst...")
-        w = cls.weights
-        nh = cls.NH
-        errors_contact = bgbot_cpp.score_benchmarks_per_scenario_5nn(
-            scenarios_contact,
-            w['purerace'], w['racing'], w['attacking'], w['priming'], w['anchoring'],
-            nh['purerace'], nh['racing'], nh['attacking'], nh['priming'], nh['anchoring'])
-        errors_crashed = bgbot_cpp.score_benchmarks_per_scenario_5nn(
-            scenarios_crashed,
-            w['purerace'], w['racing'], w['attacking'], w['priming'], w['anchoring'],
-            nh['purerace'], nh['racing'], nh['attacking'], nh['priming'], nh['anchoring'])
+        # Score at 1-ply to find worst positions
+        print("Scoring at 1-ply to find top-100 worst...")
+        errors_contact = bgbot_cpp.score_benchmarks_per_scenario(scenarios_contact, base)
+        errors_crashed = bgbot_cpp.score_benchmarks_per_scenario(scenarios_crashed, base)
 
         # Combine and sort to find top 100
         all_errors = []
@@ -269,11 +253,8 @@ class TestGnubgVsStage4(unittest.TestCase):
 
         print(f"  Found {len(cls.test_positions)} test positions")
 
-        # Create Stage 4 2-ply strategy
-        cls.multipy_2 = bgbot_cpp.create_multipy_5nn(
-            w['purerace'], w['racing'], w['attacking'], w['priming'], w['anchoring'],
-            nh['purerace'], nh['racing'], nh['attacking'], nh['priming'], nh['anchoring'],
-            n_plies=2)
+        # Create 2-ply strategy from shared base
+        cls.multipy_2 = bgbot_cpp.create_multipy_from_base(base, n_plies=2)
 
     def test_top100_comparison(self):
         """Compare gnubg 2-ply vs Stage 4 2-ply on top-100 positions.

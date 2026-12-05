@@ -86,7 +86,7 @@ int main(int argc, char* argv[]) {
     printf("Computing 4-ply cubeless probabilities...\n");
     Board flipped = flip(board);
     auto base_strat = std::make_shared<GamePlanStrategy>(pr, rc, at, pm, an, 200, 400, 400, 400, 400);
-    MultiPlyStrategy multipy(base_strat, 4, MoveFilters::TINY, false, true, n_threads);
+    MultiPlyStrategy multipy(base_strat, 4, MoveFilters::TINY, true, n_threads);
     auto post_probs = multipy.evaluate_probs(flipped, flipped);
     multipy.clear_cache();
     auto cubeless_probs = invert_probs(post_probs);

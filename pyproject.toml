@@ -136,7 +136,6 @@ python -I -m pytest -q -rs \
   --ignore=tests/test_backgame_category.py \
   --ignore=tests/test_batch_eval_null_and_bearoff.py \
   --ignore=tests/test_difficulty_calibration.py \
-  --ignore=tests/test_legacy_pos_cache.py \
   --ignore=tests/test_modal_rollout.py \
   --ignore=tests/test_xg_batch.py \
   --ignore=tests/test_xg_h2h.py \

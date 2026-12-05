@@ -9,7 +9,6 @@
 #include "bgbot/encoding.h"
 #include "bgbot/moves.h"
 #include "bgbot/multipy.h"
-#include "bgbot/neongammon_c.h"
 #include "bgbot/neural_net.h"
 #include "bgbot/pubeval.h"
 #include "bgbot/rollout.h"
@@ -139,7 +138,6 @@ void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path
 
     const std::array<float, NUM_OUTPUTS> mock_probs{0.25f, 0.0f, 0.0f, 0.0f, 0.0f};
     auto base = std::make_shared<ConstantStrategy>(mock_probs);
-    auto filter = std::make_shared<ConstantStrategy>(mock_probs);
 
     // Bearoff post-move board (both sides inside home board, non-terminal).
     Board bearoff{};
@@ -159,44 +157,40 @@ void test_multipy_set_bearoff_db_detach_and_swap(const std::string& bearoff_path
     near_bearoff[24] = -2;
     near_bearoff[17] = -1;  // one opponent checker outside home board
 
-    for (bool hybrid : {false, true}) {
-        auto mp = hybrid
-            ? std::make_shared<MultiPlyStrategy>(base, filter, 2, MoveFilters::TINY, false, false, 1)
-            : std::make_shared<MultiPlyStrategy>(base, 2, MoveFilters::TINY, false, false, 1);
-        mp->clear_cache();
+    auto mp = std::make_shared<MultiPlyStrategy>(base, 2, MoveFilters::TINY, false, 1);
+    mp->clear_cache();
 
-        const auto plain_bearoff = mp->evaluate_probs(bearoff, bearoff);
-        const auto plain_near = mp->evaluate_probs(near_bearoff, near_bearoff);
-        require(std::abs(plain_bearoff[0] - exact[0]) > 0.05f,
-                "initial bearoff eval must use base strategy instead of bearoff DB");
+    const auto plain_bearoff = mp->evaluate_probs(bearoff, bearoff);
+    const auto plain_near = mp->evaluate_probs(near_bearoff, near_bearoff);
+    require(std::abs(plain_bearoff[0] - exact[0]) > 0.05f,
+            "initial bearoff eval must use base strategy instead of bearoff DB");
 
-        // Attach loaded DB -> exact bearoff probs.
-        mp->set_bearoff_db(db_loaded.get());
-        const auto with_db_bearoff = mp->evaluate_probs(bearoff, bearoff);
-        const auto with_db_near = mp->evaluate_probs(near_bearoff, near_bearoff);
-        require(std::abs(with_db_bearoff[0] - exact[0]) < 1e-5f,
-                "attached DB must evaluate exact bearoff probs");
-        require(std::abs(with_db_near[0] - plain_near[0]) > 0.05f,
-                "attached DB must affect leaves without explicit clear_cache()");
+    // Attach loaded DB -> exact bearoff probs.
+    mp->set_bearoff_db(db_loaded.get());
+    const auto with_db_bearoff = mp->evaluate_probs(bearoff, bearoff);
+    const auto with_db_near = mp->evaluate_probs(near_bearoff, near_bearoff);
+    require(std::abs(with_db_bearoff[0] - exact[0]) < 1e-5f,
+            "attached DB must evaluate exact bearoff probs");
+    require(std::abs(with_db_near[0] - plain_near[0]) > 0.05f,
+            "attached DB must affect leaves without explicit clear_cache()");
 
-        // Detach DB (nullptr) -> must return to base without calling clear_cache()!
-        mp->set_bearoff_db(nullptr);
-        const auto detached_bearoff = mp->evaluate_probs(bearoff, bearoff);
-        const auto detached_near = mp->evaluate_probs(near_bearoff, near_bearoff);
-        require(std::abs(detached_bearoff[0] - plain_bearoff[0]) < 1e-5f,
-                "detached DB must restore base strategy on bearoff board");
-        require(std::abs(detached_near[0] - plain_near[0]) < 1e-5f,
-                "detached DB must restore base strategy and refresh cache salt on leaves");
+    // Detach DB (nullptr) -> must return to base without calling clear_cache()!
+    mp->set_bearoff_db(nullptr);
+    const auto detached_bearoff = mp->evaluate_probs(bearoff, bearoff);
+    const auto detached_near = mp->evaluate_probs(near_bearoff, near_bearoff);
+    require(std::abs(detached_bearoff[0] - plain_bearoff[0]) < 1e-5f,
+            "detached DB must restore base strategy on bearoff board");
+    require(std::abs(detached_near[0] - plain_near[0]) < 1e-5f,
+            "detached DB must restore base strategy and refresh cache salt on leaves");
 
-        // Attach db_loaded then swap to db_unloaded -> must NOT keep db_loaded!
-        mp->set_bearoff_db(db_loaded.get());
-        require(std::abs(mp->evaluate_probs(bearoff, bearoff)[0] - exact[0]) < 1e-5f,
-                "re-attached DB must evaluate exact bearoff probs");
-        mp->set_bearoff_db(db_unloaded.get());
-        const auto swapped_near = mp->evaluate_probs(near_bearoff, near_bearoff);
-        require(std::abs(swapped_near[0] - plain_near[0]) < 1e-5f,
-                "swapping DB must re-wrap raw_base_ instead of keeping previous DB");
-    }
+    // Attach db_loaded then swap to db_unloaded -> must NOT keep db_loaded!
+    mp->set_bearoff_db(db_loaded.get());
+    require(std::abs(mp->evaluate_probs(bearoff, bearoff)[0] - exact[0]) < 1e-5f,
+            "re-attached DB must evaluate exact bearoff probs");
+    mp->set_bearoff_db(db_unloaded.get());
+    const auto swapped_near = mp->evaluate_probs(near_bearoff, near_bearoff);
+    require(std::abs(swapped_near[0] - plain_near[0]) < 1e-5f,
+            "swapping DB must re-wrap raw_base_ instead of keeping previous DB");
 }
 
 void test_routed_strategy_small_manifest_and_pin_bounds() {
@@ -822,7 +816,7 @@ void test_rollout_seed_max_uint32() {
 void test_wave2_safety_perf_and_cube_caps() {
     // 1. MultiPlyStrategy empty candidates guard (#135).
     auto pubeval = std::make_shared<PubEval>();
-    MultiPlyStrategy mp2(pubeval, 2, MoveFilters::TINY, false, false, 1);
+    MultiPlyStrategy mp2(pubeval, 2, MoveFilters::TINY, false, 1);
     const Board start = make_starting_board();
     std::vector<Board> empty_cands;
     require(mp2.best_move_index(empty_cands, start) == 0,
@@ -912,7 +906,7 @@ void test_wave2_safety_perf_and_cube_caps() {
     std::vector<Board> small_cands;
     possible_boards(small, 2, 1, small_cands);
     require(small_cands.size() >= 2, "need at least 2 candidates for 4-ply cubeful filter test");
-    MultiPlyStrategy mp4(pubeval, 4, MoveFilters::TINY, false, false, 1);
+    MultiPlyStrategy mp4(pubeval, 4, MoveFilters::TINY, false, 1);
     CubeInfo cubes[2] = {
         CubeInfo{1, CubeOwner::CENTERED, {0, 0, false}, -1.0f, true, true},
         CubeInfo{2, CubeOwner::PLAYER, {2, 1, false}, -1.0f, false, false},
@@ -1031,22 +1025,19 @@ void test_p2_wave_152_153_154_155() {
         namespace fs = std::filesystem;
         const fs::path tmp_dir = fs::temp_directory_path() / "ng_p2_td_test";
         fs::create_directories(tmp_dir);
-        TDTrainConfig td_cfg;
-        td_cfg.n_games = 1;
-        td_cfg.n_hidden = 4;
-        td_cfg.benchmark_interval = 0;
-        td_cfg.model_name = "td_zero_interval";
-        td_cfg.models_dir = tmp_dir.string();
-        const TDTrainResult td_res = td_train(td_cfg);
-        require(td_res.games_played == 1, "td_train with benchmark_interval=0 must complete");
-
-        // td_train_gameplan_pair canonical_map bounds & non-canonical target validation.
         GamePlanPairTDTrainConfig pair_cfg;
-        pair_cfg.n_games = 0;
+        pair_cfg.n_games = 1;
         pair_cfg.benchmark_interval = 0;
         pair_cfg.models_dir = tmp_dir.string();
-        pair_cfg.model_name = "pair_bad_map";
+        pair_cfg.model_name = "pair_zero_interval";
         pair_cfg.hidden_sizes.fill(4);
+        const TDTrainResult td_res = td_train_gameplan_pair(pair_cfg);
+        require(td_res.games_played == 1,
+                "td_train_gameplan_pair with benchmark_interval=0 must complete");
+
+        // td_train_gameplan_pair canonical_map bounds & non-canonical target validation.
+        pair_cfg.n_games = 0;
+        pair_cfg.model_name = "pair_bad_map";
         pair_cfg.canonical_map[1] = -1;
         expect_invalid("td_train_gameplan_pair canonical_map=-1", [&] {
             (void)td_train_gameplan_pair(pair_cfg);
@@ -1127,175 +1118,6 @@ void test_p2_wave_152_153_154_155() {
                 "exact output sigmoid(+10) must not clamp to 1.0");
         require(ext_out[1] > 0.0f && std::abs(ext_out[1] - sig_m10) < 1e-6f,
                 "exact output sigmoid(-10) must not clamp to 0.0");
-    }
-
-    // --- #155: C-ABI facade smoke test ---
-    {
-        require(neongammon_abi_version() == NEONGAMMON_C_ABI_VERSION,
-                "neongammon_abi_version must match header macro");
-        require(ng_status_string(NG_OK) != nullptr, "ng_status_string(NG_OK) must be non-null");
-        require(ng_engine_create_pubeval(nullptr) == NG_ERR_NULL_ARG,
-                "ng_engine_create_pubeval(nullptr) must return NG_ERR_NULL_ARG");
-
-        ng_engine_t* eng = nullptr;
-        require(ng_engine_create_pubeval(&eng) == NG_OK && eng != nullptr,
-                "ng_engine_create_pubeval must succeed");
-
-        const Board start = make_starting_board();
-        int32_t raw_board[26];
-        for (int i = 0; i < 26; ++i) raw_board[i] = static_cast<int32_t>(start[i]);
-
-        ng_cube_info_t cube{};
-        cube.cube_value = 1;
-        cube.owner = NG_CUBE_CENTERED;
-        cube.away1 = 0;
-        cube.away2 = 0;
-        cube.is_crawford = 0;
-        cube.jacoby = 1;
-        cube.beaver = 1;
-        cube.max_cube_value = 0;
-        cube.contact_x = -1.0f;
-        cube.contact_x_pip_slope = 0.0f;
-
-        ng_eval_result_t eval_res{};
-        require(ng_eval_position(eng, raw_board, &cube, 0, &eval_res) == NG_ERR_INVALID_ARG,
-                "ng_eval_position with plies=0 must return NG_ERR_INVALID_ARG");
-        require(ng_eval_position(eng, raw_board, &cube, 1, &eval_res) == NG_OK,
-                "ng_eval_position(1-ply) must return NG_OK");
-        require(std::isfinite(eval_res.cubeless_equity) && std::isfinite(eval_res.cubeful_equity),
-                "ng_eval_position equities must be finite");
-        for (int i = 0; i < 5; ++i) {
-            require(eval_res.probs[i] >= 0.0f && eval_res.probs[i] <= 1.0f,
-                    "ng_eval_position probs must be in [0, 1]");
-        }
-
-        ng_cube_decision_t cd{};
-        require(ng_cube_decision(eng, raw_board, &cube, 1, &cd) == NG_OK,
-                "ng_cube_decision(1-ply) must return NG_OK");
-        require(std::isfinite(cd.equity_nd) && std::isfinite(cd.equity_dt) &&
-                std::isfinite(cd.equity_dp) && std::isfinite(cd.optimal_equity),
-                "ng_cube_decision equities must be finite");
-
-        cube.cube_value = 3;
-        require(ng_cube_decision(eng, raw_board, &cube, 1, &cd) == NG_ERR_INVALID_ARG,
-                "ng_cube_decision with invalid cube_value=3 must return NG_ERR_INVALID_ARG");
-
-        // --- #174: C-ABI input validation for all 4 invalid-input classes ---
-        auto make_valid_cube = []() {
-            ng_cube_info_t c{};
-            c.cube_value = 1;
-            c.owner = NG_CUBE_CENTERED;
-            c.away1 = 0;
-            c.away2 = 0;
-            c.is_crawford = 0;
-            c.jacoby = 1;
-            c.beaver = 1;
-            c.max_cube_value = 0;
-            c.contact_x = -1.0f;
-            c.contact_x_pip_slope = 0.0f;
-            return c;
-        };
-        auto expect_c_invalid = [&](const std::string& label, const int32_t b[26], const ng_cube_info_t& c) {
-            require(ng_eval_position(eng, b, &c, 1, &eval_res) == NG_ERR_INVALID_ARG,
-                    "ng_eval_position must reject " + label);
-            require(ng_cube_decision(eng, b, &c, 1, &cd) == NG_ERR_INVALID_ARG,
-                    "ng_cube_decision must reject " + label);
-        };
-
-        // 1. Invalid boards (negative bar counts, >15 checkers per side, all-zero board).
-        {
-            const ng_cube_info_t valid_c = make_valid_cube();
-            int32_t neg_opp_bar[26];
-            std::copy(raw_board, raw_board + 26, neg_opp_bar);
-            neg_opp_bar[0] = -1;
-            expect_c_invalid("negative board[0]", neg_opp_bar, valid_c);
-
-            int32_t neg_mover_bar[26];
-            std::copy(raw_board, raw_board + 26, neg_mover_bar);
-            neg_mover_bar[25] = -1;
-            expect_c_invalid("negative board[25]", neg_mover_bar, valid_c);
-
-            int32_t too_many_mover[26]{};
-            too_many_mover[6] = 16;
-            too_many_mover[19] = -15;
-            expect_c_invalid(">15 mover checkers", too_many_mover, valid_c);
-
-            int32_t too_many_opp[26]{};
-            too_many_opp[6] = 15;
-            too_many_opp[19] = -16;
-            expect_c_invalid(">15 opponent checkers", too_many_opp, valid_c);
-
-            int32_t empty_board[26]{};
-            expect_c_invalid("all-zero board", empty_board, valid_c);
-        }
-
-        // 2. Invalid Crawford contexts.
-        {
-            ng_cube_info_t c_money_craw = make_valid_cube();
-            c_money_craw.is_crawford = 1;
-            expect_c_invalid("money play with is_crawford=1", raw_board, c_money_craw);
-
-            ng_cube_info_t c_neither_1away = make_valid_cube();
-            c_neither_1away.away1 = 3;
-            c_neither_1away.away2 = 3;
-            c_neither_1away.is_crawford = 1;
-            expect_c_invalid("away1!=1 && away2!=1 with is_crawford=1", raw_board, c_neither_1away);
-
-            ng_cube_info_t c_craw_cv2 = make_valid_cube();
-            c_craw_cv2.away1 = 3;
-            c_craw_cv2.away2 = 1;
-            c_craw_cv2.cube_value = 2;
-            c_craw_cv2.is_crawford = 1;
-            expect_c_invalid("cube_value!=1 with is_crawford=1", raw_board, c_craw_cv2);
-
-            ng_cube_info_t c_craw_owned = make_valid_cube();
-            c_craw_owned.away1 = 3;
-            c_craw_owned.away2 = 1;
-            c_craw_owned.owner = NG_CUBE_PLAYER;
-            c_craw_owned.is_crawford = 1;
-            expect_c_invalid("non-centered cube with is_crawford=1", raw_board, c_craw_owned);
-
-            ng_cube_info_t c_craw_ok = make_valid_cube();
-            c_craw_ok.away1 = 3;
-            c_craw_ok.away2 = 1;
-            c_craw_ok.is_crawford = 1;
-            require(ng_cube_decision(eng, raw_board, &c_craw_ok, 1, &cd) == NG_OK,
-                    "valid Crawford context must succeed");
-        }
-
-        // 3. Invalid max_cube_value.
-        {
-            ng_cube_info_t c_neg_cap = make_valid_cube();
-            c_neg_cap.max_cube_value = -2;
-            expect_c_invalid("negative max_cube_value", raw_board, c_neg_cap);
-
-            ng_cube_info_t c_non_pow2_cap = make_valid_cube();
-            c_non_pow2_cap.max_cube_value = 3;
-            expect_c_invalid("non-power-of-2 max_cube_value=3", raw_board, c_non_pow2_cap);
-
-            ng_cube_info_t c_cap_lt_cv = make_valid_cube();
-            c_cap_lt_cv.cube_value = 4;
-            c_cap_lt_cv.max_cube_value = 2;
-            expect_c_invalid("0 < max_cube_value < cube_value", raw_board, c_cap_lt_cv);
-        }
-
-        // 4. Non-finite contact_x / contact_x_pip_slope.
-        {
-            const float nan_f = std::numeric_limits<float>::quiet_NaN();
-            const float inf_f = std::numeric_limits<float>::infinity();
-            for (float bad_f : {nan_f, inf_f, -inf_f}) {
-                ng_cube_info_t c_bad_cx = make_valid_cube();
-                c_bad_cx.contact_x = bad_f;
-                expect_c_invalid("non-finite contact_x", raw_board, c_bad_cx);
-
-                ng_cube_info_t c_bad_slope = make_valid_cube();
-                c_bad_slope.contact_x_pip_slope = bad_f;
-                expect_c_invalid("non-finite contact_x_pip_slope", raw_board, c_bad_slope);
-            }
-        }
-
-        ng_engine_destroy(eng);
-        ng_engine_destroy(nullptr);
     }
 }
 

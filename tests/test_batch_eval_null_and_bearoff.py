@@ -215,29 +215,17 @@ def test_bearoff_and_mixed_candidate_sets(model_strategies, bearoff_db, model_na
 
 
 # ---------------------------------------------------------------------------
-# 3. Non-bearoff 2-ply hybrid / BearoffStrategy timing regression guard
+# 3. Non-bearoff 2-ply / BearoffStrategy timing regression guard
 # ---------------------------------------------------------------------------
 
-def test_non_bearoff_2ply_hybrid_bearoff_no_slowdown(model_strategies, bearoff_db):
-    """Attaching BearoffDB to a 2-ply hybrid MultiPlyStrategy must NOT regress
-    non-bearoff evaluation speed (~1.52x before BearoffStrategy batch overrides)."""
-    if "stage5" not in model_strategies:
-        pytest.skip("stage5 weights not present")
-    w5, s5 = model_strategies["stage5"]
-    w11, s11 = model_strategies["stage11"]
+def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
+    """Attaching BearoffDB to a 2-ply MultiPlyStrategy must NOT regress
+    non-bearoff evaluation speed."""
+    _, s11 = model_strategies["stage11"]
 
-    # Build both standard 2-ply (stage11) and hybrid 2-ply (5-NN filter + 5-NN base)
     mp_plain = bgbot_cpp.create_multipy_from_base(s11, n_plies=2)
     mp_with_db = bgbot_cpp.create_multipy_from_base(s11, n_plies=2)
     bgbot_cpp.multipy_set_bearoff_db(mp_with_db, bearoff_db)
-
-    hyb_plain = bgbot_cpp.create_multipy_hybrid_5nn(
-        *w5.weight_args, *w5.weight_args, n_plies=2
-    )
-    hyb_with_db = bgbot_cpp.create_multipy_hybrid_5nn(
-        *w5.weight_args, *w5.weight_args, n_plies=2
-    )
-    bgbot_cpp.multipy_set_bearoff_db(hyb_with_db, bearoff_db)
 
     cands = [list(c) for c in possible_moves(CONTACT_BOARD, 3, 1)][:6]
 
@@ -272,13 +260,6 @@ def test_non_bearoff_2ply_hybrid_bearoff_no_slowdown(model_strategies, bearoff_d
     assert ratio_std < 1.25, (
         f"2-ply stage11 with BearoffDB regressed: plain={t_p*1000:.1f}ms, "
         f"with_db={t_d*1000:.1f}ms, ratio={ratio_std:.2f}x"
-    )
-
-    t_hp, t_hd = _bench(hyb_plain, hyb_with_db, iters=12)
-    ratio_hyb = t_hd / t_hp
-    assert ratio_hyb < 1.25, (
-        f"2-ply hybrid with BearoffDB regressed: plain={t_hp*1000:.1f}ms, "
-        f"with_db={t_hd*1000:.1f}ms, ratio={ratio_hyb:.2f}x"
     )
 
 

@@ -169,15 +169,6 @@ int main(int argc, char* argv[]) {
     printf("Total: %.3f s (%.1f ms/trial)\n", total_s, total_s * 1000.0 / 36);
     printf("ND: %+.6f  DT: %+.6f\n", cfr.nd_equity, cfr.dt_equity);
 
-    // Cache stats
-    printf("\nCache stats (from 3-ply strategy):\n");
-    printf("  Hits:   %zu\n", strat_3ply->cache_hits());
-    printf("  Misses: %zu\n", strat_3ply->cache_misses());
-    size_t total = strat_3ply->cache_hits() + strat_3ply->cache_misses();
-    if (total > 0) {
-        printf("  Hit rate: %.1f%%\n", 100.0 * strat_3ply->cache_hits() / total);
-    }
-
     // --- Count how many 2-ply and 3-ply evaluations happen per trial ---
     printf("\n--- Cost model estimate ---\n");
     // With late_threshold=2: moves 0,1 use 3-ply, moves 2-6 use 2-ply, truncation uses 3-ply

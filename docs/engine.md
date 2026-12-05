@@ -143,12 +143,6 @@ initially filtered out. Cube rollouts evaluate the decision branches from the
 pre-roll position. [Rollout candidate selection](rollout.md#16-best-move-selection-via-rollout)
 · [Preset and trial configuration](rollout.md#17-configuration-reference)
 
-## Native C interface in source builds
-
-Source builds include a versioned C interface in the `bgbot_lib` static library. Check `neongammon_abi_version()` against `NEONGAMMON_C_ABI_VERSION` in the header. Create a PubEval handle with `ng_engine_create_pubeval()` or load a single network with `ng_engine_create_nn()`. Both `ng_eval_position()` and `ng_cube_decision()` validate the pre-roll board, cube context, Crawford rules, cube cap, finite `contact_x`/`contact_x_pip_slope`, and search depth, returning `NG_ERR_NULL_ARG` or `NG_ERR_INVALID_ARG` on invalid inputs. Check the returned status before reading the result, and release the handle with `ng_engine_destroy()`. [C-ABI reference](api.md#native-c-abi-neongammon_ch) · [C header](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
-
-For the production Stage 11 network routing, checker ranking and rollouts, use the Python `BgBotAnalyzer` interface. NeonDojo’s verified engine worker uses that Python package. Direct desktop integration would also need C entry points for analyzer sessions, rollout cancellation and progress. [Python API](api.md)
-
 ## Planned model format
 
 The native loader reads `NGWT` v1 weights for a single hidden sigmoid layer. The proposed Stage 12 format would describe layer widths, activations, residual connections and normalization in a v2 header while keeping v1 weights readable.
