@@ -1,6 +1,6 @@
 # Model Evolution, Experiments, and Performance Measurements
 
-Historical model stages, tuning experiments, Apple Silicon performance measurements, and resolved investigations. For current engine behavior see [docs/engine.md](engine.md); for summary benchmark tables see [docs/model-benchmarks.md](model-benchmarks.md).
+Historical model stages, tuning experiments, Apple Silicon performance measurements, and resolved investigations. For current engine behavior see [docs/engine.md](engine.md); for summary benchmark tables see [docs/model-benchmarks.md](model-benchmarks.md). Historical `scripts/archive/` and Stage 5–9 training script paths cited below have been removed from the working tree and remain in git history.
 
 ## Contents
 
@@ -366,9 +366,9 @@ Not shipped. The candidates are in `models/rank_diag/` (untracked).
 These are Stage 5's numbers, kept as the baseline the later stages are measured
 against. **The production model is `stage11r`** (`PRODUCTION_MODEL` in
 `python/neongammon/weights.py`); its results live in the Stage 11 sections below and
-in `docs/model-benchmarks.md`. The 1-ply contact/race ER and PubEval figures here have
-not been re-run for Stage 11 — re-run `scripts/run_full_benchmark.py --model
-stage11r` before quoting a headline 1-ply ER for the current engine.
+in `docs/model-benchmarks.md`. The legacy 1-ply contact/race ER and PubEval figures here have
+not been re-run for Stage 11 (use `scripts/score_benchmark_pr.py` or `scripts/benchmark_money.py`
+for current `stage11r` evaluations).
 
 | Metric (Stage 5) | 1-ply | Target |
 |--------|-------|--------|

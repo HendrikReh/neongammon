@@ -6,9 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(BGBOT_BUILD_PYTHON "Build the pybind11 Python extension" ON)
-# When this file is the top-level CMakeLists (cmake -S cpp), build the
-# benchmark & profiler executables. The wheel build in ../CMakeLists.txt sets
-# this to OFF to keep the pybind11 module as the only compiled target.
+# Kept as an option for callers passing -DBGBOT_BUILD_APPS=OFF; the Stage 5/8
+# benchmark/profiler targets were removed, and retained standalone C++ demos /
+# profilers live under BGBOT_BUILD_EXPERIMENTS.
 option(BGBOT_BUILD_APPS "Build benchmark/profiler executables" ON)
 option(BGBOT_BUILD_TESTS "Build standalone C++ unit tests" OFF)
 option(BGBOT_ENABLE_SANITIZERS "Enable ASan and UBSan on C++ targets" OFF)
@@ -124,41 +124,9 @@ if(APPLE AND BGBOT_TARGET_ARCH MATCHES "^(arm64|aarch64)$")
     endif()
 endif()
 
-if(BGBOT_BUILD_APPS)
-    # 4-ply cube profiler
-    add_executable(bgbot_profile_4ply ${BGBOT_CPU_ROOT}/apps/profile_cube_4ply.cpp)
-    target_link_libraries(bgbot_profile_4ply PRIVATE bgbot_lib)
-
-    # Truncated rollout benchmark/profilers
-    add_executable(benchmark_truncated_rollout ${BGBOT_CPU_ROOT}/apps/benchmark_truncated_rollout.cpp)
-    target_link_libraries(benchmark_truncated_rollout PRIVATE bgbot_lib)
-
-    add_executable(benchmark_3t ${BGBOT_CPU_ROOT}/apps/benchmark_3t.cpp)
-    target_link_libraries(benchmark_3t PRIVATE bgbot_lib)
-
-    add_executable(benchmark_4ply ${BGBOT_CPU_ROOT}/apps/benchmark_4ply.cpp)
-    target_link_libraries(benchmark_4ply PRIVATE bgbot_lib)
-
-    add_executable(benchmark_4ply_opt ${BGBOT_CPU_ROOT}/apps/benchmark_4ply_opt.cpp)
-    target_link_libraries(benchmark_4ply_opt PRIVATE bgbot_lib)
-
-    add_executable(test_4ply_accuracy ${BGBOT_CPU_ROOT}/apps/test_4ply_accuracy.cpp)
-    target_link_libraries(test_4ply_accuracy PRIVATE bgbot_lib)
-
-    add_executable(profile_3t ${BGBOT_CPU_ROOT}/apps/profile_3t.cpp)
-    target_link_libraries(profile_3t PRIVATE bgbot_lib)
-
-    add_executable(profile_3t_detailed ${BGBOT_CPU_ROOT}/apps/profile_3t_detailed.cpp)
-    target_link_libraries(profile_3t_detailed PRIVATE bgbot_lib)
-
-    add_executable(profile_cube_benchmark ${BGBOT_CPU_ROOT}/apps/profile_cube_benchmark.cpp)
-    target_link_libraries(profile_cube_benchmark PRIVATE bgbot_lib)
-endif()
-
 if(BGBOT_BUILD_EXPERIMENTS)
     foreach(app IN ITEMS
-            benchmark_3t_experiment benchmark_3t_profile profile_0ply
-            profile_nn_inference profile_training test_benchmark_crash)
+            profile_0ply profile_training test_benchmark_crash)
         add_executable(${app} ${BGBOT_CPU_ROOT}/apps/${app}.cpp)
         target_link_libraries(${app} PRIVATE bgbot_lib)
     endforeach()

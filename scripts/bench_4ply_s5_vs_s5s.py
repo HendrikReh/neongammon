@@ -1,1 +1,0 @@
-archive/bench_4ply_s5_vs_s5s.py

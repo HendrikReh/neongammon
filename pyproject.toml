@@ -132,7 +132,6 @@ test-sources = ["tests", "pyproject.toml"]
 test-command = """\
 python -I -m pytest -q -rs \
   -m "not external_data and not gnubg and not puretd and not mlx" \
-  --ignore=tests/test_archived_scripts.py \
   --ignore=tests/test_backgame_category.py \
   --ignore=tests/test_batch_eval_null_and_bearoff.py \
   --ignore=tests/test_difficulty_calibration.py \
