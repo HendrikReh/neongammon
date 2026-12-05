@@ -2,9 +2,10 @@
 
 The pure-Python `neongammon.weights`, `neongammon.text_export`, `neongammon.settings`,
 `neongammon.runtime`, and `neongammon.sl_train` weight I/O helpers — as well as top-level
-`neongammon.__version__`, `STARTING_BOARD`, `invert_probs`, `runtime_info`, and
-`observe_thread_budgets` — can be imported without loading the native `bgbot_cpp` extension.
-Engine exports such as `BgBotAnalyzer` load and validate `bgbot_cpp.ABI_VERSION` on first use.
+`neongammon.__version__`, `STARTING_BOARD`, `invert_probs`, `validate_board`, `runtime_info`,
+`observe_thread_budgets`, and `ThreadBudgetEvent` — can be imported without loading the native
+`bgbot_cpp` extension. Engine exports such as `BgBotAnalyzer` load and validate
+`bgbot_cpp.ABI_VERSION` on first use.
 
 ### Runtime Introspection, Thread-Budget Observer & CLI
 
@@ -17,32 +18,35 @@ info = ng.runtime_info()  # JSON-serializable capabilities, ABI_VERSION, models,
 analyzer = ng.BgBotAnalyzer(eval_level="2ply", parallel_threads=2)
 with ng.observe_thread_budgets() as events:
     analyzer.checker_play(ng.STARTING_BOARD, 3, 1)
+# Each item in events is a ThreadBudgetEvent(operation, n_threads, plies, cubeful)
 # Covers cubeful (checker_play_nply, cube_decision_nply, ...) and cubeless (MultiPlyStrategy)
 ```
 
 A lean CLI is exposed as both `python -m neongammon` and the `neongammon` console script:
 - `neongammon --version` — print the installed NeonGammon version
 - `neongammon info [--json]` — print version, ABI, model, bearoff DB, and Accelerate status
-- `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, and live evaluation
+- `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, bundled bearoff DB, and live evaluation
 - `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--json]` — evaluate cube action or checker play
 
-The 4.0.x probes load the model and check for finite checker and cube equities. From 4.1.0, the probe also verifies SHA-256 digests of the default weights and of the bearoff database when present. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
+The 4.0.x probes load the model and check for finite checker and cube equities. From 4.1.0, the probe also verifies SHA-256 digests of the default weights and of the bearoff database. From 4.1.1, `neongammon probe` requires the bundled bearoff database (`data/bearoff_1sided.db`) and fails if it is missing; all CLI `--json` outputs serialize strict JSON (`allow_nan=False`, rejecting non-finite numbers) and handle `OSError`/`TypeError` cleanly with exit code 2. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
 
 For game/match simulation (`simulate_game`, `simulate_match`, `PureTDPolicy`, `DifficultyPolicy`), see [docs/simulation.md](simulation.md) and [docs/engine.md](engine.md). For algorithmic details of multi-ply search and rollouts, see [docs/multi-ply.md](multi-ply.md) and [docs/rollout.md](rollout.md).
 
 ## Interfaces
 
 **IMPORTANT: When writing scripts or code that needs checker play or cube action
-analysis without targeting a specific model, always use `BgBotAnalyzer` from
-`neongammon`.** This is the standard model-independent Python interface — it
+analysis without targeting a specific model, always use `BgBotAnalyzer` (or its
+convenience factory `create_analyzer(level="1ply", weights=None, cubeful=True, **kwargs)`)
+from `neongammon`.** This is the standard model-independent Python interface — it
 abstracts away whether the production model is a 5-NN, 17-NN pair, or 24-NN
-backgame-aware phased strategy (`stage11`).
+backgame-aware phased strategy (`stage11r`, Stage 11 R2).
 Do NOT call low-level `bgbot_cpp` functions directly (e.g.
 `cube_decision_nply`, `cube_decision_nply_pair`) unless you need to target a
 specific model type or need parameters not exposed by the public API.
 
 The library provides both **Python** and **C++** interfaces across seven categories
-of functionality. All Python functions default to the production model (`stage11`); pass
+of functionality, plus a minimal [C-ABI facade](#native-c-abi-neongammon_ch) in source builds.
+All Python functions default to the production model (`stage11r`); pass
 `weights=WeightConfig.from_model("stage9")` to use the other bundled model.
 
 ### Board, score and cube inputs
@@ -176,7 +180,7 @@ Cube-owner names are case-insensitive. Use `"centered"`, `"player"`,
 `"opponent"`, or the corresponding native `CubeOwner` value. Invalid owners
 raise `ValueError` when supplied to the cube-owner resolver.
 
-For a money game, ND, DT and DP are equities in units of the cube before the offer, from the prospective doubler’s side. For example, a pass at cube 2 wins two points and reports `equity_dp = 1.0`. Match equities incorporate the away scores. Use `probs.win` for the estimated probability of winning the game. When `is_beaver` is true, `equity_dt` includes the beaver response. The current development branch also expose `equity_dt_unbeavered` for the ordinary double/take branch when supplied by the evaluator.
+For a money game, ND, DT and DP are equities in units of the cube before the offer, from the prospective doubler’s side. For example, a pass at cube 2 wins two points and reports `equity_dp = 1.0`. Match equities incorporate the away scores (and `max_cube_value`, honored consistently at 1-ply and N-ply in both scalar and batch paths). Use `probs.win` for the estimated probability of winning the game. When `beaver=True` in money play, the opponent beavers only when `max(-2.0, beaver_take_eq)` strictly improves the opponent's equity over plain Double/Take (using the dead `4 * cube_value` beaver branch when `4 * cube_value == max_cube_value`; see [Beaver Rule](multi-ply.md#beaver-rule)). When `is_beaver` is true, `equity_dt` holds the beavered equity (clamped at `-2.0` if the doubler drops the beaver), while `equity_dt_unbeavered` exposes the plain Double/Take equity before beaver scaling or clamping. On cube rollouts, `equity_dt_unbeavered_se` exposes the raw plain Double/Take standard error, whereas `equity_dt_se` reflects the effective DT payoff (`0.0` on a dropped `-2.0` beaver, the dead-beaver branch SE or `2 * dt_se` on a taken beaver, and raw `dt_se` otherwise).
 
 **2-Ply Detail Fields** (`incl_2ply_details=True`, requires >= 2-ply):
 
@@ -421,6 +425,7 @@ Board manipulation, move generation, and game state queries.
 | `is_race(board)` | True if contact is broken |
 | `is_crashed(board)` | True if position is crashed |
 | `can_double_match(away1, away2, cube_value, owner, is_crawford=False, *, max_cube_value=0)` | Whether the player on roll can double at this score and cube cap. Use (0, 0) for money play and 0 for an unlimited cube. |
+| `validate_board(board, *, nonterminal=False)` | Validate a 26-element board (integers only, no booleans, nonnegative bars, ≤15 checkers per side, and optionally nonterminal) and return a tuple of `int`s |
 | `invert_probs(probs)` | Swap player/opponent probabilities |
 | `STARTING_BOARD` | Standard 26-element starting position |
 
@@ -526,13 +531,15 @@ present) return `None` — the caller decides how to record "no luck computed".
 
 ### Model Selection
 
-Wheels and source distributions include weights for the production model (`stage11`)
-and `stage9`. The shared package manifest lists 24 distinct weight files. Stage
-11 uses 21 of them. Stage 9 also needs its original pure-race network and its
-two backgame networks. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
+Wheels and source distributions include weights for the production model (`stage11r`,
+Stage 11 R2) and `stage9`. The shared package manifest lists 24 distinct weight files.
+`stage11r` uses 21 of them; `stage9` also uses its original pure-race network and its
+two backgame networks. Top-level helpers `PRODUCTION_MODEL`, `MODELS`, `default_weights()`,
+`WeightConfig`, and `WeightConfigPair` expose the registry without loading the native
+extension. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
 
 The other registered models (`stage3` through `stage8`, including `stage5small`,
-and `stage10`) require weights from the Git checkout.
+`stage10`, and `stage11` [S11R1]) require weights from the Git checkout.
 
 ```python
 from neongammon import BgBotAnalyzer, batch_evaluate, batch_post_move_evaluate
@@ -564,16 +571,19 @@ The Stage 9–11 registry entries provide concrete examples in
 
 | Type | Used by | Key fields |
 |------|---------|------------|
-| `CheckerPlayResult` | `checker_play()` | `.moves` (list[MoveAnalysis]), `.board`, `.die1`, `.die2` |
-| `MoveAnalysis` | In CheckerPlayResult | `.board`, `.equity`, `.cubeless_equity`, `.probs`, `.equity_diff` |
-| `PostMoveAnalysis` | `post_move_analytics()`, `batch_post_move_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity` |
-| `CubeDecisionResult` | `cube_decision()` | `.equity_nd/dt/dp`, `.should_double`, `.should_take`, `.optimal_equity`, `.optimal_action`, `.is_beaver` |
-| `CubeActionResult` | `cube_action()` | `.equity_nd/dt/dp`, `.should_double`, `.should_take`, `.optimal_action`, `.probs`, `.details` (optional dict with `"nd"`/`"dt"` keys, with `incl_2ply_details`) |
+| `CheckerPlayResult` | `checker_play()` | `.moves` (list[MoveAnalysis]), `.board`, `.die1`, `.die2`, `.eval_level` |
+| `MoveAnalysis` | In `CheckerPlayResult` | `.board`, `.equity`, `.cubeless_equity`, `.probs`, `.equity_diff`, `.eval_level`, `.std_error`, `.prob_std_errors` |
+| `PostMoveAnalysis` | `post_move_analytics()`, `batch_post_move_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.eval_level`, `.cubeless_se`, `.cubeful_se` |
+| `CubeDecisionResult` | `cube_decision()`, `batch_cube_action_nply(..., decision_only=True)` | `.equity_nd/dt/dp`, `.equity_dt_unbeavered`, `.should_double`, `.should_take`, `.optimal_equity`, `.optimal_action`, `.is_beaver`, `.eval_level` |
+| `CubeActionResult` | `cube_action()`, `batch_cube_action()`, `batch_cube_action_nply()` | `.equity_nd/dt/dp`, `.equity_dt_unbeavered`, `.should_double`, `.should_take`, `.optimal_action`, `.is_beaver`, `.probs`, `.cubeless_se`, `.equity_nd_se`, `.equity_dt_se`, `.equity_dt_unbeavered_se`, `.details` (optional dict with `"nd"`/`"dt"` keys, with `incl_2ply_details`) |
 | `PositionEval` | `batch_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.equity_nd/dt/dp`, `.optimal_action` |
 | `GamePlanResult` | `classify_game_plans()` | `.player`, `.opponent` |
+| `GameStats` | Simulation summary helper | `.n_games`, `.wins`, `.gammons`, `.backgammons`, `.ppg` |
+| `MatchInfo` | Match state helper | `.away1`, `.away2`, `.is_crawford`, `.is_money`, `.is_post_crawford` |
 | `LuckResult` | `roll_luck()`, `luck_from_equities()`, `BgBotAnalyzer.roll_luck()` | `.luck`, `.actual_equity`, `.average_equity`, `.ply`, `.level_label`, `.per_roll` (list[RollEquity]) |
-| `RollEquity` | In LuckResult; input to `luck_from_equities()` | `.die1`, `.die2`, `.equity`, `.weight` (1 for doubles, 2 otherwise) |
+| `RollEquity` | In `LuckResult`; input to `luck_from_equities()` | `.die1`, `.die2`, `.equity`, `.weight` (1 for doubles, 2 otherwise) |
 | `Probabilities` | In all analysis types | `.win`, `.gammon_win`, `.backgammon_win`, `.gammon_loss`, `.backgammon_loss`, `.equity` |
+| `ThreadBudgetEvent` | `observe_thread_budgets()` | `.operation`, `.n_threads`, `.plies`, `.cubeful` |
 
 
 ## GNUbg Path
@@ -600,6 +610,64 @@ settings.set_gnubg_path(None, persist=True)                       # back to auto
 `scripts/score_benchmark_pr_gnubg.py` and `scripts/archive/diagnostics/test_match_gnubg_comparison.py`
 resolve the binary the same way.
 
+Input and parser validation in `neongammon.gnubg`: raw GNUbg `n_plies` must be a
+non-boolean `int` in `0..3` (otherwise `ValueError`), boards are validated before
+invoking the CLI, and truncated cube-analysis or probability lines in GNUbg stdout
+raise `ValueError`.
+
+
+## Plain-Text Export (`neongammon.text_export`)
+
+Pure-Python module providing move notation and Backgammon Galaxy / XG-compatible
+transcript export (importable without `bgbot_cpp`):
+
+- `compute_move_notation(before, after, die1, die2)` — returns notation such as
+  `"13/7 8/7"` or `"bar/20*"` from mover-perspective boards and dice.
+- `export_history_to_txt(record_dict)` — renders a game or match history dict as
+  UTF-8 plain-text match notation bytes. Move repetition counts `(k)` are strictly
+  validated as ASCII integers in `1..4` (raising `ValueError` otherwise), and header
+  metadata (`player1_name`, `player2_name`, `history_id`) is sanitized to strip
+  CR/LF characters and replace double quotes so it cannot break quoted header fields.
+
+
+## Native C-ABI (`neongammon_c.h`)
+
+Source builds expose a minimal versioned C-ABI facade in `bgbot_lib` declared by
+[`cpp/include/bgbot/neongammon_c.h`](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
+(implemented in `cpp/src/neongammon_c.cpp`) for direct C/Rust FFI:
+
+| Symbol | Kind | Purpose |
+|---|---|---|
+| `NEONGAMMON_C_ABI_VERSION` | macro (`1u`) | Compile-time C-ABI version constant |
+| `ng_status_t` | enum | `NG_OK` (0), `NG_ERR_NULL_ARG` (1), `NG_ERR_INVALID_ARG` (2), `NG_ERR_IO` (3), `NG_ERR_INTERNAL` (4) |
+| `ng_cube_owner_t` | enum | `NG_CUBE_CENTERED` (0), `NG_CUBE_PLAYER` (1), `NG_CUBE_OPPONENT` (2) |
+| `ng_engine_t` | opaque struct | Owned engine handle |
+| `ng_cube_info_t` | struct | `cube_value`, `owner`, `away1`, `away2`, `is_crawford`, `jacoby`, `beaver`, `max_cube_value`, `contact_x`, `contact_x_pip_slope` |
+| `ng_eval_result_t` | struct | `probs[5]`, `cubeless_equity`, `cubeful_equity` |
+| `ng_cube_decision_t` | struct | `equity_nd`, `equity_dt`, `equity_dt_unbeavered`, `equity_dp`, `optimal_equity`, `should_double`, `should_take`, `is_beaver` |
+| `neongammon_abi_version()` | function | Returns `NEONGAMMON_C_ABI_VERSION` at runtime |
+| `ng_status_string(status)` | function | Static NUL-terminated status description |
+| `ng_engine_create_pubeval(&out)` | function | Create a lightweight PubEval engine handle (no weight files) |
+| `ng_engine_create_nn(path, n_hidden, n_inputs, &out)` | function | Create a single-NN engine handle from a weights file (`n_hidden > 0`, `n_inputs > 0`) |
+| `ng_engine_destroy(engine)` | function | Destroy an engine handle (safe on `NULL`) |
+| `ng_eval_position(engine, board, cube, plies, &out)` | function | Evaluate a pre-roll 26-int board at `plies >= 1` |
+| `ng_cube_decision(engine, board, cube, plies, &out)` | function | Compute a cube decision for a pre-roll 26-int board at `plies >= 1` |
+
+**Input validation:** Any null required pointer returns `NG_ERR_NULL_ARG`. Invalid
+arguments return `NG_ERR_INVALID_ARG`, including:
+- **Board:** `board[0] < 0` or `board[25] < 0` (negative bar counts), more than 15
+  checkers for either side, or an all-zero board (0 checkers for both sides).
+- **Cube & match context:** `cube_value` not a power of 2 in `[1, 32768]`; `owner`
+  outside `0..2`; `away1`/`away2` neither both `0` (money) nor both in `1..25` (match);
+  `max_cube_value < 0`, or when `> 0`, not a power of 2 or `< cube_value`; `is_crawford != 0`
+  unless match play (`away1 > 0 && away2 > 0`), at least one side is 1-away
+  (`away1 == 1 || away2 == 1`), `cube_value == 1`, and `owner == NG_CUBE_CENTERED`;
+  non-finite (`NaN`/`±Inf`) `contact_x` or `contact_x_pip_slope`.
+- **Search depth / model args:** `plies < 1`; `n_hidden <= 0` or `n_inputs <= 0`.
+
+In match play, `jacoby` and `beaver` are automatically disabled regardless of the
+flags passed in `ng_cube_info_t`.
+
 
 ## Rollout Python Examples
 
@@ -625,7 +693,7 @@ print(cube.optimal_action, cube.equity_nd, cube.equity_nd_se)
 ### Low-Level `bgbot_cpp` Rollout API (`TrialEvalConfig` & Progress Callback)
 
 > Prefer `BgBotAnalyzer(eval_level="rollout", checker=..., cube=..., target_se=...)`
-> for model-independent rollouts (including the 24-NN `stage11` production model).
+> for model-independent rollouts (including the 24-NN `stage11r` production model).
 > The low-level `bgbot_cpp.cube_decision_rollout` and `create_rollout_5nn` helpers
 > below accept a 5-NN `WeightConfig` (10 unpacked args) — use `WeightConfig.from_model("stage5")` from the Git checkout,
 > not `WeightConfig.default()` (which returns a 24-NN `WeightConfigPair`).
@@ -652,6 +720,7 @@ result = bgbot_cpp.cube_decision_rollout(
     progress=lambda done, total: print(f"{done}/{total}"),
 )
 # result: dict with equity_nd, equity_nd_se, equity_dt, equity_dt_se,
+#   equity_dt_unbeavered, equity_dt_unbeavered_se, equity_dp, is_beaver,
 #   cubeless_equity, cubeless_se, probs, prob_std_errors, ...
 
 # Full rollout, 3-ply checker, 1T cube (XG Roller-style cube decisions)
@@ -687,10 +756,11 @@ result = rollout.cube_decision(checkers=board, cube_value=1,
 
 **Adaptive stopping (`target_se` / `max_batches`):** `BgBotAnalyzer(eval_level="rollout", target_se=0.01, max_batches=50)` runs batches until standard error reaches `target_se` (or `max_batches` is hit); `target_se=0.0` (default) runs a fixed `n_trials`.
 
-**Progress callback**: Both `cube_decision_rollout()` and `rollout.cube_decision()`
+**Progress callback & cancellation**: Both `cube_decision_rollout()` and `rollout.cube_decision()`
 accept `progress=callable` — called with `(completed, total)` periodically during
 execution. Useful for progress bars in UI. The callback is called from worker threads
-with the GIL automatically acquired.
+with the GIL automatically acquired. Aborting a rollout via `cancel_flag` raises
+`RolloutCancelled` (importable from `neongammon`).
 
 ## Glossary
 
@@ -707,7 +777,7 @@ with the GIL automatically acquired.
 - **Move0Cache/Move1Cache**: Pre-computed move decisions for the first/second half-moves of a rollout trial, shared across all trials
 - **SharedPosCache**: Lock-free cross-thread N-ply position evaluation cache for rollout trials
 - **Jacoby rule**: Optional money game rule — gammons/backgammons count as single while cube is centered. Default on in Python API, auto-disabled for match play. `CubeInfo::jacoby_active()` checks `jacoby && is_money() && owner == CENTERED`.
-- **Beaver rule**: Optional money game rule — opponent can redouble while retaining cube after being doubled. Punishes bad doubles (DT < 0). DB = 2*DT. Default on in Python API, auto-disabled for match play.
+- **Beaver rule**: Optional money game rule — opponent can redouble while retaining cube after being doubled. The opponent beavers only when `max(-2.0, beaver_take_eq) < actual_dt` (strictly better than plain Double/Take; `beaver_take_eq = 2 * actual_dt` when the beavered cube is live, or the dead `4 * cube_value` branch equity when `4 * cube_value == max_cube_value`). Default on in Python analysis API, auto-disabled for match play and simulation.
 - **Janowski**: Cubeless-to-cubeful equity interpolation
 - **ND/DT/DP/DB**: No Double / Double-Take / Double-Pass / Double-Beaver
 - **MET**: Match Equity Table — lookup table of match-winning probabilities at each score

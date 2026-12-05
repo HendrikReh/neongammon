@@ -19,6 +19,30 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-05
+
+### Added
+
+- Cube rollouts now expose `equity_dt_unbeavered_se` on `CubeActionResult` and in `cubeful_rollout_to_dict` for the plain Double/Take standard error before beaver scaling or clamping, while `equity_dt_se` remains `0.0` on dropped-beaver (`-2.0`) payoffs. ([#172](https://github.com/HendrikReh/neongammon/issues/172))
+- Added `scripts/verify_local.sh` and `scripts/release_local.sh` for clean-worktree local verification (ASan/UBSan native tests, `bgbot_cpp` build, deterministic pytest suite with zero skips, and `--package` sdist/wheel checks) and local Apple Silicon release wheel builds (`cp310`–`cp314`) with optional GitHub Release upload, documented alongside strict Zensical handbook verification in [Verification and releases](docs/releasing.md). ([#179](https://github.com/HendrikReh/neongammon/pull/179), [#180](https://github.com/HendrikReh/neongammon/pull/180))
+
+### Changed
+
+- `neongammon probe` now requires the bundled bearoff database (`data/bearoff_1sided.db`) to be present and pass SHA-256 verification, rather than silently skipping it when missing. CLI JSON output (`--json`) now rejects non-finite numbers (`allow_nan=False`) and formats `OSError` and `TypeError` as structured JSON errors. ([#176](https://github.com/HendrikReh/neongammon/issues/176))
+- Installed-wheel tests (`tool.cibuildwheel.test-command`) now also run `tests/test_batch_models.py` and `tests/test_analyzer_model_reuse.py`, gating unbundled `stage5` parameters on model availability. ([#176](https://github.com/HendrikReh/neongammon/issues/176))
+
+### Fixed
+
+- **Optimal beaver rule and dead-beaver parity:** Only beaver when `max(-2.0, beaver_take_eq)` strictly improves the opponent's equity over plain Double/Take, eliminating suboptimal forced beavers on capped dead-beaver cubes and too-good-to-beaver (`actual_dt < -2.0`) equity gifts. Evaluate and roll out the dead `4 * cube_value` beaver branch consistently across `decision_from_raw_equities`, N-ply search (`cube_eval.cpp`), and cube rollouts (`rollout_runner.cpp`), eliminating divergence between N-ply and rollouts on capped cubes. ([#171](https://github.com/HendrikReh/neongammon/issues/171))
+- **Match-play 1-ply `max_cube_value` parity:** Forward `max_cube_value` in `_janowski_1ply_equity`, aligning scalar and batch 1-ply cubeful match evaluations on capped cubes. ([#173](https://github.com/HendrikReh/neongammon/issues/173))
+- **Multi-cube `default_x` isolation:** Compute `default_x` in `leaf_from_post_probs` from `cube_efficiency()` rather than cube slot 0, so slot 0's `contact_x` or `cube_x_override` cannot leak into subsequent cube slots in `cubeful_equity_nply_multi`. ([#174](https://github.com/HendrikReh/neongammon/issues/174))
+- **Native C ABI input validation (`neongammon_c`):** Reject invalid boards (negative bar counts, more than 15 checkers per side, empty boards), invalid Crawford contexts, invalid `max_cube_value` (negative, non-power-of-two, or smaller than `cube_value`), and non-finite `contact_x` / `contact_x_pip_slope` with `NG_ERR_INVALID_ARG`. ([#174](https://github.com/HendrikReh/neongammon/issues/174))
+- **Python helper and MLX training validation:** Validate GNUbg `n_plies` (`0..3`) and truncated cube-output bounds in `neongammon.gnubg`; bound move repetition counts (`1..4`) and sanitize header metadata in `neongammon.text_export`; validate output layer shape, finite inputs/targets/weights, and non-negative sample weights in `neongammon.sl_train`, writing checkpoints atomically via a unique temporary file in the target directory. ([#175](https://github.com/HendrikReh/neongammon/issues/175))
+
+### Documentation
+
+- Refreshed `README.md`, release documentation, and technical guides for 4.1.1. ([#181](https://github.com/HendrikReh/neongammon/pull/181))
+
 ## [4.1.0] - 2026-12-02
 
 ### Upgrade notes
@@ -1071,7 +1095,8 @@ The fork's first release.
   module before copying it, because `cp` over a loaded `.so` makes macOS kill
   the next import ([#12](https://github.com/HendrikReh/neongammon/pull/12)).
 
-[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/HendrikReh/neongammon/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/HendrikReh/neongammon/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/HendrikReh/neongammon/compare/v3.2.2...v4.0.0

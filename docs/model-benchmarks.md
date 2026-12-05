@@ -136,7 +136,7 @@ bgbot_cpp.score_benchmarks_5nn(scenarios,
     200, 400, 400, 400, 400)
 ```
 
-Training script: `python/run_stage5_training.py`
+Training script: `scripts/run_stage5_training.py`
 
 ### Stage 6 (5-NN, 100h purerace / 300h contact, 244 inputs, per-NN gpw)
 
@@ -187,7 +187,7 @@ Per-plan detail (Stage 5 1-ply):
 
 N decisions: 1,145 purerace, 1,247 racing, 1,516 attacking, 848 priming, 1,570 anchoring.
 
-Scripts: `python/generate_benchmark_pr.py`, `python/score_benchmark_pr.py`
+Scripts: `scripts/generate_benchmark_pr.py`, `scripts/score_benchmark_pr.py`
 
 ## Five-point difficulty profiles
 
@@ -423,7 +423,7 @@ Benchmark run: 2026-03-23, RTX 4070S / Windows, Stage 5 production model.
 **Reproducing:**
 
 ```bash
-python neongammon/scripts/archive/historical/rollout_cube_bench.py
+python scripts/archive/historical/rollout_cube_bench.py
 ```
 
 Edit the `configs` list in the script to select which configurations to run. Each
@@ -461,7 +461,7 @@ Loading:
 bgbot_cpp.score_benchmarks_pair(scenarios, weight_paths, hidden_sizes)
 ```
 
-Training scripts: `scripts/run_s7_training.py`, `scripts/run_s7_sl_training.py`,
+Training scripts: `scripts/run_stage7_training.py`, `scripts/run_s7_sl_training.py`,
 `scripts/run_s7_sl_phase34.py`
 
 ### S7 Pair-Filtered Benchmark Detail

@@ -1,22 +1,22 @@
 # NeonGammon Documentation
 
-NeonGammon analyzes checker plays and cube decisions on Apple Silicon Macs. To play against the engine in NeonDojo, follow the [desktop installation guide](https://hendrikreh.github.io/neondojo/open-sage-local/). For Python or command-line analysis, install the standalone wheel below.
+NeonGammon analyzes checker plays and cube decisions on Apple Silicon Macs. To use NeonGammon inside NeonDojo, see the [NeonDojo guide](https://hendrikreh.github.io/neondojo/open-sage-local/). For Python or command-line analysis, install the standalone wheel below.
 
 ## Install and check the engine
 
-Use native ARM64 CPython 3.10–3.14. Choose a wheel whose tag matches the interpreter, such as `cp312` for Python 3.12. The wheel includes the production model and the bearoff database. Download it from the release using a GitHub account with repository access. This example uses the authenticated GitHub CLI. If you already have the wheel, place it in `wheelhouse/` and skip the download. [4.1.0 release assets](https://github.com/HendrikReh/neongammon/releases/tag/v4.1.0)
+Use native ARM64 CPython 3.10–3.14. Choose a wheel whose tag matches the interpreter, such as `cp312` for Python 3.12. The wheel includes the production model and the bearoff database. Download it from the release using a GitHub account with repository access. This example uses the authenticated GitHub CLI. If you already have the wheel, place it in `wheelhouse/` and skip the download. [4.1.1 release assets](https://github.com/HendrikReh/neongammon/releases/tag/v4.1.1)
 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-4.1.0-cp312-cp312-macosx_11_0_arm64.whl
-gh release download v4.1.0 --repo HendrikReh/neongammon \
+wheel=neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl
+gh release download v4.1.1 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2
 ```
 
-Look for `PROBE OK`. The probe ranks the legal plays for an opening 3–1 and evaluates a cube decision. If it fails, run `python -m neongammon info` in the same environment to see the loaded extension path or load error, model availability and bearoff database status.
+Look for `PROBE OK`. The probe verifies the SHA-256 digests of the default model weights and bundled bearoff database, then ranks the legal plays for an opening 3–1 and evaluates a cube decision. If it fails, run `python -m neongammon info` in the same environment to see the loaded extension path or load error, model availability and bearoff database status.
 
 ## Analyze a decision
 
@@ -74,9 +74,9 @@ The first row should be **8/5 6/5**. Its equity difference is zero. A negative d
 
 | Document | Description |
 |---|---|
-| [model-history.md](model-history.md) | Model evolution (Stages 5–11m), cube-life and distillation experiments, Apple Silicon / Accelerate speedups, and resolved investigations |
+| [model-history.md](model-history.md) | Model evolution (Stages 5–11R2 / `stage11r`), cube-life and distillation experiments, Apple Silicon / Accelerate speedups, and resolved investigations |
 | [vibing.md](vibing.md) | Notes on AI-assisted development workflow in this codebase |
-| [releasing.md](releasing.md) | Local verification in a clean worktree and building, testing, and publishing release wheels |
+| [releasing.md](releasing.md) | Local verification in a clean worktree, strict handbook checks, and building, testing, and publishing release wheels |
 | [performance-handoff.md](performance-handoff.md) | Archived performance review handoff 1 (PRs #27–#36, completed) |
 | [performance-handoff-2.md](performance-handoff-2.md) | Archived performance review handoff 2 (PRs #41–#45, completed) |
 

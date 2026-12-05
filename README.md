@@ -11,7 +11,7 @@
 
 NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). It pairs a C++17 core with a Python package, a command-line interface, and a C ABI facade for ranking checker plays, evaluating cube decisions, running rollouts, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
-Use NeonGammon directly from Python or the CLI, or inside its companion desktop study app [NeonDojo](https://github.com/HendrikReh/neondojo) (which bundles an in-process Rust port of NeonGammon 4.1.0 and also supports the Python wheel).
+Use NeonGammon directly from Python or the CLI, or inside its companion desktop study app [NeonDojo](https://github.com/HendrikReh/neondojo), which runs an in-process Rust port of NeonGammon using this release’s weights and bearoff database.
 
 > **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Mobile platforms are outside the supported scope for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple’s Accelerate framework on the CPU matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream’s Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 container image used by `scripts/modal_rollout.py` for cloud rollouts.
 
@@ -61,7 +61,7 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 
 ## Installation & Building on Apple Silicon
 
-Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` weights and one-sided bearoff database.
+Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` (and `stage9`) weights and the one-sided bearoff database.
 
 For GPU training, select the `mlx` extra when installing the wheel or running `pip install '.[mlx]'` from a checkout. The `dev` extra adds build and test tools.
 
@@ -91,7 +91,7 @@ GitHub Actions test and wheel workflows are disabled; verify and package locally
 ```bash
 scripts/verify_local.sh                # committed HEAD in a clean worktree (ASan/UBSan + pytest)
 scripts/verify_local.sh --package      # also verify sdist manifest and installed wheel + CLI
-scripts/release_local.sh v4.1.0        # build & test arm64 wheels for Python 3.10–3.14
+scripts/release_local.sh v4.1.1        # build & test arm64 wheels for Python 3.10–3.14
 ```
 
 See [docs/releasing.md](docs/releasing.md) for details and `--upload` publishing steps.
@@ -117,9 +117,9 @@ Prefer the Python public API ([docs/api.md](docs/api.md)) or the `neongammon` CL
 
 - **Checker play analytics** (`BgBotAnalyzer.checker_play`, `batch_checker_play`): ranks all legal moves by cubeful or cubeless equity with post-move probabilities.
 - **Post-move analytics** (`BgBotAnalyzer.post_move_analytics`, `batch_post_move_evaluate`): cubeful equity, cubeless equity, and probabilities right before the opponent’s turn.
-- **Cube action analytics** (`BgBotAnalyzer.cube_action`, `cube_decision`, `batch_cube_action`, `batch_evaluate`): No Double / Double-Take / Double-Pass equities, `equity_dt_unbeavered`, optimal action, tree-based probabilities at 2–4 ply, and optional 2-ply per-roll details (`incl_2ply_details=True`).
+- **Cube action analytics** (`BgBotAnalyzer.cube_action`, `cube_decision`, `batch_cube_action`, `batch_cube_action_nply`, `batch_evaluate`): No Double / Double-Take / Double-Pass equities, `equity_dt_unbeavered` (and `equity_dt_unbeavered_se` on cube rollouts), optimal action, tree-based probabilities at 2–4 ply, and optional 2-ply per-roll details (`incl_2ply_details=True`).
 - **Per-roll luck & match info** (`roll_luck`, `luck_from_equities`, `neongammon.matchinfo`): signed dice-fortune equity from cube details, plus MET take points and gammon prices.
-- **Bearoff database & EPC** (`BgBotAnalyzer.epc`, `BearoffDB`): exact home-board bearoff probabilities and Effective Pip Count.
+- **Bearoff database & EPC** (`BgBotAnalyzer.epc`, `bgbot_cpp.BearoffDB`): exact home-board bearoff probabilities and Effective Pip Count.
 - **Game plan classification & board utilities** (`classify_game_plans`, `possible_moves`, `flip_board`, `is_race`, `is_crashed`, `check_game_over`).
 - **Simulation & difficulty presets** (`simulate_game`, `simulate_match`, `PureTDPolicy`, `Difficulty`, `DifficultyPolicy`).
 - **CLI & runtime diagnostics** (`neongammon info` / `probe` / `eval`, `runtime_info()`, `observe_thread_budgets()`): installation checks, SHA-256 asset verification, thread budgets, and JSON output.

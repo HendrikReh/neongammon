@@ -364,11 +364,11 @@ Not shipped. The candidates are in `models/rank_diag/` (untracked).
 ## Stage 5 Scores (historical baseline — NOT the production model)
 
 These are Stage 5's numbers, kept as the baseline the later stages are measured
-against. **The production model is `stage11`** (`PRODUCTION_MODEL` in
+against. **The production model is `stage11r`** (`PRODUCTION_MODEL` in
 `python/neongammon/weights.py`); its results live in the Stage 11 sections below and
 in `docs/model-benchmarks.md`. The 1-ply contact/race ER and PubEval figures here have
 not been re-run for Stage 11 — re-run `scripts/run_full_benchmark.py --model
-stage11` before quoting a headline 1-ply ER for the current engine.
+stage11r` before quoting a headline 1-ply ER for the current engine.
 
 | Metric (Stage 5) | 1-ply | Target |
 |--------|-------|--------|
@@ -632,7 +632,7 @@ footprint: ~43% of pasko-game backgame evals, ~9% of standard-game ones — so
 standard-game play is byte-equal to S9 outside rare deep backgames.
 
 **Where it lives.** `backgame_gate` + `backgame_blend_weight` +
-`blended_backgame_probs` + `select_nn_idx` in `cpp/src/neural_net.cpp` (sentinel
+`blended_backgame_probs` + `select_nn_idx` in `cpp/src/neural_net_routing.cpp` (sentinel
 handling in the batch methods and in `cube_eval.cpp`'s `eval_groups_pair`);
 constants in `neural_net.h`; the `stage10` registry entry (`extra_backgame`
 list) and 21-length `plan_names` in `python/neongammon/weights.py`. Weight files
@@ -711,8 +711,8 @@ Outputs `models/td_s11_bg_<cat>.weights(.best)`; promote by copying the three
 `.best` files to the `sl_s11_bg_*` names the registry points at.
 
 ```bash
-py -3.14 scripts/archive/stage11/run_s11_backgame_td.py --category deep --n-games 200000
-py -3.14 scripts/archive/stage11/run_s11_backgame_td.py --category all
+python scripts/archive/stage11/run_s11_backgame_td.py --category deep --n-games 200000
+python scripts/archive/stage11/run_s11_backgame_td.py --category all
 ```
 
 **Training step 2 — SL on rollout targets** (the quality stage, mirroring how
@@ -1545,8 +1545,9 @@ money 2.91 -> 1.87) while regressing 1-ply and 3-ply on the money
 benchmark — so the real fix is a family- and ply-dependent cube life, the
 ML implied-cube-life index `cube_efficiency` already reserves a slot for.
 The ply-dependent half of that fix landed on 2026-11-18: money analysis at
-1-ply and 2-ply now uses a higher contact cube life (see "Cube life by
-depth (money)" under "Doubling Cube"). Side findings, not fixed: the
+1-ply and 2-ply now uses a higher contact cube life (see
+[Money Contact Cube Life by Depth](multi-ply.md#money-contact-cube-life-by-depth)
+and [Money Contact Cube Life Tuning](#money-contact-cube-life-tuning)). Side findings, not fixed: the
 reference pipeline double-applies the beaver on opponent-owned records
 (harmless to PR); the S9-play snake reference's cube values are
 trial-player distorted (its 3-ply cube PR is worst, the twin's best); and

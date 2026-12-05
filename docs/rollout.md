@@ -46,8 +46,9 @@ to produce:
   state, a single-branch cubeful rollout produces a VR-adjusted cubeful
   equity from the same trials that produce the cubeless probs.
 - **Cubeful ND / DT equities**: For cube decisions, two branches (No-Double and
-  Double/Take) are simulated simultaneously from a pre-roll board, producing
-  ND and DT cubeful equities with standard errors.
+  Double/Take) — plus a third dead `4*cv` beaver branch when a capped dead beaver
+  is legal (`4*cv == max_cube_value`) — are simulated simultaneously from a pre-roll
+  board, producing ND and DT cubeful equities with standard errors.
 
 Rollouts are used for three purposes:
 
@@ -321,7 +322,7 @@ The per-trial VR-corrected probs and equity are returned as the trial result.
 ### Cubeful VR
 
 When the trial carries any active cube branches (single-branch cubeful position
-evaluation, §7, or two-branch cube decision evaluation, §8), each branch tracks
+evaluation, §6, or two-/three-branch cube decision evaluation, §7), each branch tracks
 its own VR luck in cubeful basis-cube SP-perspective value space:
 
 ```
@@ -372,7 +373,8 @@ TrialResult run_trial_unified(
     board,              // Starting position
     start_post_move,    // true = post-move (opponent first), false = pre-roll (SP first)
     branches[],         // Array of CubefulBranch (or null for cubeless)
-    n_branches,         // 0 = cubeless, 1 = cubeful position, 2 = cubeful cube decision
+    n_branches,         // 0 = cubeless, 1 = cubeful position, 2 = cube decision (ND+DT),
+                        // 3 = cube decision with capped dead 4*cv beaver branch (max 4)
     dice_seq,           // Pre-generated dice pairs for this trial
     max_moves,          // Maximum half-moves before forced stop
     move0_cache,        // Optional shared cache for first-move decisions
@@ -477,7 +479,9 @@ affect take/pass decisions.
 
 If the mover doubles:
 - **Take:** `cube_value *= 2`, opponent now owns
-- **Beaver:** `cube_value *= 4`, opponent owns (double + immediate redouble)
+- **Beaver:** If the doubler drops an unprofitable beaver (`cd.equity_dt <= -2.0`),
+  the branch terminates immediately with `-2 * cube_value / basis_cube` (VR-corrected).
+  Otherwise `cube_value *= 4`, opponent owns (double + immediate redouble).
 - **Pass:** Branch terminates with DP equity (the value of winning the current
   cube), VR-corrected: `final_equity = dp_value - accumulated_vr_luck`
 
@@ -656,26 +660,32 @@ struct CubefulPositionResult {               // Cubeful position rollout result
 
 The cube decision rollout evaluates a doubling decision by simulating two
 branches — ND (No Double) and DT (Double/Take) — simultaneously with the same
-dice sequences.
+dice sequences. When a capped dead beaver is legal (`beaver_cube_is_dead(cube)`,
+i.e. money play with `beaver=true` and `4 * cube_value == max_cube_value`), a
+third branch at `4 * cube_value` (owned by opponent, dead cube) is simulated
+alongside ND and DT so rollouts and N-ply agree on capped dead-beaver cubes.
 
 ### Entry Point: `cubeful_cube_decision(pre_roll_board, cube)`
 
 1. Pre-generate stratified dice sequences.
-2. Create two branch templates from the cube state:
+2. Create branch templates from the cube state:
    - **ND branch:** Same cube state as input (player hasn't doubled).
-   - **DT branch:** Cube value doubled, opponent owns.
-   - Both branches share `basis_cube = cube.cube_value` for normalization.
+   - **DT branch:** Cube value doubled (`2 * cv`), opponent owns.
+   - **Dead-beaver branch (only when `beaver_cube_is_dead(cube)`):** Cube value
+     quadrupled (`4 * cv`, dead at the cap), opponent owns (`n_branches = 3`).
+   - All branches share `basis_cube = cube.cube_value` for normalization.
 3. Prefill move0 and move1 caches for the pre-roll board. When
-   `cubeful_trial_moves` is on, prefill receives both branch cube states
-   (ND + DT) and stamps `chosen[]` with the cubeful-best move for
-   `branches[0]` (the ND branch, which both branches share).
+   `cubeful_trial_moves` is on, prefill receives all active branch cube states
+   and stamps `chosen[]` with the cubeful-best move for
+   `branches[0]` (the ND branch, which all branches share).
 4. Run trials in parallel, each calling `run_trial_unified` with
-   `start_post_move = false`, `branches = [nd_copy, dt_copy]`, `n_branches = 2`.
-5. Aggregate per-trial ND and DT equities into means and standard errors.
+   `start_post_move = false`, `branches = [nd_copy, dt_copy, ...]`, `n_branches = 2` (or `3`).
+5. Aggregate per-trial ND, DT, and (when present) dead-beaver equities into means
+   and standard errors.
 
 ### Branch State: `CubefulBranch`
 
-Used by both single-branch (§6 cubeful position) and two-branch (§7 cube
+Used by single-branch (§6 cubeful position) and multi-branch (§7 cube
 decision) modes:
 ```
 struct CubefulBranch {
@@ -724,12 +734,38 @@ struct CubefulRolloutResult {
     double nd_se;           // Standard error of ND
     double dt_equity;       // Mean DT equity (basis cube units)
     double dt_se;           // Standard error of DT
+    bool has_beaver;        // True when a dead 4*cv beaver branch was rolled out
+    double beaver_equity;   // Mean dead 4*cv beaver branch equity (basis cube units)
+    double beaver_se;       // Standard error of dead 4*cv beaver branch
     RolloutResult cubeless; // Cubeless probs/equity from the same trials
 };
 ```
 
 The cubeless results are always computed alongside the cubeful branches (from the
 same trial games), providing cubeless pre-roll probabilities for display.
+
+### Beaver Decision and Standard Errors
+
+`decision_from_raw_equities()` converts the raw branch means into the final
+`CubeDecision` using the optimal beaver rule shared with N-ply search (see
+[docs/multi-ply.md](multi-ply.md#beaver-rule)): `beaver_take_eq` is
+`beaver_equity` when `has_beaver` is true (capped dead `4*cv` branch) or
+`2 * dt_equity` when the beavered cube is live, and the opponent beavers only
+when `max(-2.0, beaver_take_eq) < dt_equity`.
+
+When formatting rollout results for Python (`cubeful_rollout_to_dict`,
+`CubeActionResult`):
+
+- `equity_dt_unbeavered` and `equity_dt_unbeavered_se` always report the plain
+  Double/Take estimate and its raw SE (`dt_se` in money play; converted via
+  `mwc_se_to_eq_se` in match play).
+- `equity_dt` and `equity_dt_se` report the effective DT outcome after beaver
+  handling:
+  - **Dropped beaver** (`is_beaver` and `equity_dt <= -2.0`): `equity_dt = -2.0`
+    and `equity_dt_se = 0.0` (deterministic drop payoff).
+  - **Taken beaver**: `equity_dt_se = beaver_se` when `has_beaver` is true, or
+    `2 * dt_se` for a live beaver.
+  - **No beaver**: `equity_dt_se = dt_se` (match-converted in match play).
 
 ## 8. Move Selection Strategies During Trials
 
@@ -1019,7 +1055,8 @@ on the same position counted 58 post-opening VR cache hits, up from zero.
 
 ### Move-1 Cube-Decision Cache
 
-At half-move 1 the board (one per first roll) and both branch cube states are
+At half-move 1 the board (one per first roll) and active branch cube states (up to
+4 branches, covering ND, DT, and an optional dead `4*cv` beaver branch) are
 identical across all trials, so escalated N-ply cube decisions there are
 deterministic per first roll. The first trial to need the decision for a
 given first roll computes it (CAS-claimed) and stores the per-branch
@@ -1261,7 +1298,11 @@ The `max(0, ...)` guard handles floating-point underflow.
 ### Cubeful Aggregation
 
 - `nd_equity`, `nd_se`: Mean and SE of per-trial ND branch equities.
-- `dt_equity`, `dt_se`: Mean and SE of per-trial DT branch equities.
+- `dt_equity`, `dt_se`: Mean and SE of per-trial plain DT branch equities.
+- `beaver_equity`, `beaver_se` (when `has_beaver` is true): Mean and SE of
+  per-trial dead `4*cv` beaver branch equities. See §7 ("Beaver Decision and
+  Standard Errors") for how `equity_dt_se` and `equity_dt_unbeavered_se` are
+  derived from these values.
 - `cubeless.*`: Full cubeless results from the same trial games.
 
 ## 14. Performance Optimizations

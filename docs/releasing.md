@@ -39,8 +39,8 @@ The strict build checks links and section anchors and writes the searchable site
 Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, commit, and tag the commit. Then build and test the assets:
 
 ```bash
-git tag v4.1.0
-scripts/release_local.sh v4.1.0
+git tag v4.1.1
+scripts/release_local.sh v4.1.1
 ```
 
 The script stops unless the tag's `pyproject.toml` has the same version. It runs `scripts/verify_local.sh --commit <tag> --package`, then builds one wheel for each CPython version in `tool.cibuildwheel.build` (3.10 to 3.14). The wheels use `uv`-managed interpreters, which `uv` downloads on first use. They need neither the python.org installers nor `sudo`. `MACOSX_DEPLOYMENT_TARGET=11.0` gives them the `macosx_11_0_arm64` platform tag of earlier releases.
@@ -54,8 +54,8 @@ For each wheel the script:
 The wheels and the sdist end up in `build/release/<tag>/` of the main checkout. To publish them, push the tag and rerun the script with `--upload`. It creates the GitHub release if it does not exist yet, with the notes "See CHANGELOG.md.", and replaces assets of the same name:
 
 ```bash
-git push origin v4.1.0
-scripts/release_local.sh v4.1.0 --upload
+git push origin v4.1.1
+scripts/release_local.sh v4.1.1 --upload
 ```
 
-NeonDojo installs the `cp312` wheel from the release by its SHA-256 in `tools/open-sage/requirements-macos-arm64.lock`. Update that hash in NeonDojo after publishing, because a rebuilt wheel has a different hash.
+NeonDojo fetches the `cp312` wheel from the release by its SHA-256 in `tools/open-sage/requirements-macos-arm64.lock` (for its bundled weights and bearoff database). Update that hash in NeonDojo after publishing, because a rebuilt wheel has a different hash.

@@ -72,6 +72,15 @@ and random init from `bgbot_cpp.NeuralNetwork(nh, ni, 0.1, seed)`.
 `tests/test_sl_train.py` holds the MLX weights to a float64 NumPy
 transcription of the update rules (2e-5).
 
+**Input validation and atomic writes:** `supervised_train` /
+`supervised_train_preencoded` verify that `inputs`, `targets`, and
+`sample_weights` contain only finite values, reject negative `sample_weights`
+(`ValueError`), and check that any loaded initial weights match both the hidden
+`(n_hidden, n_inputs)` and output `(5, n_hidden)` shapes (`RuntimeError`).
+`write_weights` rejects non-finite weights (`ValueError`) and writes atomically
+via a unique `tempfile.NamedTemporaryFile` in the target directory followed by
+`os.replace()`, unlinking the temporary file on error.
+
 Measured 2026-11-17 on the M4 Pro (CPU busy with a rollout job): the snake-net
 recipe (`run_s11_containment_sl.py --family-data s11-bg-snake-rollout`, from
 `sl_s9_prim_race`, 20k ep @ α=3.1 + 60k ep @ α=1.0, batch 4096) reaches
@@ -141,7 +150,7 @@ For primary Modal documentation links and rollout policy-dependence references (
 
 To train a new 5-NN model (e.g., with different hidden sizes), follow these steps.
 The process is long-running (~25-30 hours total for the historical Stage 5 5-NN schedule;
-the current `stage11` production model builds on a 17-NN pair model plus specialized
+the current `stage11r` (Stage 11 R2) production model builds on a 17-NN pair model plus specialized
 backgame/containment nets — see the pair-strategy and backgame sections below).
 
 **Step 1: Create a training script** based on `scripts/run_stage5_training.py`.

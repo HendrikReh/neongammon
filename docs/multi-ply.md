@@ -159,6 +159,10 @@ No Double for the side with initiative):
   `CubeInfo.contact_x_pip_slope` (default `0`), resolved in `resolve_cube_x()` /
   `contact_cube_x()` in `cpp/src/cube.cpp` (bound as `bgbot_cpp.contact_cube_x`). Both
   are included in the cubeful cache key. C++ callers that omit them keep `0.68`.
+  In multi-cube leaf evaluation (`leaf_from_post_probs` in `cpp/src/cube_eval.cpp`),
+  `default_x` is computed directly from `cube_efficiency(pre_roll_probs, race, leaf_pp, leaf_op)`
+  rather than from slot 0's `CubeInfo`, so a `contact_x` or `cube_x_override` on slot 0
+  never leaks into subsequent slots in `cubeful_equity_nply_multi`.
 - **Tests & tuning history:** `tests/test_contact_cube_life.py` (`tests/test_2ply_details.py`
   pins the table empty to compare interior nodes with standalone shallower calls). Tuning
   and XG validation tables live in [docs/model-history.md](model-history.md#money-contact-cube-life-tuning).
@@ -286,8 +290,13 @@ for each pair i:
         else (match):
             rDT = expanded_equities[2i + 1]        // MWC space, no scaling
 
-        if beaver enabled and 4 * current cube is within the cap and rDT < 0:
-            rDT = 2 * rDT                          // Double/Beaver = 2 * Double/Take
+        if can_beaver_after_double(cube):
+            beaver_take_eq = beaver_cube_is_dead(cube)
+                             ? 4 * cubeless_equity(pre_roll_probs)
+                             : 2 * rDT
+            beaver_eq = max(-2.0, beaver_take_eq)
+            if beaver_eq < rDT:
+                rDT = beaver_eq                    // Optimal beaver (with -2.0 drop floor)
 
         if money:
             rDP = 1.0
@@ -471,12 +480,20 @@ function cube_decision_nply(board, cube, strategy, n_plies):
 
 ```
 E_ND = results[0]
-E_DT = 2 * results[1]     // scale from doubled-cube to original cube
+actual_dt = 2 * results[1]        // scale from doubled-cube to original cube
+equity_dt_unbeavered = actual_dt  // plain Double/Take before beaver handling
+E_DT = actual_dt
 E_DP = 1.0
+is_beaver = false
 
-if beaver enabled and 4 * current cube is within the cap and E_DT < 0:
-    E_DT = 2 * E_DT       // Double/Beaver equity
-    is_beaver = true
+if can_beaver_after_double(cube):
+    // When 4 * cv hits max_cube_value, beaver_raw supplies the dead 4*cv branch
+    // (4 * cubeless_equity at 1-ply/N-ply, or the rolled-out dead 4*cv branch).
+    beaver_take_eq = beaver_raw ? scale_beaver(beaver_raw) : (2 * actual_dt)
+    beaver_eq = max(-2.0, beaver_take_eq)   // doubler can drop a beaver for -2.0
+    if beaver_eq < actual_dt:               // opponent beavers only if strictly better
+        E_DT = beaver_eq
+        is_beaver = true
 
 should_double = min(E_DT, E_DP) > E_ND
 should_take = E_DT ≤ E_DP
@@ -1301,7 +1318,10 @@ A dead cube bypasses Janowski entirely and evaluates to the cubeless value.
 That value is expressed in the units the surrounding computation carries —
 MWC for match play, equity for money — because the recursion works in MWC
 space at a match score (see below). The same rule governs `can_double()`, so
-the doubling decision and the equity conversion never disagree.
+the doubling decision and the equity conversion never disagree. Structural cube
+caps (`max_cube_value > 0`) are enforced consistently across both 1-ply match-play
+Janowski (`cl2cf` / `_janowski_1ply_equity` in scalar and batch paths) and N-ply
+recursion.
 
 ### Match Play in the N-Ply Recursion
 
@@ -1350,21 +1370,50 @@ because `owner ≠ CENTERED`. No explicit deactivation needed.
 
 ### Beaver Rule
 
-After being doubled, the opponent can immediately redouble (beaver) while retaining
-cube ownership. The engine considers a beaver when DT equity is negative from
-the doubler's perspective and the redoubled cube fits within the cap. When
-accepting a double reaches the cap, the take is valued at dead-cube equity.
+After being doubled in a money game with `beaver=true`, the opponent can
+immediately redouble (beaver) while retaining cube ownership whenever
+`can_beaver_after_double(cube)` holds (`max_cube_value == 0` or
+`4 * cube_value <= max_cube_value`).
+
+Let `actual_dt` be the plain Double/Take equity in initial-cube units (recorded
+as `equity_dt_unbeavered`). Evaluating the opponent's beaver option has two
+cases:
+
+- **Live beaver (`max_cube_value == 0` or `8 * cube_value <= max_cube_value`):**
+  beavering doubles the stakes while keeping opponent ownership, so
+  `beaver_take_eq = 2 * actual_dt` (exact because `cl2cf_money()` returns equity
+  per cube unit, independent of absolute cube value).
+- **Capped dead beaver (`beaver_cube_is_dead(cube)`, i.e. `max_cube_value > 0`
+  and `4 * cube_value == max_cube_value`, such as `cv = 2, max_cube_value = 8`):**
+  no further redoubles are legal after the beaver, so the `4 * cv` cube is dead.
+  In 1-ply and N-ply evaluation `beaver_take_eq = 4 * cubeless_equity(pre_roll_probs)`;
+  in rollouts a dedicated dead `4 * cv` branch is rolled out directly (see
+  [docs/rollout.md](rollout.md#7-cube-decision-rollout)).
+
+Because the original doubler can drop an unprofitable beaver for `-2.0`
+(in initial-cube units), the effective beaver equity is:
 
 ```
-DB equity = 2 * DT equity
+beaver_eq = max(-2.0, beaver_take_eq)
 ```
 
-This is exact because `cl2cf_money()` returns equity normalized to cube=1,
-independent of absolute cube value. A beaver doubles the cube value but keeps the
-same ownership, so equity scales linearly.
+**Optimal beaver condition:** the opponent beavers **only when**
+`beaver_eq < actual_dt` — i.e., when beavering strictly improves the opponent's
+equity over plain Double/Take. This prevents two bugs that a naive `actual_dt < 0`
+trigger would introduce:
 
-Applied in both 1-ply and N-ply decisions, and within get_ecf3 at each recursion
-level.
+1. **Suboptimal forced beavers on capped dead-beaver cubes:** when `4 * cv` hits
+   the cap, a dead `4 * cv` cube can be worse for the opponent than taking a live
+   `2 * cv` cube (giving `beaver_take_eq >= actual_dt`), so the opponent declines
+   to beaver.
+2. **Too-good-to-beaver equity gifts:** when `actual_dt <= -2.0` (e.g. a severe
+   gammon-loss position), beavering would cap the opponent's gain at `+2.0` by
+   allowing the doubler to drop for `-2.0`; the opponent instead takes without
+   beavering.
+
+This rule is applied identically across `decision_from_raw_equities` (1-ply,
+N-ply, and rollouts), `get_ecf3_local` (internal N-ply tree collapse), and
+`opponent_roll_equities` (2-ply detail extraction).
 
 ## 14. 2-Ply Detail Extraction
 
@@ -1403,7 +1452,11 @@ Two sections (ND and DT scenarios), each containing 21 player roll entries:
 
 All equities are normalized to per-initial-cube units. The DT section equities
 reflect the opponent's optimal cube action at the doubled cube level, scaled back to
-per-initial-cube units.
+per-initial-cube units. When the opponent doubles and the player optimally beavers
+in money play (`opponent_roll_equities`), the same optimal beaver rule applies:
+dropped beavers (`beaver_take_eq <= -2.0`) set `opponent_dp = true` with empty
+`opponent_rolls`, and capped dead `4 * cv` beavers score each opponent roll with
+its `cubeless_equity` scaled by `4 * cv / initial_cv`.
 
 Move selection at both levels is the engine's: 1-ply cubeful equity against
 the primary cube state (the ND scenario's), so the ND and DT sections share one
