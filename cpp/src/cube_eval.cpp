@@ -321,8 +321,7 @@ struct DiceNetworkBase {
 };
 #endif
 
-template <class S>
-void eval_groups_pair(const S& s, const std::vector<Board>& cands,
+void eval_groups_pair(const RoutedStrategy& s, const std::vector<Board>& cands,
                       const int* idxs, int n, const CubeSearchNode& node,
                       std::array<float, NUM_OUTPUTS>* out, int pinned = -1)
 {
@@ -334,12 +333,6 @@ void eval_groups_pair(const S& s, const std::vector<Board>& cands,
     for (int j = 0; j < n; ++j) {
         nn_idx_of[j] = (pinned >= 0 && !is_race(cands[idxs[j]]))
             ? pinned : s.nn_index_for(cands[idxs[j]]);
-        if (nn_idx_of[j] >= BLENDED_SENTINEL_BASE) {
-            // Blended backgame sentinel (21-NN hybrid): no shared base,
-            // evaluate directly via the strategy's blend-aware probs.
-            out[idxs[j]] = s.probs_with_nn(cands[idxs[j]], nn_idx_of[j]);
-            done[j] = 1;
-        }
     }
 
 #if defined(BGBOT_USE_ACCELERATE)
@@ -364,38 +357,23 @@ void eval_groups_pair(const S& s, const std::vector<Board>& cands,
         const NeuralNetwork& nn = *s.nn(nidx);
         const bool is_pr = (nidx == 0);
         const int ni = nn.n_inputs();
-        const int slot_width = is_pr ? TESAURO_INPUTS : EXTENDED_CONTACT_INPUTS;
-        const bool standard_width = !std::is_same_v<S, GamePlanPairStrategy> || ni == slot_width;
 
         encoded.resize(static_cast<size_t>(m) * ni);
-        if (standard_width) {
-            auto& base_slot = base_by_depth[node.depth][is_pr ? 1 : 0];
-            if (base_slot.node != node.id) {
-                if (is_pr) {
-                    auto inp = compute_tesauro_inputs(node.board);
-                    std::copy_n(inp.data(), TESAURO_INPUTS, base_slot.inputs.data());
-                } else {
-                    auto inp = compute_extended_contact_inputs(node.board);
-                    std::copy_n(inp.data(), EXTENDED_CONTACT_INPUTS, base_slot.inputs.data());
-                }
-                base_slot.node = node.id;
+        auto& base_slot = base_by_depth[node.depth][is_pr ? 1 : 0];
+        if (base_slot.node != node.id) {
+            if (is_pr) {
+                auto inp = compute_tesauro_inputs(node.board);
+                std::copy_n(inp.data(), TESAURO_INPUTS, base_slot.inputs.data());
+            } else {
+                auto inp = compute_extended_contact_inputs(node.board);
+                std::copy_n(inp.data(), EXTENDED_CONTACT_INPUTS, base_slot.inputs.data());
             }
-            for (int g = 0; g < m; ++g) {
-                encode_board_from_base(cands[members[g]], node.board,
-                                       base_slot.inputs.data(), is_pr,
-                                       &encoded[static_cast<size_t>(g) * ni]);
-            }
-        } else {
-            for (int g = 0; g < m; ++g) {
-                float* row = &encoded[static_cast<size_t>(g) * ni];
-                if (is_pr) {
-                    auto inp = compute_tesauro_inputs(cands[members[g]]);
-                    std::copy_n(inp.data(), ni, row);
-                } else {
-                    auto inp = compute_extended_contact_inputs(cands[members[g]]);
-                    std::copy_n(inp.data(), ni, row);
-                }
-            }
+            base_slot.node = node.id;
+        }
+        for (int g = 0; g < m; ++g) {
+            encode_board_from_base(cands[members[g]], node.board,
+                                   base_slot.inputs.data(), is_pr,
+                                   &encoded[static_cast<size_t>(g) * ni]);
         }
         if (m < 4) {
             if (m == 1) {
@@ -437,10 +415,6 @@ void eval_groups_pair(const S& s, const std::vector<Board>& cands,
         auto& saved_base = slot.hidden;
         auto& saved_inputs = slot.inputs;
         const bool is_pr = (nidx == 0);
-        // Only the constructor taking prebuilt pair nets can supply a network
-        // that consumes a prefix of its slot's standard encoding.
-        const int slot_width = is_pr ? TESAURO_INPUTS : EXTENDED_CONTACT_INPUTS;
-        const bool standard_width = !std::is_same_v<S, GamePlanPairStrategy> || ni == slot_width;
 
         const Board& base = node.board;
         if (slot.node != node.id) {
@@ -455,16 +429,8 @@ void eval_groups_pair(const S& s, const std::vector<Board>& cands,
         }
         for (int k = j; k < n; ++k) {
             if (done[k] || nn_idx_of[k] != nidx) continue;
-            if (standard_width) {
-                out[idxs[k]] = nn.forward_board_from_base(
-                    cands[idxs[k]], base, saved_base.data(), saved_inputs.data());
-            } else {
-                const auto from_prefix = [&](const auto& inputs) {
-                    return nn.forward_from_base(inputs.data(), saved_base.data(), saved_inputs.data());
-                };
-                out[idxs[k]] = is_pr ? from_prefix(compute_tesauro_inputs(cands[idxs[k]]))
-                                     : from_prefix(compute_extended_contact_inputs(cands[idxs[k]]));
-            }
+            out[idxs[k]] = nn.forward_board_from_base(
+                cands[idxs[k]], base, saved_base.data(), saved_inputs.data());
             done[k] = 1;
         }
     }
@@ -1222,15 +1188,7 @@ void eval_pre_roll_1ply_multi(
 
 } // namespace
 
-bool GamePlanPairStrategy::cube_candidate_probs(
-    const std::vector<Board>& candidates, const int* indices, int count,
-    const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out, int pinned) const
-{
-    eval_groups_pair(*this, candidates, indices, count, node, out, pinned);
-    return true;
-}
-
-bool BackgameAwarePairStrategy::cube_candidate_probs(
+bool RoutedStrategy::cube_candidate_probs(
     const std::vector<Board>& candidates, const int* indices, int count,
     const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out, int pinned) const
 {

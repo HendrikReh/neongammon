@@ -1320,7 +1320,7 @@ never clobber an outer frame's candidate vector.
 At every VR half-move (and during `populate_move1_cache_entry`),
 `evaluate_vr_rolls` dispatches to `try_rollout_vr_rolls`
 ([`cpp/include/bgbot/rollout_vr.h`](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/rollout_vr.h)) whenever
-the base strategy is an unblended `BackgameAwarePairStrategy` and the opponent
+the base strategy is an unblended `RoutedStrategy` and the opponent
 is not already in the bearoff home board (so no bearoff-DB boundary exists):
 
 - **Apple Silicon (`BGBOT_USE_ACCELERATE`, default):** deduplicates all
@@ -1336,7 +1336,7 @@ is not already in the bearoff home board (so no bearoff-DB boundary exists):
 - **Fallback (bearoff positions, blended backgames, or other strategies):**
   falls back to per-roll `best_move_probs_for_candidates` (exact bearoff-DB
   ranking when any candidate is in DB range; batched
-  `Strategy::best_move_index_cubeful_multi` for `BackgameAwarePairStrategy`;
+  `Strategy::best_move_index_cubeful_multi` for `RoutedStrategy`;
   `batch_evaluate_candidates_best_prob` otherwise).
 - **Phase 4 reuse:** at 1-ply moves (`using_base`), Phase 4 reuses
   `best_candidate_idx[actual_idx]` directly for both cubeless and cube-aware

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Mark Higgins
 """
 Tests for the Stage 11 backgame category (backgame_category + the 20-NN
-BackgameAwarePairStrategy selection).
+RoutedStrategy selection).
 
 The category rules under test (see neural_net.h):
   - exactly two anchors: both on the 1/2/3 points -> deep; none deeper than
@@ -131,13 +131,15 @@ class TestStage11Selection(unittest.TestCase):
     def setUpClass(cls):
         import tempfile
 
-        from neongammon.weights import WeightConfigPair
+        from neongammon.weights import WeightConfig
 
-        cls.s9 = WeightConfigPair.from_model("stage9")
+        cls.prod = WeightConfig.default()
         try:
-            cls.s9.validate()
+            cls.prod.validate()
         except FileNotFoundError:
-            raise unittest.SkipTest("stage9 weights not present")
+            raise unittest.SkipTest("production model weights not present")
+        cls.ref_paths = cls.prod.paths[:17]
+        cls.ref_hiddens = cls.prod.hiddens[:17]
 
         # Three random-init backgame NNs, written by a 0-game training run
         # (it saves the freshly initialised weights at its final checkpoint).
@@ -148,14 +150,16 @@ class TestStage11Selection(unittest.TestCase):
             bgbot_cpp.td_train_backgame_truncated(
                 n_games=0, model_name=f"td_test_bg_{cat}",
                 models_dir=cls.tmp.name, start_boards=[seed_board],
-                ref_weight_paths=cls.s9.paths, ref_hidden_sizes=cls.s9.hiddens)
+                ref_weight_paths=cls.ref_paths, ref_hidden_sizes=cls.ref_hiddens)
             extras.append(os.path.join(cls.tmp.name, f"td_test_bg_{cat}.weights"))
 
-        cls.paths = cls.s9.paths[:17] + extras
-        cls.hiddens = cls.s9.hiddens[:17] + [400, 400, 400]
-        cls.s11 = bgbot_cpp.BackgameAwarePairStrategy(cls.paths, cls.hiddens)
-        cls.s9_strat = bgbot_cpp.BackgameAwarePairStrategy(
-            cls.s9.paths, cls.s9.hiddens)
+        cls.paths = cls.prod.paths[:17] + extras
+        cls.hiddens = cls.prod.hiddens[:17] + [400, 400, 400]
+        trio_routing = bgbot_cpp.RoutingManifest()
+        trio_routing.backgame_categories = [17, 18, 19]
+        cls.s11 = bgbot_cpp.RoutedStrategy(cls.paths, cls.hiddens, trio_routing)
+        cls.pair_strat = bgbot_cpp.RoutedStrategy(
+            cls.ref_paths, cls.ref_hiddens, bgbot_cpp.RoutingManifest())
 
     @classmethod
     def tearDownClass(cls):
@@ -210,14 +214,18 @@ class TestStage11Selection(unittest.TestCase):
         for name in ("td_test_bg_p3", "td_test_bg_containment"):
             bgbot_cpp.td_train_backgame_truncated(
                 n_games=0, model_name=name, models_dir=self.tmp.name,
-                start_boards=[seed_board], ref_weight_paths=self.s9.paths,
-                ref_hidden_sizes=self.s9.hiddens)
+                start_boards=[seed_board], ref_weight_paths=self.ref_paths,
+                ref_hidden_sizes=self.ref_hiddens)
             extras.append(os.path.join(self.tmp.name, f"{name}.weights"))
-        phased = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras, self.hiddens + [400, 400], True)
-        # The flag demands exactly the phased count.
-        with self.assertRaises(RuntimeError):
-            bgbot_cpp.BackgameAwarePairStrategy(self.paths, self.hiddens, True)
+        phased_routing = bgbot_cpp.RoutingManifest()
+        phased_routing.backgame_categories = [17, 18, 19]
+        phased_routing.early_containment = 20
+        phased_routing.containment = 21
+        phased = bgbot_cpp.RoutedStrategy(
+            self.paths + extras, self.hiddens + [400, 400], phased_routing)
+        # Out-of-bounds manifest slots are rejected.
+        with self.assertRaises(ValueError):
+            bgbot_cpp.RoutedStrategy(self.paths, self.hiddens, phased_routing)
 
         # Snake: a far-side prime holding one straggler, opponent crunched,
         # nobody off -> early containment. Lamford 01: 12 off -> late.
@@ -312,17 +320,27 @@ class TestStage11Selection(unittest.TestCase):
         for name in ("td_test_bg_p3s", "td_test_bg_containments", "td_test_bg_snake"):
             bgbot_cpp.td_train_backgame_truncated(
                 n_games=0, model_name=name, models_dir=self.tmp.name,
-                start_boards=[seed_board], ref_weight_paths=self.s9.paths,
-                ref_hidden_sizes=self.s9.hiddens)
+                start_boards=[seed_board], ref_weight_paths=self.ref_paths,
+                ref_hidden_sizes=self.ref_hiddens)
             extras.append(os.path.join(self.tmp.name, f"{name}.weights"))
-        phased = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras[:2], self.hiddens + [400, 400], True)
-        snaked = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras, self.hiddens + [400, 400, 400], True)
-        # 24 is the massive layout (tested below); 25 is nothing.
-        with self.assertRaises(RuntimeError):
-            bgbot_cpp.BackgameAwarePairStrategy(
-                self.paths + extras + extras[:2], self.hiddens + [400] * 5, True)
+        phased_routing = bgbot_cpp.RoutingManifest()
+        phased_routing.backgame_categories = [17, 18, 19]
+        phased_routing.early_containment = 20
+        phased_routing.containment = 21
+        phased = bgbot_cpp.RoutedStrategy(
+            self.paths + extras[:2], self.hiddens + [400, 400], phased_routing)
+        snake_routing = bgbot_cpp.RoutingManifest()
+        snake_routing.backgame_categories = [17, 18, 19]
+        snake_routing.early_containment = 20
+        snake_routing.containment = 21
+        snake_routing.snake = 22
+        snake_routing.root_pins = [22]
+        snaked = bgbot_cpp.RoutedStrategy(
+            self.paths + extras, self.hiddens + [400, 400, 400], snake_routing)
+        # Out-of-bounds snake slot is rejected.
+        with self.assertRaises(ValueError):
+            bgbot_cpp.RoutedStrategy(
+                self.paths + extras[:2], self.hiddens + [400, 400], snake_routing)
 
         from neongammon.board import STARTING_BOARD
         snake = [0,0,0,-1,0,0,0,0,0,0,0,0,0,1,0,1,0,2,3,3,2,2,1,-7,-7,0]
@@ -397,18 +415,31 @@ class TestStage11Selection(unittest.TestCase):
         for name in ("td_test_bg_p3m", "td_test_bg_containmentm", "td_test_bg_snakem", "td_test_bg_massivem"):
             bgbot_cpp.td_train_backgame_truncated(
                 n_games=0, model_name=name, models_dir=self.tmp.name,
-                start_boards=[seed_board], ref_weight_paths=self.s9.paths,
-                ref_hidden_sizes=self.s9.hiddens)
+                start_boards=[seed_board], ref_weight_paths=self.ref_paths,
+                ref_hidden_sizes=self.ref_hiddens)
             extras.append(os.path.join(self.tmp.name, f"{name}.weights"))
-        snaked = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras[:3], self.hiddens + [400] * 3, True)
-        massive = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras, self.hiddens + [400] * 4, True)
+        snake_routing = bgbot_cpp.RoutingManifest()
+        snake_routing.backgame_categories = [17, 18, 19]
+        snake_routing.early_containment = 20
+        snake_routing.containment = 21
+        snake_routing.snake = 22
+        snake_routing.root_pins = [22]
+        snaked = bgbot_cpp.RoutedStrategy(
+            self.paths + extras[:3], self.hiddens + [400] * 3, snake_routing)
+        massive_routing = bgbot_cpp.RoutingManifest()
+        massive_routing.backgame_categories = [17, 18, 19]
+        massive_routing.early_containment = 20
+        massive_routing.containment = 21
+        massive_routing.snake = 22
+        massive_routing.massive = 23
+        massive_routing.root_pins = [22]
+        massive = bgbot_cpp.RoutedStrategy(
+            self.paths + extras, self.hiddens + [400] * 4, massive_routing)
         self.assertEqual(list(snaked.root_pinned()), [22])
         self.assertEqual(list(massive.root_pinned()), [22])
-        with self.assertRaises(RuntimeError):
-            bgbot_cpp.BackgameAwarePairStrategy(
-                self.paths + extras + extras[:1], self.hiddens + [400] * 5, True)
+        with self.assertRaises(ValueError):
+            bgbot_cpp.RoutedStrategy(
+                self.paths + extras[:3], self.hiddens + [400] * 3, massive_routing)
 
         # The C++ rule agrees with the benchmark's family filter on every
         # decision of the massive folder and its twin — except where the
@@ -469,11 +500,17 @@ class TestStage11Selection(unittest.TestCase):
         for name in ("td_test_bg_p3r", "td_test_bg_containmentr", "td_test_bg_snaker"):
             bgbot_cpp.td_train_backgame_truncated(
                 n_games=0, model_name=name, models_dir=self.tmp.name,
-                start_boards=[seed_board], ref_weight_paths=self.s9.paths,
-                ref_hidden_sizes=self.s9.hiddens)
+                start_boards=[seed_board], ref_weight_paths=self.ref_paths,
+                ref_hidden_sizes=self.ref_hiddens)
             extras.append(os.path.join(self.tmp.name, f"{name}.weights"))
-        snaked = bgbot_cpp.BackgameAwarePairStrategy(
-            self.paths + extras, self.hiddens + [400, 400, 400], True)
+        snake_routing = bgbot_cpp.RoutingManifest()
+        snake_routing.backgame_categories = [17, 18, 19]
+        snake_routing.early_containment = 20
+        snake_routing.containment = 21
+        snake_routing.snake = 22
+        snake_routing.root_pins = [22]
+        snaked = bgbot_cpp.RoutedStrategy(
+            self.paths + extras, self.hiddens + [400, 400, 400], snake_routing)
         wrapped = bgbot_cpp.BearoffStrategy(snaked, db)   # what the analyzer holds
         snake = [0,0,0,-1,0,0,0,0,0,0,0,0,0,1,0,1,0,2,3,3,2,2,1,-7,-7,0]
         self.assertEqual(snaked.root_pin_for(snake), 22)
@@ -539,10 +576,9 @@ class TestStage11Selection(unittest.TestCase):
             b = bgbot_cpp.flip_board(b)
         checked = 0
         for board in boards:
-            s9_idx = self.s9_strat.select_nn_idx(board)
-            if s9_idx in (17, 18):   # backgames route differently by design
+            if bgbot_cpp.backgame_category(board) != "none":
                 continue
-            self.assertEqual(self.s11.select_nn_idx(board), s9_idx)
+            self.assertEqual(self.s11.select_nn_idx(board), self.pair_strat.select_nn_idx(board))
             checked += 1
         self.assertGreater(checked, 5)
 

@@ -897,7 +897,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_board_from_base(
     float values[INPUT_DELTA_LIMIT];
     const int count = board_input_deltas(board, base, saved_inputs, tesauro, indices, values);
     if (count == INPUT_DELTA_LIMIT) {
-        if (tesauro) return forward(compute_tesauro_inputs(board));
+        if (tesauro) return forward(compute_tesauro_inputs(board).data());
         return forward(compute_extended_contact_inputs(board).data());
     }
     return forward_with_deltas(saved_hidden, indices, values, count);

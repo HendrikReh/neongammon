@@ -22,16 +22,17 @@ std::shared_ptr<Strategy> make_strategy_from_type(
     const std::vector<std::string>& weight_paths,
     const std::vector<int>& hidden_sizes)
 {
-    if (strategy_type == "5nn")
-        return std::make_shared<GamePlanStrategy>(weight_paths, hidden_sizes);
-    if (strategy_type == "pair")
-        return std::make_shared<GamePlanPairStrategy>(weight_paths, hidden_sizes);
-    if (strategy_type == "backgame_pair")
-        return std::make_shared<BackgameAwarePairStrategy>(weight_paths, hidden_sizes);
-    if (strategy_type == "backgame_pair_phased")
-        return std::make_shared<BackgameAwarePairStrategy>(weight_paths, hidden_sizes, true);
+    if (strategy_type == "backgame_pair_phased") {
+        if (weight_paths.size() != 24 || hidden_sizes.size() != 24) {
+            throw std::invalid_argument(
+                "backgame_pair_phased requires 24 weight paths and hidden sizes, got " +
+                std::to_string(weight_paths.size()) + "/" +
+                std::to_string(hidden_sizes.size()));
+        }
+        return std::make_shared<RoutedStrategy>(weight_paths, hidden_sizes, stage11r_routing());
+    }
     throw std::invalid_argument("Unknown strategy type: " + strategy_type +
-        ". Valid types: 5nn, pair, backgame_pair, backgame_pair_phased");
+        ". Valid types: backgame_pair_phased");
 }
 
 namespace {
@@ -148,7 +149,7 @@ void bind_core(py::module_& m) {
     py::class_<NeuralNetwork, std::shared_ptr<NeuralNetwork>>(m, "NeuralNetwork")
         .def(py::init<int, int, float, uint32_t>(),
              py::arg("n_hidden") = 120,
-             py::arg("n_inputs") = NN_INPUTS,
+             py::arg("n_inputs") = TESAURO_INPUTS,
              py::arg("eps") = 0.1f,
              py::arg("seed") = 42)
         .def("save_weights", &NeuralNetwork::save_weights,
@@ -175,33 +176,8 @@ void bind_core(py::module_& m) {
         .def(py::init<const std::string&, int, int>(),
              py::arg("weights_path"),
              py::arg("n_hidden") = 120,
-             py::arg("n_inputs") = NN_INPUTS)
+             py::arg("n_inputs") = TESAURO_INPUTS)
         .def("evaluate_board", [](NNStrategy& self,
-                                   const std::vector<int>& board,
-                                   const std::vector<int>& pre_move_board) {
-            return evaluate_board_dict(self, board, pre_move_board);
-        }, "Evaluate board, returns probs and equity",
-           py::arg("board"), py::arg("pre_move_board"));
-
-    // --- MultiNNStrategy ---
-    py::class_<MultiNNStrategy>(m, "MultiNNStrategy")
-        .def(py::init<const std::string&, const std::string&, int>(),
-             py::arg("contact_weights"),
-             py::arg("race_weights"),
-             py::arg("n_hidden") = 120)
-        .def(py::init<const std::string&, const std::string&, const std::string&, int>(),
-             py::arg("contact_weights"),
-             py::arg("crashed_weights"),
-             py::arg("race_weights"),
-             py::arg("n_hidden") = 120)
-        .def(py::init<const std::string&, const std::string&, const std::string&, int, int, int>(),
-             py::arg("contact_weights"),
-             py::arg("crashed_weights"),
-             py::arg("race_weights"),
-             py::arg("n_hidden_contact"),
-             py::arg("n_hidden_crashed"),
-             py::arg("n_hidden_race"))
-        .def("evaluate_board", [](MultiNNStrategy& self,
                                    const std::vector<int>& board,
                                    const std::vector<int>& pre_move_board) {
             return evaluate_board_dict(self, board, pre_move_board);
@@ -236,7 +212,7 @@ void bind_core(py::module_& m) {
         }
         const auto n_hidden = hidden.shape(0);
         const auto n_inputs = hidden.shape(1) - 1;
-        if ((n_inputs != NN_INPUTS && n_inputs != EXTENDED_CONTACT_INPUTS)
+        if ((n_inputs != TESAURO_INPUTS && n_inputs != EXTENDED_CONTACT_INPUTS)
             || n_hidden < 1 || n_hidden > std::numeric_limits<int>::max() / (n_inputs + 1)
             || output.shape(0) != NN_OUTPUTS || output.shape(1) != n_hidden + 1) {
             throw py::value_error("invalid benchmark network weight shapes");
@@ -261,45 +237,12 @@ void bind_core(py::module_& m) {
         }, "Evaluate post-move board, returns probs and equity (polymorphic).",
            py::arg("board"), py::arg("pre_move_board"));
 
-    // --- GamePlanStrategy ---
-    py::class_<GamePlanStrategy, Strategy, std::shared_ptr<GamePlanStrategy>>(m, "GamePlanStrategy")
-        .def(py::init<const std::string&, const std::string&,
-                      const std::string&, const std::string&,
-                      const std::string&,
-                      int, int, int, int, int>(),
-             py::arg("purerace_weights"),
-             py::arg("racing_weights"),
-             py::arg("attacking_weights"),
-             py::arg("priming_weights"),
-             py::arg("anchoring_weights"),
-             py::arg("n_hidden_purerace") = 80,
-             py::arg("n_hidden_racing") = 120,
-             py::arg("n_hidden_attacking") = 120,
-             py::arg("n_hidden_priming") = 120,
-             py::arg("n_hidden_anchoring") = 120)
-        .def("evaluate_board", [](GamePlanStrategy& self,
-                                   const std::vector<int>& board,
-                                   const std::vector<int>& pre_move_board) {
-            return evaluate_board_dict(self, board, pre_move_board);
-        }, "Evaluate board at 1-ply (raw NN), returns probs and equity",
-           py::arg("board"), py::arg("pre_move_board"));
-
     // --- Encoding utilities for testing/validation ---
     m.def("is_race", [](const std::vector<int>& board) {
         return is_race(list_to_board(board));
     });
     m.def("is_crashed", [](const std::vector<int>& board) {
         return is_crashed(list_to_board(board));
-    });
-    m.def("classify_position", [](const std::vector<int>& board) {
-        auto b = list_to_board(board);
-        PosType pt = classify_position(b);
-        switch (pt) {
-            case PosType::CONTACT: return std::string("contact");
-            case PosType::CRASHED: return std::string("crashed");
-            case PosType::RACE: return std::string("race");
-            default: return std::string("unknown");
-        }
     });
     m.def("classify_game_plan", [](const std::vector<int>& board) {
         auto b = list_to_board(board);
@@ -789,18 +732,6 @@ void bind_core(py::module_& m) {
        py::arg("strategy"), py::arg("db"),
        py::keep_alive<1, 2>());
 
-    py::class_<GamePlanPairStrategy, Strategy, std::shared_ptr<GamePlanPairStrategy>>(m, "GamePlanPairStrategy")
-        .def(py::init<const std::vector<std::string>&, const std::vector<int>&>(),
-             py::arg("weight_paths"), py::arg("hidden_sizes"),
-             "Create 17-NN strategy: weight_paths[0]=purerace, [1-16]=contact pairs; "
-             "hidden_sizes[0-16] corresponding hidden layer sizes")
-        .def("evaluate_board", [](GamePlanPairStrategy& self,
-                                   const std::vector<int>& board,
-                                   const std::vector<int>& pre_move_board) {
-            return evaluate_board_dict(self, board, pre_move_board);
-        }, "Evaluate board at 1-ply (raw NN), returns probs and equity",
-           py::arg("board"), py::arg("pre_move_board"));
-
     // --- Pair classification batch ---
     m.def("classify_game_plan_pairs_batch", [](CArray<int32_t> boards_np) {
         auto info = boards_np.request();
@@ -841,50 +772,34 @@ void bind_core(py::module_& m) {
         .def(py::init<>())
         .def_readwrite("contact_pairs", &RoutingManifest::contact_pairs)
         .def_readwrite("backgame_categories", &RoutingManifest::backgame_categories)
-        .def_readwrite("side_backgame", &RoutingManifest::side_backgame)
-        .def_readwrite("blend_extra", &RoutingManifest::blend_extra)
         .def_readwrite("snake", &RoutingManifest::snake)
         .def_readwrite("containment", &RoutingManifest::containment)
         .def_readwrite("massive", &RoutingManifest::massive)
         .def_readwrite("early_containment", &RoutingManifest::early_containment)
         .def_readwrite("root_pins", &RoutingManifest::root_pins);
 
-    py::class_<BackgameAwarePairStrategy, Strategy, std::shared_ptr<BackgameAwarePairStrategy>>(m, "BackgameAwarePairStrategy")
-        .def(py::init<const std::vector<std::string>&, const std::vector<int>&, bool>(),
-             py::arg("weight_paths"), py::arg("hidden_sizes"),
-             py::arg("phase_containment") = false,
-             "Create 19-NN strategy: [0]=purerace, [1-16]=contact pairs, "
-             "[17]=player backgame, [18]=opponent backgame. 20 NNs = the Stage 11 "
-             "category trio; 21 NNs = the Stage 10 hybrid, or with "
-             "phase_containment=True the Stage 11 phased layout (trio + early-"
-             "containment NN at 20 + containment NN at 21; 23 NNs add the snake "
-             "NN at 22)")
+    py::class_<RoutedStrategy, Strategy, std::shared_ptr<RoutedStrategy>>(m, "RoutedStrategy")
         .def(py::init<const std::vector<std::string>&, const std::vector<int>&, RoutingManifest>(),
-             py::arg("weight_paths"), py::arg("hidden_sizes"), py::arg("routing"))
-        .def("evaluate_board", [](BackgameAwarePairStrategy& self,
+             py::arg("weight_paths"), py::arg("hidden_sizes"), py::arg("routing"),
+             "Create a RoutedStrategy with explicit weight paths, hidden sizes, and RoutingManifest.")
+        .def("evaluate_board", [](RoutedStrategy& self,
                                    const std::vector<int>& board,
                                    const std::vector<int>& pre_move_board) {
             return evaluate_board_dict(self, board, pre_move_board);
         }, "Evaluate board at 1-ply (raw NN), returns probs and equity",
            py::arg("board"), py::arg("pre_move_board"))
-        .def("set_root_pinned", &BackgameAwarePairStrategy::set_root_pinned, py::arg("nn_indices"),
+        .def("set_root_pinned", &RoutedStrategy::set_root_pinned, py::arg("nn_indices"),
              "Root routing: NN indices that pin a whole search tree rooted in their region "
-             "(default [22], the snake net, on the 23-NN layout); [] disables it")
-        .def("root_pinned", [](const BackgameAwarePairStrategy& self) { return self.root_pinned(); })
-        .def("root_pin_for", [](const BackgameAwarePairStrategy& self, const std::vector<int>& root) {
+             "(default [22], the snake net, on the 24-NN stage11r layout); [] disables it")
+        .def("root_pinned", [](const RoutedStrategy& self) { return self.root_pinned(); })
+        .def("root_pin_for", [](const RoutedStrategy& self, const std::vector<int>& root) {
             return self.root_pin_for(list_to_board(root));
         }, py::arg("root"), "The NN index a search tree rooted at `root` is pinned to, or -1")
-        .def("select_nn_idx", [](BackgameAwarePairStrategy& self,
+        .def("select_nn_idx", [](RoutedStrategy& self,
                                   const std::vector<int>& board) {
-            // Delegate to the real routing (public accessor) so this never
-            // drifts from evaluate_*. Returns 0-16 contact, 17/18 backgame; on
-            // 21-NN hybrids, the blend sentinels 21 (player BG) / 22 (opp BG).
             return self.nn_index_for(list_to_board(board));
-        }, "Return the NN index the strategy uses for a board position "
-           "(17/18 = backgame; 21/22 = blended backgame on hybrid models).",
+        }, "Return the NN index the strategy uses for a board position.",
            py::arg("board"));
-
-    m.attr("RoutedStrategy") = m.attr("BackgameAwarePairStrategy");
 
     m.def("create_strategy", [](const std::string& strategy_type,
                                  const std::vector<std::string>& weight_paths,
@@ -894,13 +809,14 @@ void bind_core(py::module_& m) {
         // owns this copy before releasing the GIL.
         py::gil_scoped_release release;
         if (routing) {
-            if (strategy_type != "backgame_pair" && strategy_type != "backgame_pair_phased") {
-                throw std::invalid_argument("Routing manifests require a backgame-pair strategy");
+            if (strategy_type != "backgame_pair_phased") {
+                throw std::invalid_argument("Unknown strategy type: " + strategy_type +
+                    ". Valid types: backgame_pair_phased");
             }
             return std::make_shared<RoutedStrategy>(weight_paths, hidden_sizes, std::move(*routing));
         }
         return make_strategy_from_type(strategy_type, weight_paths, hidden_sizes);
-    }, "Create a base Strategy with optional explicit backgame-pair routing.",
+    }, "Create a base RoutedStrategy with optional explicit RoutingManifest.",
        py::arg("strategy_type"), py::arg("weight_paths"), py::arg("hidden_sizes"),
        py::arg("routing") = py::none());
 

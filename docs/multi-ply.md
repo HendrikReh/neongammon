@@ -610,7 +610,7 @@ positions and exact bearoff positions keep their own values. Unwrapping
 must go through EVERY `BearoffStrategy` layer (the analyzer wraps once and
 the bindings wrap again), and the pin is part of the eval-cache fingerprint,
 since pinned and unpinned evaluations of one board are different values.
-Today only `BackgameAwarePairStrategy` pins, and only for the snake net on
+Today only `RoutedStrategy` pins, and only for the snake net on
 23+ NN layouts (`root_pinned_`, default `{22}`, including Stage 11's 24-NN layout;
 `set_root_pinned([])` disables it on a strategy instance); every other strategy
 returns -1 and routes per node exactly as above. Rationale and results:

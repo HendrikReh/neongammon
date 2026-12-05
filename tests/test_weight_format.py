@@ -7,7 +7,7 @@ import pytest
 from neongammon.sl_train import read_weights, write_weights
 
 
-@pytest.mark.parametrize(("inputs", "encoder"), [(196, 1), (244, 2), (214, 3)])
+@pytest.mark.parametrize(("inputs", "encoder"), [(196, 1), (244, 2)])
 def test_native_and_python_write_the_same_versioned_format(tmp_path, inputs, encoder):
     network = bgbot_cpp.NeuralNetwork(7, inputs)
     legacy = tmp_path / "legacy.weights"

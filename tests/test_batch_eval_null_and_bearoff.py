@@ -13,7 +13,7 @@ import pytest
 
 import bgbot_cpp
 from neongammon import BgBotAnalyzer, STARTING_BOARD, possible_moves
-from neongammon.weights import WeightConfig, bearoff_db_path
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig, bearoff_db_path
 
 
 # Standard contact opening (non-bearoff)
@@ -25,7 +25,7 @@ MIDGAME_CONTACT = [
     5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
 ]
 
-# Deep 3-anchor backgame (hits BLENDED_PLAYER_BG_IDX on stage10)
+# Deep 3-anchor backgame (exercises specialist backgame routing)
 BLENDED_BACKGAME = [0] * 26
 BLENDED_BACKGAME[24] = 2
 BLENDED_BACKGAME[23] = 2
@@ -85,28 +85,23 @@ def bearoff_db():
 
 @pytest.fixture(scope="module")
 def model_strategies():
-    out = {}
-    for name in ("stage5", "stage8", "stage10", "stage11"):
-        w = WeightConfig.from_model(name)
-        try:
-            w.validate()
-        except FileNotFoundError:
-            continue
-        out[name] = (
+    w = WeightConfig.from_model(PRODUCTION_MODEL)
+    w.validate()
+    return {
+        PRODUCTION_MODEL: (
             w,
             bgbot_cpp.create_strategy(
                 w.strategy_type, w.weight_paths_list, w.hidden_sizes_list
             ),
         )
-    assert "stage11" in out, "production stage11 weights must be present"
-    return out
+    }
 
 
 # ---------------------------------------------------------------------------
 # 1. Non-bearoff parity between BearoffStrategy-wrapped and unwrapped
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("model_name", ["stage5", "stage8", "stage10", "stage11"])
+@pytest.mark.parametrize("model_name", [PRODUCTION_MODEL])
 def test_bearoff_wrapped_matches_unwrapped_on_non_bearoff(
     model_strategies, bearoff_db, model_name
 ):
@@ -159,7 +154,7 @@ def test_bearoff_wrapped_matches_unwrapped_on_non_bearoff(
 # 2. Exact DB probs on all-bearoff and mixed bearoff/non-bearoff candidate sets
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("model_name", ["stage5", "stage8", "stage11"])
+@pytest.mark.parametrize("model_name", [PRODUCTION_MODEL])
 def test_bearoff_and_mixed_candidate_sets(model_strategies, bearoff_db, model_name):
     if model_name not in model_strategies:
         pytest.skip(f"{model_name} weights not present")
@@ -200,7 +195,7 @@ def test_bearoff_and_mixed_candidate_sets(model_strategies, bearoff_db, model_na
     assert sum(max(0, x) for x in pure_bo_cands[idx_pure][1:26]) == 0
 
     # Mixed bearoff/non-bearoff cubeful 1-ply analyzer check
-    if model_name == "stage11":
+    if model_name == PRODUCTION_MODEL:
         an = BgBotAnalyzer(eval_level="1ply", cubeful=True, bearoff_db=True)
         res = an.checker_play(MIXED_BEAROFF_PRE, 2, 1, cube_value=1, cube_owner="centered")
         assert len(res.moves) == len(mixed_cands)
@@ -221,7 +216,7 @@ def test_bearoff_and_mixed_candidate_sets(model_strategies, bearoff_db, model_na
 def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
     """Attaching BearoffDB to a 2-ply MultiPlyStrategy must NOT regress
     non-bearoff evaluation speed."""
-    _, s11 = model_strategies["stage11"]
+    _, s11 = model_strategies[PRODUCTION_MODEL]
 
     mp_plain = bgbot_cpp.create_multipy_from_base(s11, n_plies=2)
     mp_with_db = bgbot_cpp.create_multipy_from_base(s11, n_plies=2)
@@ -258,7 +253,7 @@ def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
     t_p, t_d = _bench(mp_plain, mp_with_db, iters=12)
     ratio_std = t_d / t_p
     assert ratio_std < 1.25, (
-        f"2-ply stage11 with BearoffDB regressed: plain={t_p*1000:.1f}ms, "
+        f"2-ply {PRODUCTION_MODEL} with BearoffDB regressed: plain={t_p*1000:.1f}ms, "
         f"with_db={t_d*1000:.1f}ms, ratio={ratio_std:.2f}x"
     )
 
@@ -267,7 +262,7 @@ def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
 # 4. Cubeful rollout & best_move_index_cubeful_multi across all strategy types
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("model_name", ["stage5", "stage8", "stage11"])
+@pytest.mark.parametrize("model_name", [PRODUCTION_MODEL])
 @pytest.mark.parametrize("use_bearoff", [False, True])
 def test_cubeful_rollout_across_models_and_bearoff(
     model_strategies, bearoff_db, model_name, use_bearoff
@@ -319,7 +314,7 @@ def test_nested_rollout_exercises_rollout_best_move_index_cubeful_multi(
     """Using a truncated rollout as the trial-level checker strategy directly
     invokes RolloutStrategy::best_move_index_cubeful_multi (whose 1-ply prefilter
     now uses batched batch_evaluate_candidates_equity_probs with nullptr equities)."""
-    w, _ = model_strategies["stage11"]
+    w, _ = model_strategies[PRODUCTION_MODEL]
     nested_checker = bgbot_cpp.TrialEvalConfig(
         ply=0, rollout_trials=18, rollout_depth=2, rollout_ply=1
     )

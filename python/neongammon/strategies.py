@@ -396,9 +396,6 @@ class _OnePlyAnalyzer(_CubelessBase):
         owner = resolve_owner(cube_owner)
         r = bgbot_cpp.evaluate_cube_decision_unified(
             board, cube_value, owner,
-            self._weights.strategy_type,
-            self._weights.weight_paths_list,
-            self._weights.hidden_sizes_list,
             away1=away1, away2=away2, is_crawford=is_crawford,
             jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),
             contact_x=_contact_cube_life(1, away1, away2),
@@ -513,9 +510,6 @@ class _MultiPlyAnalyzer(_CubelessBase):
         )
         r = bgbot_cpp.cube_decision_nply_unified(
             board, cube_value, owner, self._n_plies,
-            self._weights.strategy_type,
-            self._weights.weight_paths_list,
-            self._weights.hidden_sizes_list,
             n_threads=self._parallel_threads,
             away1=away1, away2=away2, is_crawford=is_crawford,
             jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),

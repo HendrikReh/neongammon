@@ -12,7 +12,7 @@ def test_pure_python_modules_do_not_import_the_extension(tmp_path):
     package = find_spec("neongammon")
     assert package is not None and package.origin is not None
     import_root = Path(package.origin).resolve().parent.parent
-    weights_file = Path(WeightConfig.from_model("stage9").weight_paths_list[1])
+    weights_file = Path(WeightConfig.default().weight_paths_list[1])
     out_file = tmp_path / "copy.weights"
     script = """
 import sys

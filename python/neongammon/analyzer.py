@@ -36,6 +36,5 @@ from .types import (
 )
 from .weights import (
     WeightConfig as WeightConfig,
-    WeightConfigPair as WeightConfigPair,
     default_weights as default_weights,
 )

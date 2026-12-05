@@ -25,7 +25,6 @@ uint32_t encoder_for_width(int width) {
     switch (width) {
         case TESAURO_INPUTS: return 1;
         case EXTENDED_CONTACT_INPUTS: return 2;
-        case 214: return 3;  // legacy contact/crashed input prefix
         default: return 0;
     }
 }

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 Mark Higgins
-"""Score S9 back game benchmark ER against S9 rollout targets.
+"""Score back game benchmark ER against rollout targets.
 
-Evaluates each position with the full 19-NN BackgameAwarePairStrategy at 1-ply,
+Evaluates each position with the production RoutedStrategy at 1-ply,
 compares cubeless equity against the rollout target equity.
 
 Usage:
@@ -19,7 +19,7 @@ sys.path.insert(0, "build")
 import bgbot_cpp
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
-from neongammon.weights import WeightConfigPair
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
 
 def load_rollout(filepath):
@@ -39,7 +39,7 @@ def load_rollout(filepath):
 
 
 def score_er(boards, target_equities, strategy):
-    """Compute ER (mean |equity error| * 1000) using BackgameAwarePairStrategy."""
+    """Compute ER (mean |equity error| * 1000) using RoutedStrategy."""
     total_err = 0.0
     for board, target_eq in zip(boards, target_equities):
         result = strategy.evaluate_board(board, board)
@@ -55,9 +55,12 @@ def main():
 
     data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
 
-    w = WeightConfigPair.from_model("stage9")
+    w = WeightConfig.from_model(PRODUCTION_MODEL)
     w.validate()
-    strategy = bgbot_cpp.BackgameAwarePairStrategy(w.paths, w.hiddens)
+    routing = bgbot_cpp.RoutingManifest()
+    for name, value in (w.routing or {}).items():
+        setattr(routing, name, value)
+    strategy = bgbot_cpp.RoutedStrategy(w.paths, w.hiddens, routing)
 
     sides = ["player", "opponent"] if args.side == "both" else [args.side]
 
@@ -65,7 +68,7 @@ def main():
         bench_file = os.path.join(data_dir, f"{side}-backgame-benchmark-rollout")
         boards, equities = load_rollout(bench_file)
         er = score_er(boards, equities, strategy)
-        print(f"{side:>8s} back game ER (1-ply S9 vs S9 rollout): {er:.2f}  ({len(boards)} positions)")
+        print(f"{side:>8s} back game ER (1-ply {PRODUCTION_MODEL} vs rollout): {er:.2f}  ({len(boards)} positions)")
 
 
 if __name__ == "__main__":

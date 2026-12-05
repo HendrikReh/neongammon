@@ -47,7 +47,7 @@ GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `s
 
 ### Promoting a New Production Model
 
-1. Register the model in `MODELS`, update `PRODUCTION_MODEL`, and pin every bundled file's SHA-256 in `BUNDLED_ASSET_SHA256` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11r"`, S11R2: the 24-NN backgame-aware phased pair strategy with retrained specialists; `"stage11"` is S11R1).
+1. Register the model in `MODELS`, update `PRODUCTION_MODEL`, and pin every bundled file's SHA-256 in `BUNDLED_ASSET_SHA256` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11r"`, S11R2: the 24-NN backgame-aware phased pair strategy with retrained specialists).
 2. List the exact weight paths for all bundled models in `sdist.include` in [pyproject.toml](pyproject.toml). CMake reads the same list for wheels. Verify the packaged models in [tests/wheel_contents.py](tests/wheel_contents.py).
 3. Record results in [docs/model-benchmarks.md](docs/model-benchmarks.md) and architecture/training details in [docs/model-history.md](docs/model-history.md).
 

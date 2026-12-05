@@ -824,7 +824,7 @@ void test_wave2_safety_perf_and_cube_caps() {
 
     // 2. NeuralNetwork constructor validation and forward/batch/group float32 parity (#135, #137).
     bool threw_hidden = false;
-    try { NeuralNetwork bad_h(0, NN_INPUTS); } catch (const std::invalid_argument&) { threw_hidden = true; }
+    try { NeuralNetwork bad_h(0, TESAURO_INPUTS); } catch (const std::invalid_argument&) { threw_hidden = true; }
     require(threw_hidden, "NeuralNetwork must reject n_hidden <= 0");
 
     bool threw_inputs = false;

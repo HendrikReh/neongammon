@@ -49,7 +49,6 @@ from .weights import (
     MODELS as MODELS,
     PRODUCTION_MODEL as PRODUCTION_MODEL,
     WeightConfig as WeightConfig,
-    WeightConfigPair as WeightConfigPair,
     default_weights as default_weights,
 )
 
@@ -230,7 +229,6 @@ __all__ = [
     "batch_post_move_evaluate",
     "create_analyzer",
     "WeightConfig",
-    "WeightConfigPair",
     "default_weights",
     "PRODUCTION_MODEL",
     "MODELS",

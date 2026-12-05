@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Mark Higgins
 #include "bindings_common.h"
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,7 +40,8 @@ void bind_training(py::module_& m) {
             int ref_plies,
             int ref_threads,
             const std::vector<std::vector<int>>& bench_boards,
-            const std::vector<float>& bench_targets) {
+            const std::vector<float>& bench_targets,
+            std::optional<RoutingManifest> ref_routing) {
         BackgameTDTrainConfig config;
         config.n_games = n_games;
         config.alpha = alpha;
@@ -57,6 +59,7 @@ void bind_training(py::module_& m) {
         config.boundary_extra_plies = boundary_extra_plies;
         config.ref_weight_paths = ref_weight_paths;
         config.ref_hidden_sizes = ref_hidden_sizes;
+        if (ref_routing) config.ref_routing = std::move(*ref_routing);
         config.ref_plies = ref_plies;
         config.ref_threads = ref_threads;
 
@@ -105,7 +108,8 @@ void bind_training(py::module_& m) {
        py::arg("ref_plies") = 3,
        py::arg("ref_threads") = 0,
        py::arg("bench_boards") = std::vector<std::vector<int>>(),
-       py::arg("bench_targets") = std::vector<float>());
+       py::arg("bench_targets") = std::vector<float>(),
+       py::arg("ref_routing") = py::none());
 
     // --- Pair TD training ---
     m.def("td_train_gameplan_pair", [](int n_games, float alpha,

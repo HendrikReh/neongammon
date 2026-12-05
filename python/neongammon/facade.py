@@ -51,7 +51,7 @@ from .types import (
     PostMoveAnalysis,
     Probabilities,
 )
-from .weights import WeightConfig, WeightConfigPair
+from .weights import WeightConfig
 
 if TYPE_CHECKING:
     from .batch import BatchModels
@@ -165,7 +165,7 @@ class BgBotAnalyzer:
 
     def __init__(
         self,
-        weights: WeightConfig | WeightConfigPair | None = None,
+        weights: WeightConfig | None = None,
         eval_level: str = "1ply",
         cubeful: bool = True,
         *,
@@ -886,7 +886,7 @@ class BgBotAnalyzer:
 
 def create_analyzer(
     level: str = "1ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     cubeful: bool = True,
     **kwargs: Any,
 ) -> BgBotAnalyzer:

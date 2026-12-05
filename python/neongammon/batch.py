@@ -64,7 +64,7 @@ from .strategies import (
 
 bgbot_cpp = load_native()
 from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, MoveAnalysis, PostMoveAnalysis, Probabilities
-from .weights import WeightConfig, WeightConfigPair, bearoff_db_path, default_weights
+from .weights import WeightConfig, bearoff_db_path, default_weights
 
 _LEVELS = ("1ply", "2ply", "3ply", "4ply")
 
@@ -163,7 +163,7 @@ class BatchModels:
     and between concurrent batch calls; their N-ply caches are per thread.
     """
 
-    def __init__(self, weights: WeightConfig | WeightConfigPair | None = None,
+    def __init__(self, weights: WeightConfig | None = None,
                  bearoff_db: bool | str | os.PathLike[str] = True):
         self.weights = default_weights() if weights is None else weights
         if isinstance(bearoff_db, bool):
@@ -197,7 +197,7 @@ class BatchModels:
             if self._base is None:
                 w = self.weights
                 args = (w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
-                if isinstance(w, WeightConfigPair) and w.routing is not None:
+                if w.routing is not None:
                     routing = _extension_constant("RoutingManifest")()
                     for name, value in w.routing.items():
                         setattr(routing, name, value)
@@ -263,7 +263,7 @@ class PositionEval:
 def batch_evaluate(
     positions: list[dict],
     eval_level: str = "1ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     *,
     n_threads: int = 0,
     filter_max_moves: int = 5,
@@ -395,7 +395,7 @@ def batch_evaluate(
 def batch_post_move_evaluate(
     positions: list[dict],
     eval_level: str = "1ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     *,
     n_threads: int = 0,
     filter_max_moves: int = 5,
@@ -519,7 +519,7 @@ def batch_post_move_evaluate(
 def batch_cube_action(
     positions: list[dict],
     eval_level: str = "1ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     *,
     n_threads: int = 0,
     filter_max_moves: int = 5,
@@ -611,7 +611,7 @@ def batch_cube_action(
 def batch_cube_action_nply(
     positions: list[dict],
     eval_level: str = "2ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     *,
     n_threads: int = 0,
     filter_max_moves: int = 5,
@@ -683,7 +683,7 @@ def batch_cube_action_nply(
 def batch_checker_play(
     positions: list[dict],
     eval_level: str = "1ply",
-    weights: WeightConfig | WeightConfigPair | None = None,
+    weights: WeightConfig | None = None,
     *,
     n_threads: int = 0,
     filter_max_moves: int = 5,

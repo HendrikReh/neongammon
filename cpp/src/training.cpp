@@ -341,7 +341,9 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
         load_weights_or_throw(*nns[i], config.resume_paths[i], pair_names[i], true);
     }
 
-    GamePlanPairStrategy strat(nns);
+    RoutedStrategy strat(
+        std::vector<std::shared_ptr<NeuralNetwork>>(nns.begin(), nns.end()),
+        RoutingManifest{});
 
     std::array<std::string, NUM_PAIR_NNS> weight_paths, best_paths;
     for (int i = 0; i < NUM_PAIR_NNS; ++i) {
@@ -479,8 +481,8 @@ TDTrainResult td_train_backgame_truncated(const BackgameTDTrainConfig& config)
 
     NNStrategy strat(nn);
 
-    auto ref_base = std::make_shared<BackgameAwarePairStrategy>(
-        config.ref_weight_paths, config.ref_hidden_sizes);
+    auto ref_base = std::make_shared<RoutedStrategy>(
+        config.ref_weight_paths, config.ref_hidden_sizes, config.ref_routing);
     MultiPlyStrategy ref(ref_base, config.ref_plies, MoveFilters::TINY,
                          config.ref_parallel, config.ref_threads);
 

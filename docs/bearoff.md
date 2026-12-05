@@ -79,7 +79,7 @@ if (db.is_bearoff(board)) {
 }
 
 // Wrap base strategy for automatic bearoff interception
-auto base = std::make_shared<GamePlanStrategy>(...);
+auto base = std::make_shared<RoutedStrategy>(weight_paths, hidden_sizes, stage11r_routing());
 auto bearoff_strat = std::make_shared<BearoffStrategy>(base, &db);
 
 // Set on multi-ply/rollout for deeper integration

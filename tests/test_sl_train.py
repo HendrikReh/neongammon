@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 
 from neongammon import sl_train
-from neongammon.weights import WeightConfigPair
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
-WEIGHTS = WeightConfigPair.from_model('stage9').weight_paths['race_race']
+WEIGHTS = WeightConfig.from_model(PRODUCTION_MODEL).weight_paths['race_race']
 
 
 @pytest.fixture

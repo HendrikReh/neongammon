@@ -49,7 +49,7 @@ int Strategy::best_move_index(const std::vector<Board>& candidates,
 // ----- Cube-aware move selection (default implementations) -----
 //
 // Both defaults dispatch through batch_evaluate_candidates_equity_probs so
-// subclasses with optimized batch NN forward passes (e.g. GamePlanStrategy)
+// subclasses with optimized batch NN forward passes (e.g. RoutedStrategy)
 // pick up the optimization automatically — no per-subclass override needed
 // for cubeful selection unless the subclass wants something fancier (e.g.
 // MultiPlyStrategy delegating to cubeful_equity_nply_multi).

@@ -48,9 +48,8 @@ from neongammon.weights import (
 
 
 def test_bundled_weights_and_bearoff_db_pass_sha256_verification():
-    assert len(BUNDLED_ASSET_SHA256) == 25  # 24 weights + bearoff_1sided.db
+    assert len(BUNDLED_ASSET_SHA256) == 22  # 21 weights + bearoff_1sided.db
     default_weights().validate(verify_hashes=True)
-    WeightConfig.from_model("stage9").validate(verify_hashes=True)
     db = bearoff_db_path()
     assert db is not None
     verify_file_sha256(db)

@@ -81,8 +81,7 @@ def test_runtime_info_contract_and_json_serializability():
     assert decoded["abi_version"] == decoded["expected_abi_version"] >= 1
     assert isinstance(decoded["accelerate_enabled"], bool)
     assert decoded["production_model"] == ng.PRODUCTION_MODEL
-    assert ng.PRODUCTION_MODEL in decoded["available_models"]
-    assert "stage9" in decoded["available_models"]
+    assert decoded["available_models"] == [ng.PRODUCTION_MODEL]
     assert set(decoded["available_models"]) <= set(decoded["models"])
     assert decoded["max_away"] == 25
     assert decoded["serial_cubeful_1ply"] is True
@@ -213,8 +212,7 @@ def test_cli_info_probe_and_eval():
     info_json = json.loads(info_proc.stdout)
     assert info_json["version"] == ng.__version__
     assert info_json["native_available"] is True
-    assert ng.PRODUCTION_MODEL in info_json["available_models"]
-    assert "stage9" in info_json["available_models"]
+    assert info_json["available_models"] == [ng.PRODUCTION_MODEL]
 
     info_text = run_cli("info")
     assert info_text.returncode == 0, info_text.stderr
@@ -275,8 +273,7 @@ def test_available_models_filters_missing_weights(tmp_path, monkeypatch):
     from neongammon import weights
 
     avail = weights.available_models()
-    assert ng.PRODUCTION_MODEL in avail
-    assert "stage9" in avail
+    assert avail == [ng.PRODUCTION_MODEL]
     assert set(avail) <= set(weights.MODELS)
 
     # With an empty models dir, no models are reported available.

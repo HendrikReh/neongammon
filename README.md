@@ -61,7 +61,7 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 
 ## Installation & Building on Apple Silicon
 
-Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` (and `stage9`) weights and the one-sided bearoff database.
+Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` weights and the one-sided bearoff database.
 
 For GPU training, select the `mlx` extra when installing the wheel or running `pip install '.[mlx]'` from a checkout. The `dev` extra adds build and test tools.
 

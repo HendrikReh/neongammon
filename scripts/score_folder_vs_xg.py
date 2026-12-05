@@ -90,10 +90,10 @@ def exported_entries(folder: str) -> list[dict]:
 
 def cmd_picks(args) -> None:
     from neongammon import BgBotAnalyzer
-    from neongammon.weights import PRODUCTION_MODEL, WeightConfigPair
+    from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
     model = args.model or PRODUCTION_MODEL
-    weights = WeightConfigPair.from_model(model)
+    weights = WeightConfig.from_model(model)
     args.scores_dir.mkdir(parents=True, exist_ok=True)
     for level in args.levels:
         analyzer = BgBotAnalyzer(weights=weights, eval_level=level, cubeful=True,

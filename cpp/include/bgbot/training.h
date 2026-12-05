@@ -88,9 +88,10 @@ struct BackgameTDTrainConfig {
     // an exit move is a candidate. Diagnostic/experimental; default off.
     bool anchor_boundary = false;
 
-    // Frozen reference model for truncation targets (Stage 9: 19 paths).
+    // Frozen reference model for truncation targets.
     std::vector<std::string> ref_weight_paths;
     std::vector<int> ref_hidden_sizes;
+    RoutingManifest ref_routing;
     int ref_plies    = 3;
     bool ref_parallel = true;   // parallelize the reference eval's interior
     int ref_threads  = 0;       // 0 = auto
