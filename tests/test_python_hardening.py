@@ -296,15 +296,9 @@ def test_xg_archive_to_bytes_rejects_overlong_entry_name():
 # ---------------------------------------------------------------------------
 
 
-def test_gnubg_post_move_analytics_many_empty_returns_empty():
-    assert gnubg.post_move_analytics_many([]) == []
-
-
 def test_gnubg_rejects_all_zero_board():
     empty = [0] * 26
     analyzer = GnuBgAnalyzer(eval_level="1ply")
-    with pytest.raises(ValueError, match="0 checkers for both sides"):
-        gnubg.post_move_analytics(empty)
     with pytest.raises(ValueError, match="0 checkers for both sides"):
         analyzer.cube_action(empty)
     with pytest.raises(ValueError, match="0 checkers for both sides"):

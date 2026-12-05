@@ -48,7 +48,7 @@ EQUITY_BAND = 0.01
 PROB_BAND = 0.005
 _OWNER_MAP = {0: "centered", 1: "player", 2: "opponent"}
 
-# Canonical production 3T config (the "truncated3" branch in analyzer.py).
+# Canonical production 3T config (the "truncated3" branch in facade.py).
 # Driven via eval_level="rollout" so individual knobs can be overridden from
 # the CLI; verified bit-identical to eval_level="truncated3" for cube_action.
 TRUNCATED3 = dict(

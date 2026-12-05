@@ -201,19 +201,21 @@ def test_raw_nply_bindings_reject_non_positive_plies(bad_plies):
         bgbot_cpp.cube_decision_nply(board, 1, owner, bad_plies)
 
 
-def test_cube_late_compat_noop_does_not_affect_rollout():
-    base = _load_base()
-    owner = bgbot_cpp.CubeOwner.CENTERED
-    board = list(STARTING_BOARD)
+def test_cube_late_removed_from_rollout_apis():
+    from neongammon import BgBotAnalyzer
 
-    r_default = bgbot_cpp.create_rollout_from_base(
-        base, n_trials=4, truncation_depth=2, decision_ply=1, n_threads=1, seed=42,
-    )
-    r_compat = bgbot_cpp.create_rollout_from_base(
-        base, n_trials=4, truncation_depth=2, decision_ply=1, n_threads=1, seed=42,
-        cube_late=bgbot_cpp.TrialEvalConfig(ply=2),
-    )
-    assert r_default.cube_decision(board, 1, owner) == r_compat.cube_decision(board, 1, owner)
+    base = _load_base()
+
+    with pytest.raises(TypeError):
+        bgbot_cpp.create_rollout_from_base(
+            base, n_trials=4, truncation_depth=2, decision_ply=1, n_threads=1, seed=42,
+            cube_late=bgbot_cpp.TrialEvalConfig(ply=2),
+        )
+    with pytest.raises(TypeError):
+        BgBotAnalyzer(
+            eval_level="rollout", n_trials=4, truncation_depth=2, decision_ply=1,
+            parallel_threads=1, seed=42, cube_late=bgbot_cpp.TrialEvalConfig(ply=2),
+        )
 
 
 def test_td_train_releases_gil(tmp_path):

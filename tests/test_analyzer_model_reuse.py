@@ -12,7 +12,7 @@ import pytest
 
 import bgbot_cpp
 
-import neongammon.analyzer as A
+from neongammon.strategies import load_bearoff_db
 from neongammon import (
     BatchModels, BgBotAnalyzer, STARTING_BOARD, batch_checker_play, batch_evaluate,
     batch_post_move_evaluate,
@@ -30,7 +30,7 @@ class _Count:
     def __enter__(self):
         self._patches = [patch.object(bgbot_cpp, n, wraps=getattr(bgbot_cpp, n)) for n in FACTORIES]
         self.mocks = {n: p.start() for n, p in zip(FACTORIES, self._patches)}
-        A.load_bearoff_db.cache_clear()
+        load_bearoff_db.cache_clear()
         return self
 
     def __exit__(self, *exc):

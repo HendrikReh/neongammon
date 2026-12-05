@@ -15,8 +15,6 @@ def isolated(tmp_path, monkeypatch):
     """Point the settings file at a temp dir and clear every override."""
     monkeypatch.setenv(settings.SETTINGS_ENV_VAR, str(tmp_path / 'settings.json'))
     monkeypatch.delenv(settings.GNUBG_ENV_VAR, raising=False)
-    monkeypatch.delenv(settings.LEGACY_GNUBG_ENV_VAR, raising=False)
-    monkeypatch.delenv(settings.LEGACY_SETTINGS_ENV_VAR, raising=False)
     monkeypatch.setattr(settings, '_override', None)
     monkeypatch.setattr(settings, 'detect_gnubg_path', lambda: '/detected/gnubg')
     yield tmp_path
@@ -75,9 +73,9 @@ def test_corrupt_settings_file_is_ignored(isolated):
     assert settings.gnubg_path() == '/detected/gnubg'
 
 
-def test_gnubg_module_reports_resolved_path():
-    settings.set_gnubg_path('/from/code')
-    assert gnubg.GNUBG_CLI == '/from/code'
+def test_legacy_gnubg_cli_attribute_is_removed():
+    with pytest.raises(AttributeError):
+        _ = gnubg.GNUBG_CLI
 
 
 def test_run_gnubg_uses_explicit_then_setting(monkeypatch):
@@ -100,31 +98,14 @@ def test_run_gnubg_uses_explicit_then_setting(monkeypatch):
     assert gnubg.GnuBgAnalyzer(gnubg_path='/per/analyzer').gnubg_path == '/per/analyzer'
 
 
-def test_pre_rename_env_vars_are_still_read(isolated, monkeypatch):
-    monkeypatch.setenv(settings.LEGACY_GNUBG_ENV_VAR, '/from/old/env')
-    assert settings.gnubg_path() == '/from/old/env'
-    monkeypatch.setenv(settings.GNUBG_ENV_VAR, '/from/new/env')
-    assert settings.gnubg_path() == '/from/new/env'
-
-    monkeypatch.delenv(settings.SETTINGS_ENV_VAR)
-    monkeypatch.setenv(settings.LEGACY_SETTINGS_ENV_VAR, str(isolated / 'old.json'))
-    assert settings.settings_file() == isolated / 'old.json'
-
-
-def test_pre_rename_settings_file_is_read_then_superseded(isolated, monkeypatch):
+def test_xdg_settings_file_and_ignores_legacy_bgsage_names(isolated, monkeypatch):
     monkeypatch.delenv(settings.SETTINGS_ENV_VAR)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(isolated))
+    monkeypatch.setenv('BGSAGE_GNUBG', '/from/old/env')
+    monkeypatch.setenv('BGSAGE_SETTINGS', str(isolated / 'old.json'))
     old = isolated / 'bgsage' / 'settings.json'
-    new = isolated / 'neongammon' / 'settings.json'
     old.parent.mkdir()
     old.write_text(json.dumps({'gnubg_path': '/from/old/file'}))
 
-    assert settings.settings_file() == old
-    assert settings.gnubg_path() == '/from/old/file'
-
-    settings.set_gnubg_path('/saved/new', persist=True)
-    assert json.loads(new.read_text()) == {'gnubg_path': '/saved/new'}
-    assert json.loads(old.read_text()) == {'gnubg_path': '/from/old/file'}
-    monkeypatch.setattr(settings, '_override', None)
-    assert settings.settings_file() == new
-    assert settings.gnubg_path() == '/saved/new'
+    assert settings.settings_file() == isolated / 'neongammon' / 'settings.json'
+    assert settings.gnubg_path() == '/detected/gnubg'

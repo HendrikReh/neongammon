@@ -24,7 +24,8 @@ from neongammon import (
     BatchModels, batch_checker_play, batch_cube_action,
     batch_evaluate, batch_post_move_evaluate, flip_board,
 )
-from neongammon.analyzer import CUBEFUL_FILTERED_PLIES, _contact_cube_life, _contact_cube_slope
+from neongammon.cubeful import CUBEFUL_FILTERED_PLIES
+from neongammon.strategies import contact_cube_life, contact_cube_slope
 from neongammon.weights import WeightConfig, available_models, default_weights
 
 from .batch_positions import random_positions
@@ -84,7 +85,7 @@ def test_results_equal_the_old_construction(model, level):
     n = int(level[0])
     strategy = _old_base(w) if n == 1 else _old_multipy(w, n)
     # The pre-roll batch path uses the 1-ply money cube life at every depth.
-    kw = dict(contact_x=_contact_cube_life(1), contact_x_pip_slope=_contact_cube_slope(1))
+    kw = dict(contact_x=contact_cube_life(1), contact_x_pip_slope=contact_cube_slope(1))
     old = bgbot_cpp.batch_evaluate_positions(_cpp_pre_roll(PRE_ROLL), strategy, 2, **kw)
     new = batch_evaluate(PRE_ROLL, eval_level=level, weights=w, n_threads=2,
                          bearoff_db=False)
@@ -99,15 +100,15 @@ def test_results_equal_the_old_construction(model, level):
     if n == 1:
         old_cp = bgbot_cpp.batch_checker_play(
             inputs, _old_base(w), 5, 0.08, 2,
-            contact_x_1ply=_contact_cube_life(1),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1))
+            contact_x_1ply=contact_cube_life(1),
+            contact_x_pip_slope_1ply=contact_cube_slope(1))
     else:
         old_cp = bgbot_cpp.batch_checker_play(
             inputs, _old_base(w), _old_multipy(w, n), 5, 0.08, 2,
-            contact_x_1ply=_contact_cube_life(1),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1),
-            contact_x_nply=_contact_cube_life(n),
-            contact_x_pip_slope_nply=_contact_cube_slope(n),
+            contact_x_1ply=contact_cube_life(1),
+            contact_x_pip_slope_1ply=contact_cube_slope(1),
+            contact_x_nply=contact_cube_life(n),
+            contact_x_pip_slope_nply=contact_cube_slope(n),
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES))
     new_cp = batch_checker_play(POSITIONS, eval_level=level, weights=w, n_threads=2,
                                 bearoff_db=False)

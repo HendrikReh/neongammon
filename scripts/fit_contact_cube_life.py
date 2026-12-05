@@ -39,7 +39,7 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
         sys.path.insert(0, str(_p))
 
 import bgbot_cpp  # noqa: E402
-import neongammon.analyzer as A  # noqa: E402
+import neongammon.strategies as A  # noqa: E402
 from neongammon import BgBotAnalyzer  # noqa: E402
 
 import benchmark_money as bm  # noqa: E402

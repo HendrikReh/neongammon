@@ -28,9 +28,9 @@ def test_cube_reuses_strategy_with_identical_results(level, binding):
 
 def test_one_ply_checker_conversion_uses_no_pool():
     analyzer = neongammon.BgBotAnalyzer(eval_level="1ply", parallel_threads=2)
-    with patch("neongammon.cubeful.ThreadPoolExecutor") as executor:
-        # A mock is sufficient to detect accidental pool creation before any
-        # conversion. The successful path evaluates the real opening position.
-        executor.side_effect = AssertionError("1-ply started a candidate pool")
+    with neongammon.observe_thread_budgets() as events:
         result = analyzer.checker_play(list(neongammon.STARTING_BOARD), 3, 1)
     assert result.moves and all(move.eval_level == "1-ply" for move in result.moves)
+    assert len(events) == 1
+    assert events[0].operation == "checker_play_1ply"
+    assert events[0].n_threads == 1

@@ -151,8 +151,6 @@ class BgBotAnalyzer:
         checker: TrialEvalConfig for checker play during rollout trials.
         checker_late: TrialEvalConfig for late-game checker play.
         cube: TrialEvalConfig for cube decisions during rollout trials.
-        cube_late: Deprecated no-op (accepted for compatibility; cube decisions
-            use ``cube`` throughout the trial).
         prefilter_threshold: Two-stage checker_play filter for rollout levels.
             When > 0, stage 1 culls candidates with > prefilter_threshold
             1-ply equity error from best (no count cap), then stage 2 applies
@@ -184,7 +182,6 @@ class BgBotAnalyzer:
         checker=_UNSET,
         checker_late=_UNSET,
         cube=_UNSET,
-        cube_late=_UNSET,
         ultra_late_threshold: int = _UNSET,
         cubeful_trial_moves: bool = True,
         cubeful_late_threshold: int = 0,
@@ -205,7 +202,6 @@ class BgBotAnalyzer:
             "checker": checker,
             "checker_late": checker_late,
             "cube": cube,
-            "cube_late": cube_late,
             "ultra_late_threshold": ultra_late_threshold,
             "target_se": target_se,
             "max_batches": max_batches,
@@ -258,8 +254,6 @@ class BgBotAnalyzer:
             checker_late = None
         if cube is _UNSET:
             cube = None
-        if cube_late is _UNSET:
-            cube_late = None
         if ultra_late_threshold is _UNSET:
             ultra_late_threshold = 9999
         if prefilter_threshold is _UNSET:
@@ -389,7 +383,6 @@ class BgBotAnalyzer:
                 checker=checker,
                 checker_late=checker_late,
                 cube=cube,
-                cube_late=cube_late,
                 ultra_late_threshold=ultra_late_threshold,
                 cubeful_trial_moves=self._cubeful_trial_moves,
                 cubeful_late_threshold=self._cubeful_late_threshold,

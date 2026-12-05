@@ -105,8 +105,7 @@ def _resolve_legal_steps(
     diff pairing always produced where it was right. Steps come back in the
     order they were played.
 
-    Returns ``None`` when no legal sequence reaches ``after``, so the caller
-    can fall back to the diff pairing.
+    Returns ``None`` when no legal sequence reaches ``after``.
     """
     if len(before) != 26 or len(after) != 26:
         return None
@@ -155,132 +154,6 @@ def _resolve_legal_steps(
     return steps
 
 
-def _pair_by_board_diff(
-    before: list[int], after: list[int], die1: int, die2: int
-) -> list[tuple[int, int, bool]]:
-    """Pair the points that lost checkers with the points that gained them,
-    matching by die value first and arbitrarily after that.
-
-    The historical derivation, kept only as the fallback for boards no legal
-    play of the roll connects: it can name a pairing nobody could play (see
-    :func:`_resolve_legal_steps`), but it always describes the board change.
-    """
-    hit_points: set[int] = set()
-    for i in range(1, 25):
-        if before[i] < 0 and (after[i] >= 0 or after[i] > before[i]):
-            hit_points.add(i)
-
-    from_pts: list[int] = []
-    to_pts: list[int] = []
-
-    bar_diff = after[25] - before[25]
-    if bar_diff < 0:
-        from_pts.extend([25] * (-bar_diff))
-
-    for i in range(1, 25):
-        wb = before[i] if before[i] > 0 else 0
-        wa = after[i] if after[i] > 0 else 0
-        if before[i] < 0 and after[i] > 0:
-            wa = after[i]
-            wb = 0
-        elif before[i] > 0 and after[i] < 0:
-            wb = before[i]
-            wa = 0
-        diff = wa - wb
-        if diff > 0:
-            to_pts.extend([i] * diff)
-        elif diff < 0:
-            from_pts.extend([i] * (-diff))
-
-    on_board_before = before[25] + sum(v for v in before[1:25] if v > 0)
-    on_board_after = after[25] + sum(v for v in after[1:25] if v > 0)
-    borne_off = on_board_before - on_board_after
-    to_pts.extend([0] * borne_off)
-
-    from_pts.sort(reverse=True)
-    to_pts.sort(reverse=True)
-
-    dice = [die1, die1, die1, die1] if die1 == die2 else [die1, die2]
-    moves: list[tuple[int, int, bool]] = []
-    used_from = [False] * len(from_pts)
-    used_to = [False] * len(to_pts)
-    used_die = [False] * len(dice)
-
-    for di, d in enumerate(dice):
-        if used_die[di]:
-            continue
-        for fi, f in enumerate(from_pts):
-            if used_from[fi]:
-                continue
-            expected = (25 - d) if f == 25 else (f - d)
-            for ti, t in enumerate(to_pts):
-                if used_to[ti]:
-                    continue
-                if t == expected or (expected <= 0 and t == 0):
-                    is_hit = t in hit_points
-                    if is_hit:
-                        hit_points.discard(t)
-                    moves.append((f, t, is_hit))
-                    used_from[fi] = used_to[ti] = used_die[di] = True
-                    break
-                if used_die[di]:
-                    break
-
-    for fi, f in enumerate(from_pts):
-        if used_from[fi]:
-            continue
-        for ti, t in enumerate(to_pts):
-            if used_to[ti]:
-                continue
-            is_hit = t in hit_points
-            if is_hit:
-                hit_points.discard(t)
-            moves.append((f, t, is_hit))
-            used_from[fi] = used_to[ti] = True
-            break
-
-    # Split moves that span multiple dice through intermediate hit points.
-    # e.g. "24/20" with 2-2 should be "24/22* 22/20" if point 22 had a blot.
-    if die1 == die2:
-        die = die1
-        for mi in range(len(moves) - 1, -1, -1):
-            f, t, h = moves[mi]
-            dist = (25 - t) if f == 25 else (f - t)
-            if dist <= die or dist % die != 0:
-                continue
-            n_dice = dist // die
-            hit_mids: list[int] = []
-            for i in range(1, n_dice):
-                mid = (25 - i * die) if f == 25 else (f - i * die)
-                if 1 <= mid <= 24 and mid in hit_points:
-                    hit_mids.append(mid)
-            if not hit_mids:
-                continue
-            for hm in hit_mids:
-                hit_points.discard(hm)
-            sub_moves: list[tuple[int, int, bool]] = []
-            prev = f
-            for hm in hit_mids:
-                sub_moves.append((prev, hm, True))
-                prev = hm
-            sub_moves.append((prev, t, h))
-            moves[mi:mi + 1] = sub_moves
-    else:
-        for mi in range(len(moves) - 1, -1, -1):
-            f, t, h = moves[mi]
-            dist = (25 - t) if f == 25 else (f - t)
-            if dist != die1 + die2:
-                continue
-            for d1, d2 in [(die1, die2), (die2, die1)]:
-                mid = (25 - d1) if f == 25 else (f - d1)
-                if 1 <= mid <= 24 and mid in hit_points:
-                    hit_points.discard(mid)
-                    moves[mi:mi + 1] = [(f, mid, True), (mid, t, h)]
-                    break
-
-    return moves
-
-
 def compute_move_notation(
     before: list[int], after: list[int], die1: int, die2: int
 ) -> str:
@@ -289,15 +162,17 @@ def compute_move_notation(
     Board is from the mover's perspective (positive checkers are the mover's).
     Returns notation like ``"13/7 8/7"`` or ``"bar/20*"`` or ``"6/off(2)"``.
 
-    The steps come from a legal play of the dice (:func:`_resolve_legal_steps`);
-    boards no play of the roll connects fall back to pairing the board diff.
-    Invalid dice values raise ``ValueError``.
+    The steps come from a legal play of the dice (:func:`_resolve_legal_steps`).
+    Invalid dice values or board transitions unreachable by any legal play of
+    the roll raise ``ValueError``.
     """
     if not (_is_die(die1) and _is_die(die2)):
         raise ValueError("dice must be integers from 1 to 6")
     moves = _resolve_legal_steps(before, after, die1, die2)
     if moves is None:
-        moves = _pair_by_board_diff(before, after, die1, die2)
+        raise ValueError(
+            f"No legal play for dice ({die1}, {die2}) connects the given boards"
+        )
 
     # Highest origin first; among identical moves the hit leads (bar/23* bar/23).
     moves.sort(key=lambda m: (-m[0], -m[1], not m[2]))
@@ -407,8 +282,7 @@ def _move_action_text(turn: dict[str, Any]) -> str | None:
     dice = turn.get("dice")
     if not isinstance(dice, list) or len(dice) != 2:
         return None
-    # Older history records can store dice as strings.
-    d1, d2 = (_coerce_int(die) if isinstance(die, str) else die for die in dice)
+    d1, d2 = dice
     if not (_is_die(d1) and _is_die(d2)):
         return None
     move_txt = _display_move_notation(turn.get("move"))

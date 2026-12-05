@@ -406,7 +406,6 @@ void bind_rollout(py::module_& m) {
                                     const TrialEvalConfig& checker,
                                     const TrialEvalConfig& checker_late,
                                     const TrialEvalConfig& cube,
-                                    const TrialEvalConfig& /*cube_late*/,
                                     int ultra_late_threshold) {
         auto base = std::make_shared<GamePlanStrategy>(
             purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
@@ -442,7 +441,6 @@ void bind_rollout(py::module_& m) {
        py::arg("checker") = TrialEvalConfig{},
        py::arg("checker_late") = TrialEvalConfig{},
        py::arg("cube") = TrialEvalConfig{},
-       py::arg("cube_late") = TrialEvalConfig{},
        py::arg("ultra_late_threshold") = 2);
 
     // Create hybrid rollout strategy with separate filter and leaf 5-NN strategies.
@@ -462,7 +460,7 @@ void bind_rollout(py::module_& m) {
             int n_threads, uint32_t seed, int late_ply, int late_threshold,
             bool enable_vr, bool parallelize_trials,
             const TrialEvalConfig& checker, const TrialEvalConfig& checker_late,
-            const TrialEvalConfig& cube, const TrialEvalConfig& /*cube_late*/,
+            const TrialEvalConfig& cube,
             int ultra_late_threshold) {
         auto leaf = std::make_shared<GamePlanStrategy>(
             purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
@@ -500,7 +498,6 @@ void bind_rollout(py::module_& m) {
        py::arg("checker") = TrialEvalConfig{},
        py::arg("checker_late") = TrialEvalConfig{},
        py::arg("cube") = TrialEvalConfig{},
-       py::arg("cube_late") = TrialEvalConfig{},
        py::arg("ultra_late_threshold") = 2);
 
     m.def("score_benchmarks_rollout", [](const ScenarioSet& ss,
@@ -532,7 +529,6 @@ void bind_rollout(py::module_& m) {
                                      const TrialEvalConfig& checker,
                                      const TrialEvalConfig& checker_late,
                                      const TrialEvalConfig& cube,
-                                     const TrialEvalConfig& /*cube_late*/,
                                      int ultra_late_threshold) {
         auto base = std::make_shared<GamePlanPairStrategy>(weight_paths, hidden_sizes);
         auto rc = make_rollout_config(
@@ -558,7 +554,6 @@ void bind_rollout(py::module_& m) {
        py::arg("checker") = TrialEvalConfig{},
        py::arg("checker_late") = TrialEvalConfig{},
        py::arg("cube") = TrialEvalConfig{},
-       py::arg("cube_late") = TrialEvalConfig{},
        py::arg("ultra_late_threshold") = 2);
 
     m.def("create_rollout_from_base", [](std::shared_ptr<Strategy> base,
@@ -570,7 +565,6 @@ void bind_rollout(py::module_& m) {
                                          const TrialEvalConfig& checker,
                                          const TrialEvalConfig& checker_late,
                                          const TrialEvalConfig& cube,
-                                         const TrialEvalConfig& /*cube_late*/,
                                          int ultra_late_threshold,
                                          bool cubeful_trial_moves,
                                          int cubeful_late_threshold,
@@ -602,7 +596,6 @@ void bind_rollout(py::module_& m) {
        py::arg("checker") = TrialEvalConfig{},
        py::arg("checker_late") = TrialEvalConfig{},
        py::arg("cube") = TrialEvalConfig{},
-       py::arg("cube_late") = TrialEvalConfig{},
        py::arg("ultra_late_threshold") = 2,
        py::arg("cubeful_trial_moves") = true,
        py::arg("cubeful_late_threshold") = 0,
@@ -651,7 +644,6 @@ void bind_cube_rollout(py::module_& m) {
                                        const TrialEvalConfig& checker,
                                        const TrialEvalConfig& checker_late,
                                        const TrialEvalConfig& cube_cfg,
-                                       const TrialEvalConfig& /*cube_late*/,
                                        int ultra_late_threshold,
                                        py::object progress_callback,
                                        double target_se,
@@ -718,7 +710,6 @@ void bind_cube_rollout(py::module_& m) {
        py::arg("checker") = TrialEvalConfig{},
        py::arg("checker_late") = TrialEvalConfig{},
        py::arg("cube") = TrialEvalConfig{},
-       py::arg("cube_late") = TrialEvalConfig{},
        py::arg("ultra_late_threshold") = 2,
        py::arg("progress") = py::none(),
        py::arg("target_se") = 0.0,

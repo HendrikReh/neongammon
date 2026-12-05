@@ -84,13 +84,14 @@ def test_hits_marked_and_never_run_through():
         two_blots, play(two_blots, (24, 20), (20, 16), (13, 9), (13, 9)), 4, 4
     ) == "24/20* 20/16* 13/9(2)"
     # A journey may end on a hit.
-    assert compute_move_notation(two_blots, play(two_blots, (24, 21), (21, 20), (8, 5)), 3, 1) == "24/20* 8/5"
+    assert compute_move_notation(two_blots, play(two_blots, (24, 21), (21, 20)), 3, 1) == "24/20*"
 
 
-def test_fallback_for_boards_the_roll_cannot_connect():
+def test_illegal_board_transition_raises_value_error():
     after = play(STARTING, (13, 7))
     assert _resolve_legal_steps(STARTING, after, 5, 4) is None
-    assert compute_move_notation(STARTING, after, 5, 4) == "13/7"
+    with pytest.raises(ValueError, match="No legal play"):
+        compute_move_notation(STARTING, after, 5, 4)
     # Missing dice are not a legal play either.
     assert _resolve_legal_steps(STARTING, after, 0, 0) is None
 

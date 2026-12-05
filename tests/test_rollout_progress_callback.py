@@ -185,7 +185,7 @@ def test_checker_progress_is_opt_in():
 
 def test_checker_native_cancellation_without_progress():
     from neongammon import BgBotAnalyzer
-    from neongammon.analyzer import RolloutCancelled
+    from neongammon import RolloutCancelled
 
     analyzer = BgBotAnalyzer(
         eval_level="rollout", parallel_threads=4, n_trials=36,

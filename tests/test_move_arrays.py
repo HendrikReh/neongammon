@@ -1,49 +1,15 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 Mark Higgins
-"""Exact native-array equivalence, with optional private move-only extension."""
-import importlib.util
-import os
-from pathlib import Path
+"""Exact native-array equivalence for ``neongammon.move_arrays.possible_moves_all``."""
+import hashlib
 import random
-import sys
-from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "build/video_move_batch"))
-sys.path.append(str(ROOT / "build"))
-if os.environ.get("NEONGAMMON_MOVE_ARRAY_EXTENSION"):
-    extension_path = Path(os.environ["NEONGAMMON_MOVE_ARRAY_EXTENSION"]).resolve()
-    if not extension_path.is_relative_to(ROOT):
-        raise ValueError("The test extension must stay inside the engine repository")
-    extension_spec = importlib.util.spec_from_file_location("bgbot_cpp", extension_path)
-    probe = importlib.util.module_from_spec(extension_spec)
-    extension_spec.loader.exec_module(probe)
-else:
-    try:
-        import _neongammon_move_array_probe as probe
-    except ImportError:
-        probe = pytest.importorskip("bgbot_cpp")
-_move_arrays_path = ROOT / "python/neongammon/move_arrays.py"
-if not _move_arrays_path.is_file():
-    _ma_spec = importlib.util.find_spec("neongammon.move_arrays")
-    assert _ma_spec is not None and _ma_spec.origin is not None
-    _move_arrays_path = Path(_ma_spec.origin)
-spec = importlib.util.spec_from_file_location("move_arrays_under_test", _move_arrays_path)
-arrays = importlib.util.module_from_spec(spec)
-previous_cpp = sys.modules.get("bgbot_cpp")
-try:
-    # The move-only test extension is intentionally not an installed engine.
-    # No analyzer, model weights or parent app imports are needed by this test.
-    sys.modules["bgbot_cpp"] = probe
-    spec.loader.exec_module(arrays)
-finally:
-    if previous_cpp is None:
-        sys.modules.pop("bgbot_cpp", None)
-    else:
-        sys.modules["bgbot_cpp"] = previous_cpp
+bgbot_cpp = pytest.importorskip("bgbot_cpp")
+from neongammon import move_arrays as arrays  # noqa: E402
 
 START = (0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5,
          5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0)
@@ -56,7 +22,7 @@ def flip(board):
 def reference(board):
     found = {}
     for k, (first, second) in enumerate(arrays.ROLLS):
-        for after in probe.possible_moves(board, first, second):
+        for after in bgbot_cpp.possible_moves(board, first, second):
             key = tuple(after)
             found[key] = found.get(key, 0) | (1 << k)
     return np.asarray(list(found), dtype=np.int8), np.asarray(list(found.values()), dtype=np.uint32)
@@ -67,22 +33,14 @@ def positions():
     yield board
     for _ in range(80):
         first, second = rng.choice(arrays.ROLLS)
-        board = flip(rng.choice(probe.possible_moves(board, first, second)))
+        board = flip(rng.choice(bgbot_cpp.possible_moves(board, first, second)))
         if not any(value > 0 for value in board[1:]) or not any(value < 0 for value in board[1:25]):
             board = START
         yield board
         yield flip(board)
 
 
-def select_implementation(monkeypatch, native):
-    if native and not hasattr(probe, "possible_moves_all"):
-        pytest.skip("Native array binding requires a rebuilt engine or private probe")
-    monkeypatch.setattr(arrays, "bgbot_cpp", probe if native else SimpleNamespace(possible_moves=probe.possible_moves))
-
-
-@pytest.mark.parametrize("native", [False, True])
-def test_every_endpoint_alias_and_order_matches_existing_generator(monkeypatch, native):
-    select_implementation(monkeypatch, native)
+def test_every_endpoint_alias_and_order_matches_existing_generator():
     for board in positions():
         boards, masks = arrays.possible_moves_all(board)
         expected_boards, expected_masks = reference(board)
@@ -94,9 +52,7 @@ def test_every_endpoint_alias_and_order_matches_existing_generator(monkeypatch, 
         assert np.all((masks > 0) & (masks < (1 << 21)))
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_bar_fans_partial_doubles_hits_and_bearoff(monkeypatch, native):
-    select_implementation(monkeypatch, native)
+def test_bar_fans_partial_doubles_hits_and_bearoff():
     fan = [0] * 26
     fan[25], fan[6], fan[12] = 1, 14, -3
     for point in range(19, 25):
@@ -120,9 +76,7 @@ def test_bar_fans_partial_doubles_hits_and_bearoff(monkeypatch, native):
     assert len(rows) == 1 and rows[0, 23] == 1 and rows[0, 25] == 0
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_returned_arrays_own_storage_and_accept_numpy_integers(monkeypatch, native):
-    select_implementation(monkeypatch, native)
+def test_returned_arrays_own_storage_and_accept_numpy_integers():
     a, mask_a = arrays.possible_moves_all(np.asarray(START, dtype=np.int64))
     b, mask_b = arrays.possible_moves_all(START)
     a[:] = 0
@@ -130,9 +84,7 @@ def test_returned_arrays_own_storage_and_accept_numpy_integers(monkeypatch, nati
     assert np.any(b != 0) and np.all(mask_b != 0)
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_higher_die_and_maximum_dice_use_are_preserved(monkeypatch, native):
-    select_implementation(monkeypatch, native)
+def test_higher_die_and_maximum_dice_use_are_preserved():
     before = [0] * 26
     before[25], before[6], before[22], before[5], before[4], before[1] = 1, 14, -2, -2, -2, -9
     low, high = before.copy(), before.copy()
@@ -149,9 +101,7 @@ def test_higher_die_and_maximum_dice_use_are_preserved(monkeypatch, native):
     assert partial not in boards[(masks & roll_mask) != 0].tolist()
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_last_checker_overshoot_retains_every_roll(monkeypatch, native):
-    select_implementation(monkeypatch, native)
+def test_last_checker_overshoot_retains_every_roll():
     before = [0] * 26
     before[1], before[24] = 1, -15
     after = before.copy()
@@ -164,14 +114,12 @@ def test_last_checker_overshoot_retains_every_roll(monkeypatch, native):
 @pytest.mark.parametrize("invalid", [START[:-1], (False,) + START[1:], (0.,) + START[1:],
                                     (-1,) + START[1:], (16,) + START[1:],
                                     START[:-1] + (1,)])
-def test_invalid_boards_rejected_before_native_or_fallback(invalid):
+def test_invalid_boards_rejected_before_native(invalid):
     with pytest.raises(ValueError):
         arrays.possible_moves_all(invalid)
 
 
-def test_native_calls_are_independent_when_gil_is_released(monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    select_implementation(monkeypatch, True)
+def test_native_calls_are_independent_when_gil_is_released():
     boards = list(positions())[:16]
     expected = [reference(board) for board in boards]
     with ThreadPoolExecutor(max_workers=4) as workers:
@@ -180,16 +128,12 @@ def test_native_calls_are_independent_when_gil_is_released(monkeypatch):
                for x, y in zip(first, second))
 
 
-def test_eight_native_threads_preserve_256_ordered_results_and_owned_storage(monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    import hashlib
-
-    select_implementation(monkeypatch, True)
+def test_eight_native_threads_preserve_256_ordered_results_and_owned_storage():
     rng, board, boards = random.Random(78915), START, []
     for _ in range(256):
         boards.append(board)
         first, second = rng.choice(arrays.ROLLS)
-        board = flip(rng.choice(probe.possible_moves(board, first, second)))
+        board = flip(rng.choice(bgbot_cpp.possible_moves(board, first, second)))
         if not any(value > 0 for value in board[1:]) or not any(value < 0 for value in board[1:25]):
             board = START
 

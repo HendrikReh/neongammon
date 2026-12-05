@@ -22,7 +22,7 @@ from unittest import mock
 
 import bgbot_cpp
 
-import neongammon.analyzer
+import neongammon.strategies
 from neongammon import BgBotAnalyzer
 from neongammon.board import flip_board, check_game_over, is_race, possible_moves
 
@@ -77,7 +77,7 @@ def tearDownModule():
     _PATCHER.stop()
 
 
-_PATCHER = mock.patch.dict(neongammon.analyzer.MONEY_CONTACT_CUBE_LIFE, clear=True)
+_PATCHER = mock.patch.dict(neongammon.strategies.MONEY_CONTACT_CUBE_LIFE, clear=True)
 
 
 class TestTwoPlyDetailsND(unittest.TestCase):

@@ -105,7 +105,7 @@ class _RolloutAnalyzer(_CubelessBase):
         late_ply=-1, late_threshold=20,
         parallelize_trials=True,
         checker=None, checker_late=None,
-        cube=None, cube_late=None,
+        cube=None,
         ultra_late_threshold=9999,
         cubeful_trial_moves=True,
         cubeful_late_threshold=0,
@@ -154,9 +154,7 @@ class _RolloutAnalyzer(_CubelessBase):
         }
         self._cancel_event = threading.Event()
 
-        # Convert None to default TrialEvalConfig (cube_late is accepted for
-        # compatibility only; cube decisions use `cube` throughout the trial).
-        del cube_late
+        # Convert None to default TrialEvalConfig.
         _empty = bgbot_cpp.TrialEvalConfig()
         checker_cfg = checker if checker is not None else _empty
         checker_late_cfg = checker_late if checker_late is not None else _empty

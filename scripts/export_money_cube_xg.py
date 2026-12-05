@@ -216,7 +216,7 @@ def cmd_score(args) -> None:
 
 
 def sage_picks(rows: list[dict], level: str, policy: str, threads: int) -> list[tuple[bool, bool]]:
-    import neongammon.analyzer as A
+    import neongammon.strategies as A
     from neongammon import BgBotAnalyzer
     saved = dict(A.MONEY_CONTACT_CUBE_LIFE)
     if policy == "old":

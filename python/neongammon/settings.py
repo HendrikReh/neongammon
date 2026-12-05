@@ -6,8 +6,7 @@ The GNUbg path is resolved in this order (first hit wins):
 
 1. A path set in code with :func:`set_gnubg_path` (this process only), or
    passed per instance as ``GnuBgAnalyzer(gnubg_path=...)``.
-2. The ``NEONGAMMON_GNUBG`` environment variable (``BGSAGE_GNUBG``, the
-   name from before the rename, is still read when it is unset).
+2. The ``NEONGAMMON_GNUBG`` environment variable.
 3. ``"gnubg_path"`` in the user settings file (see :func:`settings_file`),
    written by ``set_gnubg_path(path, persist=True)`` or by hand.
 4. Auto-detection: ``gnubg`` on PATH, then the Homebrew locations
@@ -30,47 +29,26 @@ from pathlib import Path
 
 GNUBG_ENV_VAR = "NEONGAMMON_GNUBG"
 SETTINGS_ENV_VAR = "NEONGAMMON_SETTINGS"
-# The names before the project was renamed from bgsage (2026-11-20). Each is
-# read only when its new counterpart is absent.
-LEGACY_GNUBG_ENV_VAR = "BGSAGE_GNUBG"
-LEGACY_SETTINGS_ENV_VAR = "BGSAGE_SETTINGS"
-LEGACY_SETTINGS_DIR = "bgsage"
 GNUBG_DEFAULT = "gnubg"
 GNUBG_HOMEBREW_PATHS = ("/opt/homebrew/bin/gnubg", "/usr/local/bin/gnubg")
 
 _override: str | None = None
 
 
-def _env(name: str, legacy: str) -> str | None:
-    return os.environ.get(name) or os.environ.get(legacy) or None
-
-
 def _config_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
-def _settings_path(*, for_write: bool) -> Path:
-    env = _env(SETTINGS_ENV_VAR, LEGACY_SETTINGS_ENV_VAR)
+def settings_file() -> Path:
+    """Location of the user settings file (JSON).
+
+    ``NEONGAMMON_SETTINGS`` overrides it; otherwise
+    ``$XDG_CONFIG_HOME/neongammon/settings.json`` (default ``~/.config``).
+    """
+    env = os.environ.get(SETTINGS_ENV_VAR)
     if env:
         return Path(env).expanduser()
-    path = _config_dir() / "neongammon" / "settings.json"
-    legacy = _config_dir() / LEGACY_SETTINGS_DIR / "settings.json"
-    if not for_write and not path.exists() and legacy.exists():
-        return legacy
-    return path
-
-
-def settings_file() -> Path:
-    """Location of the user settings file (JSON) that is read.
-
-    ``NEONGAMMON_SETTINGS`` (or the older ``BGSAGE_SETTINGS``) overrides it;
-    otherwise ``$XDG_CONFIG_HOME/neongammon/settings.json`` (default
-    ``~/.config``). When that file does not exist but one from before the
-    rename does (``.../bgsage/settings.json``), the old one is read, so a
-    saved GNUbg path survives the rename; :func:`save_settings` always writes
-    the new file.
-    """
-    return _settings_path(for_write=False)
+    return _config_dir() / "neongammon" / "settings.json"
 
 
 def load_settings() -> dict:
@@ -85,7 +63,7 @@ def load_settings() -> dict:
 
 def save_settings(data: dict) -> Path:
     """Write ``data`` as the settings file (creating its folder); returns its path."""
-    path = _settings_path(for_write=True)
+    path = settings_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -114,7 +92,7 @@ def gnubg_path() -> str:
     """
     if _override:
         return _override
-    env = _env(GNUBG_ENV_VAR, LEGACY_GNUBG_ENV_VAR)
+    env = os.environ.get(GNUBG_ENV_VAR)
     if env:
         return os.path.expanduser(env)
     saved = load_settings().get("gnubg_path")

@@ -146,15 +146,10 @@ def contact_cube_life(n_plies: int, away1: int = 0, away2: int = 0) -> float:
 
 def contact_cube_slope(n_plies: int, away1: int = 0, away2: int = 0) -> float:
     """``contact_x_pip_slope`` for a cube tree of depth ``n_plies``; 0 = flat.
-    Only takes effect where ``_contact_cube_life`` sets ``contact_x``."""
-    if _contact_cube_life(n_plies, away1, away2) < 0.0:
+    Only takes effect where ``contact_cube_life`` sets ``contact_x``."""
+    if contact_cube_life(n_plies, away1, away2) < 0.0:
         return 0.0
     return MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE.get(n_plies, 0.0)
-
-
-# Older integrations imported these internal names directly.
-_contact_cube_life = contact_cube_life
-_contact_cube_slope = contact_cube_slope
 
 
 def _janowski_x(probs, board, n_plies: int | None, away1: int = 0, away2: int = 0) -> float:
@@ -162,11 +157,11 @@ def _janowski_x(probs, board, n_plies: int | None, away1: int = 0, away2: int = 
     analysis (None: not a cube tree, engine default)."""
     race = bgbot_cpp.is_race(board)
     if not race and n_plies is not None:
-        cx = _contact_cube_life(n_plies, away1, away2)
+        cx = contact_cube_life(n_plies, away1, away2)
         if cx >= 0.0:
             pp, op = bgbot_cpp.pip_counts(board)
             return bgbot_cpp.contact_cube_x(
-                cx, _contact_cube_slope(n_plies, away1, away2), pp, op)
+                cx, contact_cube_slope(n_plies, away1, away2), pp, op)
     pp, op = bgbot_cpp.pip_counts(board)
     return bgbot_cpp.cube_efficiency(probs, race, pp, op)
 
@@ -401,8 +396,8 @@ class _OnePlyAnalyzer(_CubelessBase):
             self._weights.hidden_sizes_list,
             away1=away1, away2=away2, is_crawford=is_crawford,
             jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),
-            contact_x=_contact_cube_life(1, away1, away2),
-            contact_x_pip_slope=_contact_cube_slope(1, away1, away2),
+            contact_x=contact_cube_life(1, away1, away2),
+            contact_x_pip_slope=contact_cube_slope(1, away1, away2),
             bearoff_db=self._bearoff_db, strategy=self._raw_base,
         )
         return self._format_cube_result(r, eval_level="1-ply")
@@ -519,8 +514,8 @@ class _MultiPlyAnalyzer(_CubelessBase):
             n_threads=self._parallel_threads,
             away1=away1, away2=away2, is_crawford=is_crawford,
             jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),
-            contact_x=_contact_cube_life(self._n_plies, away1, away2),
-            contact_x_pip_slope=_contact_cube_slope(self._n_plies, away1, away2),
+            contact_x=contact_cube_life(self._n_plies, away1, away2),
+            contact_x_pip_slope=contact_cube_slope(self._n_plies, away1, away2),
             bearoff_db=self._bearoff_db,
             incl_2ply_details=incl_2ply_details, strategy=self._raw_base,
             decision_only=decision_only,

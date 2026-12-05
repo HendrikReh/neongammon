@@ -4,10 +4,6 @@
 Interface to GNUbg CLI for position evaluation.
 
 Provides:
-  - Module-level functions (backward-compatible):
-      post_move_analytics()     — cubeless post-move evaluation
-      post_move_analytics_many() — parallel batch version
-
   - GnuBgAnalyzer class (same interface as BgBotAnalyzer):
       cube_action()        — cubeful ND/DT/DP equities + cubeless probs
       post_move_analytics() — cubeless probs + cubeful equity
@@ -24,7 +20,6 @@ from ._primitives import (
     _normalize_cube_context,
     _validate_analysis_board,
     _validate_dice,
-    cubeless_equity,
     flip_board as _flip_board,
     flip_owner as _flip_cube_owner,
     invert_probs,
@@ -38,13 +33,6 @@ from .types import (
     Probabilities,
 )
 
-
-def __getattr__(name):
-    # GNUBG_CLI reports the binary resolved by neongammon.settings (configure it
-    # there, not by assignment).
-    if name == 'GNUBG_CLI':
-        return settings.gnubg_path()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 _EVAL_LEVELS = {'1ply': 0, '2ply': 1, '3ply': 2, '4ply': 3}
 
@@ -88,112 +76,9 @@ def _board_simple_str(checkers):
     return ' '.join(parts)
 
 
-def _validate_gnubg_plies(n_plies):
-    """Validate raw GNUbg ply depth (0..3); reject bools, strings, and out-of-range ints."""
-    if type(n_plies) is not int or not (0 <= n_plies <= 3):
-        raise ValueError(f"n_plies must be an int between 0 and 3, got {n_plies!r}")
-    return n_plies
-
-
-def _build_cube_analytics_command(checkers, n_plies=0, jacoby=True):
-    """Build a gnubg command file to get pre-roll cube analytics for a position.
-
-    The checkers represent the board from the perspective of the player on roll
-    (pre-roll). gnubg's 'hint' with 'set turn 1' will give cube analytics
-    including cubeless probabilities.
-
-    Args:
-        checkers: 26-element list (player on roll's perspective)
-        n_plies: evaluation depth (0, 1, 2, or 3)
-        jacoby: if True, enable Jacoby rule (gammons don't count when cube
-            is centered)
-
-    Returns:
-        Command string for gnubg.
-    """
-    n_plies = _validate_gnubg_plies(n_plies)
-    cmd = 'new session\n'
-    cmd += f'set jacoby {"on" if jacoby else "off"}\n'
-    cmd += f'set evaluation chequer eval plies {n_plies}\n'
-    cmd += f'set evaluation cubedecision eval plies {n_plies}\n'
-    # Lock cube at 1 for cubeless evaluation
-    cmd += 'set cube value 1\n'
-
-    cmd += f'set board simple {_board_simple_str(checkers)}\n'
-
-    # Ensure it's the player's turn (player = "mghig" = X in gnubg)
-    cmd += 'set turn 1\n'
-    cmd += 'hint\n'
-    return cmd
-
-
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
-
-def _parse_cube_analytics(output, n_plies=0):
-    """Parse gnubg cube analytics output and return the 5 probabilities.
-
-    The cube analytics section looks like:
-        Cube analysis
-        N-ply cubeless equity +0.077
-          0.527 0.148 0.008 - 0.473 0.128 0.005
-        Cubeful equities:
-        ...
-
-    Returns:
-        dict with keys: p_win, p_gw, p_bw, p_gl, p_bl, equity_cubeless
-    """
-    if 'Cube analysis' not in output:
-        raise ValueError(
-            f"No cube analysis found in gnubg output:\n{output}")
-
-    section = output[output.index('Cube analysis'):]
-    lines = section.split('\n')
-    if len(lines) < 3:
-        raise ValueError(f"Truncated cube analysis in gnubg output:\n{output}")
-
-    # Line 1: "N-ply cubeless equity +X.XXX" or "0-ply cubeless equity +X.XXX"
-    eq_line = lines[1].strip()
-    eq_tokens = eq_line.split()
-    if not eq_tokens:
-        raise ValueError(f"Missing cubeless equity line in gnubg output:\n{output}")
-    eq_cubeless = float(eq_tokens[-1])
-
-    # Line 2: "  0.527 0.148 0.008 - 0.473 0.128 0.005"
-    prob_line = lines[2].strip()
-    bits = prob_line.split()
-    if len(bits) < 7:
-        raise ValueError(
-            f"Truncated cube probability line in gnubg output: {prob_line!r}")
-    # Format: p_win p_gw p_bw "-" p_loss p_gl p_bl
-    p_win = float(bits[0])
-    p_gw = float(bits[1])
-    p_bw = float(bits[2])
-    # bits[3] is "-"
-    p_loss = float(bits[4])
-    p_gl = float(bits[5])
-    p_bl = float(bits[6])
-
-    # Verify cubeless equity matches
-    eq_computed = cubeless_equity((p_win, p_gw, p_bw, p_gl, p_bl))
-
-    if abs(eq_computed - eq_cubeless) > 0.005:
-        raise ValueError(
-            f"Cubeless equity mismatch: computed {eq_computed:.4f} vs "
-            f"reported {eq_cubeless:.4f}. "
-            f"Probs: Win={p_win}, W(g)={p_gw}, W(bg)={p_bw}, "
-            f"L(g)={p_gl}, L(bg)={p_bl}. "
-            f"This may indicate incorrect gnubg setup.")
-
-    return {
-        'p_win': p_win,
-        'p_gw': p_gw,
-        'p_bw': p_bw,
-        'p_gl': p_gl,
-        'p_bl': p_bl,
-        'equity_cubeless': eq_cubeless,
-    }
 
 
 def _parse_cube_section_full(lines):
@@ -269,31 +154,6 @@ def _parse_cube_section_full(lines):
         'optimal_action': optimal_action,
         'is_beaver': is_beaver,
     }
-
-
-def _parse_cube_analytics_full(output, search_start=0):
-    """Parse a full cube analytics section including cubeful equities.
-
-    Args:
-        output: full gnubg stdout string.
-        search_start: character offset to start searching from.
-
-    Returns:
-        (result_dict, next_offset) where result_dict has cubeless probs/equity
-        plus cubeful ND/DT/DP, and next_offset is the position after this section.
-    """
-    idx = output.find('Cube analysis', search_start)
-    if idx == -1:
-        raise ValueError(
-            f"No cube analysis found in gnubg output (from offset {search_start})")
-
-    section = output[idx:]
-    lines = section.split('\n')
-    result = _parse_cube_section_full(lines)
-
-    # Find next offset past this section
-    next_offset = idx + len('Cube analysis') + 1
-    return result, next_offset
 
 
 _EVAL_ROW_RE = re.compile(
@@ -408,147 +268,6 @@ def _parse_eval_single(output, n_plies=0):
     if not results:
         raise ValueError(f"No evaluation found in gnubg output:\n{output}")
     return results[-1]
-
-
-# ---------------------------------------------------------------------------
-# Module-level functions (backward-compatible)
-# ---------------------------------------------------------------------------
-
-def post_move_analytics(checkers, n_plies=0, timeout=60, jacoby=True, gnubg_path=None):
-    """Evaluate a post-move board position using gnubg.
-
-    Returns cubeless probabilities from the perspective of the player who just
-    moved. This matches our NN's evaluation semantics: the NN outputs are
-    probabilities assuming the player just moved to this position and it's
-    about to switch to the other player's turn.
-
-    Approach:
-    1. Flip the board to the opponent's perspective (opponent is about to roll)
-    2. Ask gnubg for pre-roll cube analytics from opponent's perspective
-    3. Invert the probabilities back to the mover's perspective
-
-    Args:
-        checkers: 26-element list in standard board format (mover's perspective):
-            [0] = opponent checkers on bar (>= 0)
-            [1-24] = board points (positive = mover, negative = opponent)
-            [25] = mover checkers on bar (>= 0)
-        n_plies: evaluation depth (0, 1, 2, or 3)
-        timeout: seconds before killing gnubg process
-        jacoby: if True, enable Jacoby rule
-        gnubg_path: GNUbg binary to run (default: neongammon.settings.gnubg_path())
-
-    Returns:
-        dict with:
-            probs: [P(win), P(gw), P(bw), P(gl), P(bl)] from mover's perspective
-            equity: cubeless equity from mover's perspective
-    """
-    n_plies = _validate_gnubg_plies(n_plies)
-    checkers = _validate_analysis_board(checkers)
-
-    # Check for game-over: if the mover has no checkers left, they've won
-    n_mover = sum(c for c in checkers[1:25] if c > 0) + checkers[25]
-    n_opponent = sum(-c for c in checkers[1:25] if c < 0) + checkers[0]
-
-    if n_mover == 0:
-        # Mover has borne off all checkers — they win
-        # Check if opponent has any borne off
-        opp_borne_off = 15 - n_opponent
-        if opp_borne_off > 0:
-            # Opponent has borne off at least one: single win
-            return {'probs': [1.0, 0.0, 0.0, 0.0, 0.0], 'equity': 1.0}
-        else:
-            # Opponent has borne off none: gammon at least
-            # Check for backgammon: opponent has checker in mover's home or on bar
-            has_in_home_or_bar = checkers[0] > 0  # opponent on bar
-            if not has_in_home_or_bar:
-                for i in range(1, 7):  # mover's home board = points 1-6
-                    if checkers[i] < 0:
-                        has_in_home_or_bar = True
-                        break
-            if has_in_home_or_bar:
-                return {'probs': [1.0, 1.0, 1.0, 0.0, 0.0], 'equity': 3.0}
-            else:
-                return {'probs': [1.0, 1.0, 0.0, 0.0, 0.0], 'equity': 2.0}
-
-    if n_opponent == 0:
-        # Opponent has borne off all checkers — mover loses
-        mover_borne_off = 15 - n_mover
-        if mover_borne_off > 0:
-            return {'probs': [0.0, 0.0, 0.0, 0.0, 0.0], 'equity': -1.0}
-        else:
-            has_in_home_or_bar = checkers[25] > 0
-            if not has_in_home_or_bar:
-                for i in range(19, 25):  # opponent's home = points 19-24
-                    if checkers[i] > 0:
-                        has_in_home_or_bar = True
-                        break
-            if has_in_home_or_bar:
-                return {'probs': [0.0, 0.0, 0.0, 1.0, 1.0], 'equity': -3.0}
-            else:
-                return {'probs': [0.0, 0.0, 0.0, 1.0, 0.0], 'equity': -2.0}
-
-    # Flip to opponent's perspective (opponent is about to roll)
-    opp_board = _flip_board(checkers)
-
-    # Get pre-roll cube analytics from opponent's perspective
-    cmd = _build_cube_analytics_command(opp_board, n_plies, jacoby=jacoby)
-    output = _run_gnubg(cmd, timeout=timeout, gnubg_path=gnubg_path)
-    opp_result = _parse_cube_analytics(output, n_plies)
-
-    # Invert probabilities: opponent's perspective -> mover's perspective
-    mover_probs = invert_probs((
-        opp_result['p_win'],
-        opp_result['p_gw'],
-        opp_result['p_bw'],
-        opp_result['p_gl'],
-        opp_result['p_bl'],
-    ))
-    mover_eq = -opp_result['equity_cubeless']
-
-    probs = Probabilities.clamp_list(mover_probs)
-    return {
-        'probs': probs,
-        'equity': mover_eq,
-    }
-
-
-def post_move_analytics_many(checkers_list, n_plies=0, max_workers=None, timeout=60,
-                             jacoby=True, gnubg_path=None):
-    """Evaluate multiple post-move positions in parallel.
-
-    Args:
-        checkers_list: list of 26-element checker lists (mover's perspective)
-        n_plies: evaluation depth
-        max_workers: thread pool size (default: CPU count)
-        timeout: per-position timeout in seconds
-        jacoby: if True, enable Jacoby rule
-
-    Returns:
-        List of result dicts (same format as post_move_analytics)
-    """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    import multiprocessing
-
-    n_plies = _validate_gnubg_plies(n_plies)
-    if not checkers_list:
-        return []
-
-    if max_workers is None:
-        max_workers = min(multiprocessing.cpu_count(), len(checkers_list))
-
-    results = [None] * len(checkers_list)
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {}
-        for idx, checkers in enumerate(checkers_list):
-            future = executor.submit(post_move_analytics, checkers, n_plies, timeout,
-                                     jacoby=jacoby, gnubg_path=gnubg_path)
-            futures[future] = idx
-
-        for future in as_completed(futures):
-            idx = futures[future]
-            results[idx] = future.result()
-
-    return results
 
 
 # ---------------------------------------------------------------------------

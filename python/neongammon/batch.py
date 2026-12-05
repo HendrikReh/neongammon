@@ -57,7 +57,7 @@ from .cubeful import CUBEFUL_FILTERED_PLIES
 from .facade import BgBotAnalyzer, _optimal_action
 from .runtime import _notify_thread_budget
 from .strategies import (
-    _contact_cube_life, _contact_cube_slope, _extension_constant,
+    _extension_constant, contact_cube_life, contact_cube_slope,
     _normalize_cube_context, _resolved_thread_budget, _validate_cube_limit,
     _validate_thread_count, load_bearoff_db, resolve_owner,
 )
@@ -104,8 +104,8 @@ def _auto_threads(n_threads: int, n_positions: int, n_plies: int) -> int:
 
 
 def _root_cube_life_kwargs() -> dict:
-    return dict(contact_x=_contact_cube_life(ROOT_JANOWSKI_CUBE_LIFE_PLY),
-                contact_x_pip_slope=_contact_cube_slope(ROOT_JANOWSKI_CUBE_LIFE_PLY))
+    return dict(contact_x=contact_cube_life(ROOT_JANOWSKI_CUBE_LIFE_PLY),
+                contact_x_pip_slope=contact_cube_slope(ROOT_JANOWSKI_CUBE_LIFE_PLY))
 
 
 def _group_by_rule_key(
@@ -655,8 +655,8 @@ def batch_cube_action_nply(
             value, resolve_owner(p.get("cube_owner", "centered")), a1, a2,
             p.get("is_crawford", False), row_jacoby,
             row_beaver, cap,
-            p.get("contact_x", _contact_cube_life(ply, a1, a2)) if money else -1.0,
-            p.get("contact_x_pip_slope", _contact_cube_slope(ply, a1, a2)) if money else 0.0,
+            p.get("contact_x", contact_cube_life(ply, a1, a2)) if money else -1.0,
+            p.get("contact_x_pip_slope", contact_cube_slope(ply, a1, a2)) if money else 0.0,
         )
         inputs.append((board, info))
     _notify_thread_budget(
@@ -814,8 +814,8 @@ def batch_checker_play(
                 filter_max_moves, filter_threshold, n_threads,
                 jacoby=grp_jacoby,
                 beaver=grp_beaver,
-                contact_x_1ply=_contact_cube_life(1),
-                contact_x_pip_slope_1ply=_contact_cube_slope(1),
+                contact_x_1ply=contact_cube_life(1),
+                contact_x_pip_slope_1ply=contact_cube_slope(1),
             )
         return bgbot_cpp.batch_checker_play(
             grp_inputs, strategy_1ply,
@@ -823,10 +823,10 @@ def batch_checker_play(
             filter_max_moves, filter_threshold, n_threads,
             jacoby=grp_jacoby,
             beaver=grp_beaver,
-            contact_x_1ply=_contact_cube_life(1),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1),
-            contact_x_nply=_contact_cube_life(n_plies),
-            contact_x_pip_slope_nply=_contact_cube_slope(n_plies),
+            contact_x_1ply=contact_cube_life(1),
+            contact_x_pip_slope_1ply=contact_cube_slope(1),
+            contact_x_nply=contact_cube_life(n_plies),
+            contact_x_pip_slope_nply=contact_cube_slope(n_plies),
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
         )
 

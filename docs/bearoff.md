@@ -49,7 +49,7 @@ move selection).
 
 ## Python API
 
-The database is loaded once per process via `neongammon.analyzer.load_bearoff_db()` and
+The database is loaded once per process via `neongammon.strategies.load_bearoff_db()` and
 shared across `BgBotAnalyzer` instances and `BatchModels`.
 
 ```python

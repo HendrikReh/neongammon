@@ -75,12 +75,14 @@ __version__: str = _resolve_version()
 if TYPE_CHECKING:
     from bgbot_cpp import TrialEvalConfig as TrialEvalConfig
 
-    from .analyzer import (
+    from .facade import (
         BgBotAnalyzer as BgBotAnalyzer,
-        RolloutCancelled as RolloutCancelled,
+        create_analyzer as create_analyzer,
+    )
+    from .rollout import RolloutCancelled as RolloutCancelled
+    from .strategies import (
         contact_cube_life as contact_cube_life,
         contact_cube_slope as contact_cube_slope,
-        create_analyzer as create_analyzer,
         flip_owner as flip_owner,
     )
     from .batch import (
@@ -131,12 +133,16 @@ if TYPE_CHECKING:
 # Resolve engine exports on first access. The reporting, weights and settings
 # modules can be imported even when the native extension is unavailable.
 _ENGINE_MODULES = {
-    "analyzer": (
+    "facade": (
         "BgBotAnalyzer",
+        "create_analyzer",
+    ),
+    "rollout": (
         "RolloutCancelled",
+    ),
+    "strategies": (
         "contact_cube_life",
         "contact_cube_slope",
-        "create_analyzer",
         "flip_owner",
     ),
     "batch": (
@@ -188,12 +194,8 @@ _ENGINE_EXPORTS = {
 
 def __getattr__(name: str):
     if name == "TrialEvalConfig":
-        # Older extensions do not expose the trial configuration.
-        try:
-            from ._native import load_native
-            value = load_native().TrialEvalConfig
-        except (ImportError, AttributeError):
-            value = None
+        from ._native import load_native
+        value = load_native().TrialEvalConfig
     elif name in _ENGINE_EXPORTS:
         module = _import_module(f".{_ENGINE_EXPORTS[name]}", __name__)
         value = getattr(module, name)

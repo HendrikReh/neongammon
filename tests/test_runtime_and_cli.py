@@ -42,8 +42,6 @@ def test_abi_version_mismatch_produces_actionable_error_everywhere(bad_abi):
     import bgbot_cpp
 
     assert bgbot_cpp.ABI_VERSION == 2
-    assert bgbot_cpp.BEAVER_SE_SCALED is True
-    assert bgbot_cpp.BEAVER_DROP_CLAMPED is True
 
     paths = [
         str(_import_root()),
@@ -85,8 +83,6 @@ def test_runtime_info_contract_and_json_serializability():
     assert "stage9" in decoded["available_models"]
     assert set(decoded["available_models"]) <= set(decoded["models"])
     assert decoded["max_away"] == 25
-    assert decoded["serial_cubeful_1ply"] is True
-    assert decoded["supports_thread_budget_observer"] is True
     assert set(decoded["fixed_depth_levels"]) == {"1ply", "2ply", "3ply", "4ply"}
 
 
@@ -392,43 +388,22 @@ def test_cli_json_rejects_non_finite_values(monkeypatch, capsys):
     assert "nan" in payload["error"].lower() or "json" in payload["error"].lower()
 
 
-def test_runtime_info_beaver_flags_come_from_native(monkeypatch):
-    """Issue #147: beaver_se_scaled and beaver_drop_clamped reflect native module attributes."""
-    from types import SimpleNamespace
+def test_runtime_info_when_native_is_unavailable(monkeypatch):
+    """runtime_info degrades cleanly when bgbot_cpp cannot be loaded."""
     from neongammon import runtime as rt
 
     info = rt.runtime_info()
     assert info["abi_version"] == 2
     assert info["expected_abi_version"] == 2
-    assert info["beaver_se_scaled"] is True
-    assert info["beaver_drop_clamped"] is True
 
-    # Native missing -> False (not hardcoded True).
     def _fail():
         raise ImportError("no native")
 
     monkeypatch.setattr(rt, "load_native", _fail)
     no_native = rt.runtime_info()
     assert no_native["native_available"] is False
-    assert no_native["beaver_se_scaled"] is False
-    assert no_native["beaver_drop_clamped"] is False
-
-    # Native stub with BEAVER_SE_SCALED=False -> False.
-    stub = SimpleNamespace(
-        __file__="/fake/bgbot_cpp.so",
-        ABI_VERSION=2,
-        ACCELERATE_ENABLED=True,
-        BEAVER_SE_SCALED=False,
-        BEAVER_DROP_CLAMPED=False,
-        CUBEFUL_FILTERED_PLIES=[2, 3, 4],
-        MONEY_CONTACT_CUBE_LIFE={},
-        MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE={},
-    )
-    monkeypatch.setattr(rt, "load_native", lambda: stub)
-    from_stub = rt.runtime_info()
-    assert from_stub["native_available"] is True
-    assert from_stub["beaver_se_scaled"] is False
-    assert from_stub["beaver_drop_clamped"] is False
+    assert no_native["abi_version"] is None
+    assert no_native["native_error"] == "no native"
 
 
 @pytest.mark.parametrize(

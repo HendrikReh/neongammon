@@ -112,13 +112,8 @@ def runtime_info() -> dict[str, Any]:
         "fixed_depth_levels": list(_FIXED_DEPTH_LEVELS),
         "rollout_preset_levels": list(_ROLLOUT_PRESET_LEVELS),
         "max_away": MAX_MATCH_LENGTH,
-        "serial_cubeful_1ply": True,
         "expected_abi_version": EXPECTED_ABI_VERSION,
         "mlx_installed": find_spec("mlx") is not None,
-        "supports_difficulty_policy": True,
-        "supports_shared_models": True,
-        "supports_cube_decision": True,
-        "supports_thread_budget_observer": True,
     }
 
     try:
@@ -129,8 +124,6 @@ def runtime_info() -> dict[str, Any]:
             "native_path": None,
             "abi_version": None,
             "accelerate_enabled": None,
-            "beaver_se_scaled": False,
-            "beaver_drop_clamped": False,
             "cubeful_filtered_plies": None,
             "money_contact_cube_life": None,
             "money_contact_cube_life_pip_slope": None,
@@ -143,8 +136,6 @@ def runtime_info() -> dict[str, Any]:
         "native_path": getattr(native, "__file__", None),
         "abi_version": int(native.ABI_VERSION),
         "accelerate_enabled": bool(native.ACCELERATE_ENABLED),
-        "beaver_se_scaled": bool(getattr(native, "BEAVER_SE_SCALED", False)),
-        "beaver_drop_clamped": bool(getattr(native, "BEAVER_DROP_CLAMPED", False)),
         "cubeful_filtered_plies": sorted(int(p) for p in native.CUBEFUL_FILTERED_PLIES),
         "money_contact_cube_life": {
             int(k): float(v) for k, v in dict(native.MONEY_CONTACT_CUBE_LIFE).items()

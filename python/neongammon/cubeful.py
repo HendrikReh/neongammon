@@ -4,10 +4,6 @@
 
 from __future__ import annotations
 
-# Kept for tests/integrations that patch neongammon.cubeful.ThreadPoolExecutor
-# to verify that cubeful checker play spawns zero Python thread pools.
-from concurrent.futures import ThreadPoolExecutor  # noqa: F401
-
 from ._native import load_native
 from .rollout import _RolloutAnalyzer, _rollout_eval_candidate
 from .runtime import _notify_thread_budget
@@ -18,13 +14,13 @@ from .strategies import (
     _CubelessBase,
     _MultiPlyAnalyzer,
     _OnePlyAnalyzer,
-    _contact_cube_life,
-    _contact_cube_slope,
     _cube_limit_kwargs,
     _extension_constant,
     _janowski_1ply_equity,
     _move_order_key,
     _resolved_thread_budget,
+    contact_cube_life,
+    contact_cube_slope,
     resolve_owner,
 )
 
@@ -37,9 +33,6 @@ from .strategies import (
 #: at 3-ply it costs the money benchmark +0.044 +- 0.011 checker PR, so 3-ply
 #: keeps the full search.
 CUBEFUL_FILTERED_PLIES: frozenset[int] = frozenset(_extension_constant("CUBEFUL_FILTERED_PLIES"))
-
-# Capability observed by integrations that verify Python candidate pools.
-SERIAL_CUBEFUL_1PLY = True
 
 
 class _CubefulAnalyzer:
@@ -95,8 +88,8 @@ class _CubefulAnalyzer:
                 cube_value=cube_value,
                 away1=away2, away2=away1, is_crawford=is_crawford,
                 jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),
-                contact_x=_contact_cube_life(ply, away1, away2),
-                contact_x_pip_slope=_contact_cube_slope(ply, away1, away2),
+                contact_x=contact_cube_life(ply, away1, away2),
+                contact_x_pip_slope=contact_cube_slope(ply, away1, away2),
                 bearoff_db=db,
             )
         else:
@@ -106,8 +99,8 @@ class _CubefulAnalyzer:
                 n_threads=n_threads,
                 cube_value=cube_value,
                 jacoby=jacoby, beaver=beaver, **_cube_limit_kwargs(max_cube_value),
-                contact_x=_contact_cube_life(ply, away1, away2),
-                contact_x_pip_slope=_contact_cube_slope(ply, away1, away2),
+                contact_x=contact_cube_life(ply, away1, away2),
+                contact_x_pip_slope=contact_cube_slope(ply, away1, away2),
                 bearoff_db=db,
             )
         return -opp_eq
@@ -151,10 +144,10 @@ class _CubefulAnalyzer:
             filter_max_moves=inner.FILTER_MAX_MOVES,
             filter_threshold=inner.FILTER_THRESHOLD,
             jacoby=jacoby, beaver=beaver,
-            contact_x_1ply=_contact_cube_life(1, away1, away2),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1, away1, away2),
-            contact_x_nply=_contact_cube_life(ply, away1, away2),
-            contact_x_pip_slope_nply=_contact_cube_slope(ply, away1, away2),
+            contact_x_1ply=contact_cube_life(1, away1, away2),
+            contact_x_pip_slope_1ply=contact_cube_slope(1, away1, away2),
+            contact_x_nply=contact_cube_life(ply, away1, away2),
+            contact_x_pip_slope_nply=contact_cube_slope(ply, away1, away2),
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
             n_threads=n_threads,
         )
@@ -169,7 +162,7 @@ class _CubefulAnalyzer:
         shared with batch_checker_play and 2-ply's 1-ply filter
         (bgbot_cpp.batch_checker_play(..., n_threads=1) -> score_checker_1ply).
 
-        Keeps SERIAL_CUBEFUL_1PLY intact (zero thread pools spawned) while
+        Runs single-threaded (zero thread pools spawned) while
         batching candidate NN evaluations in BLAS and guaranteeing exact
         bit-for-bit parity with batch_checker_play("1ply") and pruned 1-ply
         moves in 2-ply checker play.
@@ -193,8 +186,8 @@ class _CubefulAnalyzer:
             [pos], inner._strategy_1ply,
             n_threads=1,
             jacoby=jacoby, beaver=beaver,
-            contact_x_1ply=_contact_cube_life(1, away1, away2),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1, away1, away2),
+            contact_x_1ply=contact_cube_life(1, away1, away2),
+            contact_x_pip_slope_1ply=contact_cube_slope(1, away1, away2),
         )[0]["moves"]
         for m in moves:
             m["probs"] = list(m["probs"])

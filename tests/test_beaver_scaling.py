@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Regression tests for money beaver 2x scaling on SEs, bindings, and runtime_info (#133)."""
+"""Regression tests for money beaver 2x scaling on SEs and bindings (#133)."""
 
 from __future__ import annotations
-
-import json
 
 import bgbot_cpp
 import pytest
 
-from neongammon import BgBotAnalyzer, flip_board, runtime_info
+from neongammon import BgBotAnalyzer, flip_board
 from neongammon.weights import default_weights
 
 # Money position where player is moderately behind (-1.0 < actual_dt < 0.0) so
@@ -38,15 +36,6 @@ DROPPED_BEAVER_BOARD[24] = -3
 BAD_BOARD = [0] * 26
 BAD_BOARD[24] = -1
 BAD_BOARD[23] = 15
-
-
-def test_runtime_info_advertises_beaver_se_scaled():
-    info = runtime_info()
-    assert info["beaver_se_scaled"] is True
-    assert info["beaver_drop_clamped"] is True
-    decoded = json.loads(json.dumps(info))
-    assert decoded["beaver_se_scaled"] is True
-    assert decoded["beaver_drop_clamped"] is True
 
 
 def test_cube_decision_binding_exposes_is_beaver():

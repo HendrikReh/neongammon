@@ -8,7 +8,7 @@ import bgbot_cpp
 import pytest
 
 import neongammon
-from neongammon.analyzer import MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE
+from neongammon.strategies import MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE
 from neongammon.weights import WeightConfig
 
 # Money benchmark positions (player on roll, centred cube). At 1-ply the
@@ -149,7 +149,7 @@ def test_batch_root_janowski_uses_the_one_ply_cube_life(level, api, native):
 def test_batch_cube_life_changes_money_rows_only():
     money = {"board": CONTACT, "cube_value": 1, "cube_owner": "centered"}
     match = dict(money, away1=5, away2=3)
-    with patch.dict(neongammon.analyzer.MONEY_CONTACT_CUBE_LIFE, clear=True):
+    with patch.dict(neongammon.strategies.MONEY_CONTACT_CUBE_LIFE, clear=True):
         flat = neongammon.batch_evaluate([money, match], eval_level="2ply", n_threads=1)
     now = neongammon.batch_evaluate([money, match], eval_level="2ply", n_threads=1)
     assert now[0].cubeful_equity != flat[0].cubeful_equity

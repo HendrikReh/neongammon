@@ -588,16 +588,14 @@ The Stage 9–11 registry entries provide concrete examples in
 
 ## GNUbg Path
 
-`neongammon.gnubg` (`GnuBgAnalyzer`, `post_move_analytics*`) runs the GNUbg CLI.
+`neongammon.gnubg.GnuBgAnalyzer` runs the GNUbg CLI.
 `neongammon.settings.gnubg_path()` picks the binary, first hit wins:
 
 1. `settings.set_gnubg_path(path)` in code (this process), or per instance
-   `GnuBgAnalyzer(gnubg_path=...)` / `post_move_analytics(..., gnubg_path=...)`
+   `GnuBgAnalyzer(gnubg_path=...)`
 2. the `NEONGAMMON_GNUBG` environment variable
 3. `"gnubg_path"` in the user settings file: `~/.config/neongammon/settings.json`
    (`$XDG_CONFIG_HOME` respected), or wherever `NEONGAMMON_SETTINGS` points
-   (the pre-rename `BGSAGE_GNUBG` / `BGSAGE_SETTINGS` and
-   `~/.config/bgsage/settings.json` are still read when the new ones are absent)
 4. auto-detection: `gnubg` on PATH, then `/opt/homebrew/bin/gnubg` and
    `/usr/local/bin/gnubg`
 
@@ -607,11 +605,10 @@ settings.set_gnubg_path("/opt/homebrew/bin/gnubg", persist=True)  # saved for la
 settings.set_gnubg_path(None, persist=True)                       # back to auto-detection
 ```
 
-`scripts/score_benchmark_pr_gnubg.py` and `scripts/archive/diagnostics/test_match_gnubg_comparison.py`
-resolve the binary the same way.
+`scripts/score_benchmark_pr_gnubg.py` resolves the binary the same way.
 
-Input and parser validation in `neongammon.gnubg`: raw GNUbg `n_plies` must be a
-non-boolean `int` in `0..3` (otherwise `ValueError`), boards are validated before
+Input and parser validation in `neongammon.gnubg`: `GnuBgAnalyzer(eval_level=...)`
+accepts only `'1ply'`..`'4ply'` (otherwise `ValueError`), boards are validated before
 invoking the CLI, and truncated cube-analysis or probability lines in GNUbg stdout
 raise `ValueError`.
 
@@ -622,7 +619,8 @@ Pure-Python module providing move notation and Backgammon Galaxy / XG-compatible
 transcript export (importable without `bgbot_cpp`):
 
 - `compute_move_notation(before, after, die1, die2)` — returns notation such as
-  `"13/7 8/7"` or `"bar/20*"` from mover-perspective boards and dice.
+  `"13/7 8/7"` or `"bar/20*"` from mover-perspective boards and dice (raising
+  `ValueError` for invalid dice or unreachable board transitions).
 - `export_history_to_txt(record_dict)` — renders a game or match history dict as
   UTF-8 plain-text match notation bytes. Move repetition counts `(k)` are strictly
   validated as ASCII integers in `1..4` (raising `ValueError` otherwise), and header

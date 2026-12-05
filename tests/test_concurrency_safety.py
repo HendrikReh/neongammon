@@ -19,7 +19,7 @@ from neongammon import (
     flip_board,
     possible_moves,
 )
-from neongammon.analyzer import load_bearoff_db
+from neongammon.strategies import load_bearoff_db
 from neongammon.weights import PRODUCTION_MODEL, bearoff_db_path
 
 _CONTACT_BOARD = [

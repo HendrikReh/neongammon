@@ -3,7 +3,7 @@ import bgbot_cpp
 import pytest
 
 from neongammon import flip_owner
-from neongammon.analyzer import resolve_owner
+from neongammon.strategies import resolve_owner
 
 
 @pytest.mark.parametrize(

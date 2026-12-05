@@ -18,9 +18,8 @@ import bgbot_cpp
 import pytest
 
 from neongammon import BgBotAnalyzer
-from neongammon.analyzer import (
-    CUBEFUL_FILTERED_PLIES, _contact_cube_life, _contact_cube_slope, resolve_owner,
-)
+from neongammon.cubeful import CUBEFUL_FILTERED_PLIES
+from neongammon.strategies import contact_cube_life, contact_cube_slope, resolve_owner
 
 from .batch_positions import random_positions
 
@@ -72,10 +71,10 @@ def _batch(a, cases, force=None):
         r = bgbot_cpp.batch_checker_play(
             [d], inner._strategy_1ply, inner._strategy_nply, inner.FILTER_MAX_MOVES,
             inner.FILTER_THRESHOLD, 1, jacoby=True, beaver=True,
-            contact_x_1ply=_contact_cube_life(1, a1, a2),
-            contact_x_pip_slope_1ply=_contact_cube_slope(1, a1, a2),
-            contact_x_nply=_contact_cube_life(n, a1, a2),
-            contact_x_pip_slope_nply=_contact_cube_slope(n, a1, a2),
+            contact_x_1ply=contact_cube_life(1, a1, a2),
+            contact_x_pip_slope_1ply=contact_cube_slope(1, a1, a2),
+            contact_x_nply=contact_cube_life(n, a1, a2),
+            contact_x_pip_slope_nply=contact_cube_slope(n, a1, a2),
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES))[0]
         out.append(r["moves"])
     return out

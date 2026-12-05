@@ -24,7 +24,6 @@ from neongammon import (
     BgBotAnalyzer, STARTING_BOARD, batch_checker_play, batch_evaluate,
     batch_post_move_evaluate, flip_board, possible_moves,
 )
-from neongammon.analyzer import SERIAL_CUBEFUL_1PLY
 
 from .batch_positions import random_positions
 
@@ -391,9 +390,8 @@ def test_one_ply_clamps_impossible_gammons_across_all_entry_points(bearoff_db):
 
 
 def test_one_ply_serial_guard_spawns_no_pool_threads():
-    """Preserve SERIAL_CUBEFUL_1PLY and ensure single-position 1-ply checker_play
-    (and n_threads=1 batch_checker_play) never construct MultiPlyThreadPool."""
-    assert SERIAL_CUBEFUL_1PLY is True
+    """Ensure single-position 1-ply checker_play (and n_threads=1
+    batch_checker_play) never construct MultiPlyThreadPool."""
     if sys.platform != "darwin":
         pytest.skip("OS thread count check via proc_pidinfo is macOS-specific")
     probe = f"""

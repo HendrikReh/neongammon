@@ -53,19 +53,12 @@ def test_match_export_orders_games_and_carries_the_score():
     assert text.index("Game 2") < text.index("You : 1") < text.index("Wins 2 point and the match")
 
 
-@pytest.mark.parametrize("dice", [[True, 2], [2, False], [6, 7], [4.5, 1]])
+@pytest.mark.parametrize("dice", [[True, 2], [2, False], [6, 7], [4.5, 1], ["5", "1"]])
 def test_invalid_history_dice_do_not_produce_a_move_row(dice):
     text = export_history_to_txt({
         "move_history": [{"dice": dice, "move": "13/8"}],
     }).decode("utf-8")
     assert "13/8" not in text
-
-
-def test_legacy_history_accepts_dice_as_strings():
-    text = export_history_to_txt({
-        "move_history": [{"dice": ["5", "1"], "move": "13/8 6/5"}],
-    }).decode("utf-8")
-    assert "51: 13/8 6/5" in text
 
 
 @pytest.mark.parametrize("die", [True, False, 0, 7, 1.5])

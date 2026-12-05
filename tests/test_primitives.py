@@ -220,8 +220,6 @@ class NativeRolloutCancelled(Exception):
 stub = types.ModuleType("bgbot_cpp")
 stub.ABI_VERSION = 2
 stub.ACCELERATE_ENABLED = False
-stub.BEAVER_SE_SCALED = True
-stub.BEAVER_DROP_CLAMPED = True
 stub.CubeOwner = CubeOwner
 stub.RolloutCancelled = NativeRolloutCancelled
 stub.RoutingManifest = object

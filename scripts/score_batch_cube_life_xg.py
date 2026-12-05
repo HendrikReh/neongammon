@@ -39,7 +39,7 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
 import bgbot_cpp  # noqa: E402
 import export_money_cube_xg as mx  # noqa: E402
 from neongammon import BatchModels  # noqa: E402
-from neongammon.analyzer import (  # noqa: E402
+from neongammon.strategies import (  # noqa: E402
     MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE, resolve_owner,
 )
 

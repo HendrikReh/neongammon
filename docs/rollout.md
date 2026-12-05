@@ -474,8 +474,7 @@ decision-vs-evaluation mismatch: the opponent takes doubles that a
 consistent-depth evaluation would pass, and the deeper continuation then
 over-credits the doubler (visible under Jacoby with a centered cube as a
 No-Double equity above the +1.0 cash ceiling). The 1-ply screen keeps this
-affordable. The `cube_late` config is accepted for compatibility but does not
-affect take/pass decisions.
+affordable.
 
 If the mover doubles:
 - **Take:** `cube_value *= 2`, opponent now owns
@@ -949,9 +948,6 @@ default.
 ```
 cube_eval_config = resolve(config.cube, default=decision_ply)
 ```
-
-The `cube_late` config is accepted for compatibility but does not affect
-take/pass decisions.
 
 ## 10. Move Caches (Move0 and Move1)
 
@@ -1558,7 +1554,6 @@ default `parallel_threads=0`, both stages use the budget resolved from
 | `checker` | unset | TrialEvalConfig: checker play strategy override |
 | `checker_late` | unset | TrialEvalConfig: late-game checker play override |
 | `cube` | unset | TrialEvalConfig: cube decision strategy override (used throughout the trial) |
-| `cube_late` | unset | Compatibility no-op in Python/pybind bindings; cube decisions use `cube` throughout the trial |
 | `cubeful_trial_moves` | true | When true, trial-level checker moves are picked by cubeful equity (cl2cf) against the branch cube state. See §8 "Cube-Aware Selection". Set false for cubeless trial move selection. |
 | `cubeful_late_threshold` | 0 | When `cubeful_trial_moves` is on, drop to cubeless BMI at half-moves >= this value. 0 = inherit from `ultra_late_threshold`. Set lower than `ultra_late_threshold` (e.g. 12) for full rollouts to bound cube-aware work to the early game. |
 | `cancel_flag` | null | Atomic bool for rollout cancellation |

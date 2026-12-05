@@ -5,7 +5,7 @@ re-analyze every XG-flagged Neongammon decision at 3T/2T, then roll out the
 remaining disagreements to produce rollout-truth dispute stats.
 
 Supports both money games (``--mode money``, default) and multi-game matches
-(``--mode match``, also exposed via ``aggregate_xg_match_pr.py``).
+(``--mode match``).
 
 Pipeline
 ========
@@ -199,7 +199,7 @@ def _evaluate_single_board_at_re_eval(
     away1: int = 0, away2: int = 0, is_crawford: bool = False,
 ) -> float:
     """Evaluate one post-move board at the analyzer's full rollout cubeful quality."""
-    from neongammon.analyzer import resolve_owner
+    from neongammon.strategies import resolve_owner
     is_match = away1 > 0 or away2 > 0
     jacoby = not is_match
     beaver = not is_match

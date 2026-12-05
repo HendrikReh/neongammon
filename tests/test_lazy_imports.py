@@ -107,12 +107,17 @@ from neongammon import BgBotAnalyzer
     assert bgbot_cpp.__file__ in completed.stderr
 
 
-def test_analyzer_module_keeps_public_api_and_shared_calibration():
+def test_top_level_exports_route_directly_to_owning_submodules():
+    import importlib
+    import pytest
     import neongammon
-    from neongammon import analyzer, facade, rollout, strategies
+    from neongammon import facade, rollout, strategies
 
-    assert neongammon.BgBotAnalyzer is analyzer.BgBotAnalyzer is facade.BgBotAnalyzer
-    assert analyzer.create_analyzer is facade.create_analyzer
-    assert neongammon.RolloutCancelled is analyzer.RolloutCancelled is rollout.RolloutCancelled
-    assert analyzer.MONEY_CONTACT_CUBE_LIFE is strategies.MONEY_CONTACT_CUBE_LIFE
-    assert analyzer.MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE is strategies.MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE
+    assert neongammon.BgBotAnalyzer is facade.BgBotAnalyzer
+    assert neongammon.create_analyzer is facade.create_analyzer
+    assert neongammon.RolloutCancelled is rollout.RolloutCancelled
+    assert neongammon.contact_cube_life is strategies.contact_cube_life
+    assert neongammon.contact_cube_slope is strategies.contact_cube_slope
+    assert neongammon.flip_owner is strategies.flip_owner
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("neongammon.analyzer")
