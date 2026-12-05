@@ -369,10 +369,9 @@ def test_python_thread_can_run_during_each_native_operation(operation):
         # the waiting observer run before this loop returns to normal scheduling.
         sys.setswitchinterval(10.0)
         start.set()
-        for _ in range(500):
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not ran.is_set():
             evaluate()
-            if ran.is_set():
-                break
         assert ran.is_set(), operation
     finally:
         sys.setswitchinterval(old_interval)
