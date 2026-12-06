@@ -61,7 +61,7 @@ int main() {
             auto t1 = tick();
             auto flipped_inputs = compute_tesauro_inputs(flipped);
             auto t2 = tick();
-            nn->forward_with_gradients(flipped_inputs);
+            nn->forward_with_gradients(flipped_inputs.data());
             auto t3 = tick();
 
             t_flip += elapsed(t0, t1);
@@ -119,7 +119,7 @@ int main() {
                 t_encode += elapsed(t0, t1);
 
                 t0 = tick();
-                auto post_outputs = nn->forward(post_inputs);
+                auto post_outputs = nn->forward(post_inputs.data());
                 t1 = tick();
                 t_fwd += elapsed(t0, t1);
 

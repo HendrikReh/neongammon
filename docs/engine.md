@@ -81,7 +81,7 @@ redoubles. At 1-ply it uses Janowski's cube-life model when the cube is live.
 Cube analysis compares No Double, Double/Take and Double/Pass. Match play
 uses the players' scores and the match equity table, with Jacoby disabled.
 [Cubeful equity](multi-ply.md#3-1-ply-cubeful-evaluation-janowski-interpolation)
-· [Match play](multi-ply.md#12-match-play)
+· [Match play](multi-ply.md#11-match-play)
 
 | Board situation | Stage 11 evaluation |
 | --- | --- |

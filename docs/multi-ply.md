@@ -15,13 +15,12 @@ at a level sufficient for a complete reimplementation.
 6. [Move Selection Within the Cubeful Recursion](#6-move-selection-within-the-cubeful-recursion)
 7. [N-Ply Checker Play Evaluation](#7-n-ply-checker-play-evaluation)
 8. [Best Move Selection (Iterative Deepening)](#8-best-move-selection-iterative-deepening)
-9. [Hybrid Evaluator Mode](#9-hybrid-evaluator-mode)
-10. [Caching](#10-caching)
-11. [Parallelization](#11-parallelization)
-12. [Match Play](#12-match-play)
-13. [Special Rules: Jacoby and Beaver](#13-special-rules-jacoby-and-beaver)
-14. [2-Ply Detail Extraction](#14-2-ply-detail-extraction)
-15. [Constants and Presets](#15-constants-and-presets)
+9. [Caching](#9-caching)
+10. [Parallelization](#10-parallelization)
+11. [Match Play](#11-match-play)
+12. [Special Rules: Jacoby and Beaver](#12-special-rules-jacoby-and-beaver)
+13. [2-Ply Detail Extraction](#13-2-ply-detail-extraction)
+14. [Constants and Presets](#14-constants-and-presets)
 
 ---
 
@@ -74,11 +73,10 @@ in the danger zone" status is stable: under contact a checker can be hit and
 sent to the bar (re-entering in the opponent's home), so the property could be
 re-violated; once contact breaks, no re-entry is possible.
 
-The clamp is applied at every prob-production point in `evaluate_probs_nply_impl`
-(both leaf paths and the final averaged result) and inside the cubeful recursion
-at every NN leaf. Janowski input is therefore always clamp-consistent — a
-position with a borne-off checker has gammon-loss equity components that are
-exactly zero, not "approximately zero."
+The clamp is applied inside the cubeful evaluation engine at every NN leaf and on
+averaged cubeless tree probabilities. Janowski input is therefore always
+clamp-consistent — a position with a borne-off checker has gammon-loss equity
+components that are exactly zero, not "approximately zero."
 
 ### Cubeless Equity
 
@@ -414,7 +412,7 @@ serial via `root_roll_threads`, whereas macOS Apple Silicon benefits from
 parallelism on both races and contact). For `4 <= n_threads <= 21`, workers
 claim rolls dynamically from an atomic counter starting with the 6 expensive
 doubles rolls; nested 4-ply checker calls use `multipy_cooperative_for`
-(see [section 11](#11-parallelization)). Each roll writes into its own slot and
+(see [section 10](#10-parallelization)). Each roll writes into its own slot and
 accumulation runs in fixed roll order, so results are independent of thread
 count. Rollout-internal calls run serial — trial dispatch already saturates
 the cores.
@@ -681,16 +679,9 @@ benchmark ER, which improved). Top-level 21-roll parallelism is requested via
 the engine's `n_threads` when `parallel_evaluate_` is set and `plies >= 2`.
 
 **Classification convention:** the engine's candidate kernel classifies each
-candidate by its own board (per-candidate `nn_index_for`), whereas the
-recursion below classifies opponent candidates by the pre-move board. On
-candidates that cross a game-plan boundary the two conventions select
-different NNs, which shifts evaluations at the ~0.01-0.02 level on some
-contact positions. The per-candidate convention scores better on the
-benchmark ER (contact 2-ply 7.76 vs 7.99 for the recursion, stage9).
-
-**The recursion below (`evaluate_probs_nply_impl`) remains in use only for
-the hybrid evaluator** (`filter_strat_` set — a separate filter strategy for
-opponent picks, which the engine has no hook for).
+candidate by its own board (per-candidate `nn_index_for`), which scores better
+on the benchmark ER than classifying opponent candidates by the pre-move board
+(contact 2-ply 7.76 vs 7.99 on stage9).
 
 ### Relationship to the Cubeful Recursion
 
@@ -701,8 +692,8 @@ opponent picks, which the engine has no hook for).
   carries cube state arrays and operates in equity/MWC space.
 
 - **Checker play evaluation** (this section): Evaluates cubeless probabilities
-  at N-ply depth via the same engine under a dead cube (above), with the
-  legacy recursion retained for the hybrid evaluator.
+  at N-ply depth by delegating directly to the same cubeful evaluation engine
+  under a dead cube (`cubeless_tree_probs`).
 
 ### Perspective Semantics
 
@@ -715,150 +706,17 @@ will win?"
 
 `evaluate_probs_nply(board, pre_move_board, plies)`:
 - `board` is a post-move position from the current player's perspective
-- `pre_move_board` is the board before the current player moved (used for NN plan
-  classification only — which of the 5 NNs to select)
+- `pre_move_board` is the board before the current player moved (used for the
+  1-ply base case and root routing)
 - Returns probabilities for the current player
 
-When recursing after the opponent responds:
+When delegating to `cubeful_equity_nply_multi`:
 1. Flip `board` to get the opponent's pre-move board (`opp_board = flip(board)`)
-2. Generate the opponent's legal moves from `opp_board`
-3. The opponent's post-move positions are already from the opponent's perspective
-4. Recurse on the opponent's best post-move position at `plies - 1`
-5. **Invert** the returned probabilities to get current player's perspective
+2. Evaluate `opp_board` with a dead cube (`cube_value=1, max_cube_value=1`) at `plies`
+3. **Invert** and clamp the returned probabilities back to the current player's perspective
 
 **Critical:** `evaluate(board)` ≠ `invert(evaluate(flip(board)))` — these differ by
 one tempo (being on roll is an advantage).
-
-### Core Algorithm: evaluate_probs_nply_impl
-
-Evaluates a post-move position at N-ply depth, returning 5 cubeless
-probabilities. **Hybrid-evaluator path only** — non-hybrid strategies delegate
-to the cubeful evaluation engine (see "Delegation to the Cubeful Evaluation
-Engine" above).
-
-```
-function evaluate_probs_nply_impl(board, pre_move_board, plies, allow_parallel):
-
-    // 1. Bearoff DB short-circuit (any depth)
-    if bearoff_db and is_bearoff(board):
-        probs = bearoff_db.lookup(board)
-        clamp_probs_to_board(probs, board)
-        return probs
-
-    // 2. Base case
-    if plies ≤ 1:
-        probs = base_strategy.evaluate_probs(board, pre_move_board)
-        clamp_probs_to_board(probs, board)
-        return probs
-
-    // 3. Terminal check
-    if game_over(board):
-        return terminal_probs(result)
-
-    // 4. Cache lookup (thread-local)
-    key = cache_key_for(board, plies)
-    if cache_enabled:
-        cached = thread_local_cache.lookup(key)
-        if cached: return cached
-
-    // 5. Shared cache lookup (active during parallel rollouts)
-    shared_reservation = null
-    if cache_enabled and shared_cache_active:
-        result = shared_cache.lookup_or_reserve(key)
-        if result.probs:
-            thread_local_cache.insert(key, result.probs)  // promote
-            return result.probs
-        shared_reservation = result.reservation
-
-    // 6. Flip to opponent's perspective
-    opp_board = flip(board)
-
-    // 7. Iterate over 21 dice rolls
-    accum[5] = {0}
-    for each of 21 dice rolls (d1, d2, weight):
-        p1_probs = evaluate_single_roll(opp_board, d1, d2, plies)
-        accum += weight * p1_probs
-
-    // 8. Average and clamp
-    avg = accum / 36.0
-    clamp_probs_to_board(avg, board)   // enforce position invariants
-
-    // 9. Store in caches
-    if cache_enabled:
-        thread_local_cache.insert(key, avg)
-    if cache_enabled and shared_cache_active:
-        if shared_reservation:
-            shared_cache.publish(shared_reservation, avg)
-        else:
-            shared_cache.insert(key, avg)
-
-    return avg
-```
-
-The averaged result is clamped against `board` even though each summand is
-already clamped — float accumulation can leak tiny non-zero values into
-impossible-outcome slots, so the final clamp guarantees the returned probs
-satisfy the board-state invariants exactly.
-
-### Opponent Move Selection (Per Roll)
-
-For each of the 21 dice rolls, the algorithm generates the opponent's legal moves and
-selects the best one. There are three paths depending on configuration:
-
-**Pre-filtering (all paths):** If more than 20 legal moves exist and a cheap evaluator
-(e.g., PubEval) is available, pre-filter to the top 15 candidates before full scoring.
-Terminal positions always survive pre-filtering.
-
-```
-if move_prefilter and n_candidates > 20:
-    score each candidate with cheap evaluator
-    keep top 15 by score (terminals always survive)
-```
-
-**Path A — Forced move (1 legal move):**
-
-If the opponent has exactly one legal move, evaluate it directly at `plies - 1`
-and invert probabilities back to the current player's perspective. Terminal positions
-are handled without recursion.
-
-**Path B — Full-depth opponent mode (`full_depth_opponent = true`, plies > 2):**
-
-The opponent evaluates ALL candidates at `(plies - 1)` depth and picks the move that
-minimizes the current player's equity. This is the most accurate but slowest mode.
-
-```
-for each opponent candidate:
-    opp_probs = evaluate_probs_nply_impl(candidate, opp_board, plies-1, false)
-    p1_probs = invert(opp_probs)
-    p1_equity = cubeless_equity(p1_probs)
-
-// Opponent picks the move with lowest p1_equity (best for opponent)
-return p1_probs with lowest p1_equity
-```
-
-This path can be parallelized internally: if `full_depth_threads > 1`, the candidates
-are distributed across threads.
-
-**Path C — Fast mode (default):**
-
-The opponent picks their best move at 1-ply, then that single move is evaluated at
-`(plies - 1)` depth. This is the standard mode used in practice.
-
-```
-// Score all candidates at 1-ply (using filter strategy if hybrid mode)
-filter_s = filter_strategy ? filter_strategy : base_strategy
-best_opp_idx = filter_s.batch_evaluate_candidates_equity(candidates, opp_board)
-
-// Evaluate the best move at (plies - 1) depth
-opp_probs = evaluate_probs_nply_impl(candidates[best_opp_idx], opp_board, plies-1, false)
-return invert(opp_probs)
-```
-
-**2-ply optimization:** When `plies == 2` and no hybrid filter strategy is set, the
-base case of the recursion (`plies - 1 = 1`) is a direct NN evaluation. Instead of
-scoring candidates separately and then re-evaluating the best, the algorithm uses
-`batch_evaluate_candidates_best_prob()` which returns both the best index and its
-probabilities in a single pass — avoiding a redundant NN forward pass.
 
 ### Public Interface
 
@@ -873,12 +731,9 @@ evaluate(board, is_race) → equity
 best_move_index(candidates, pre_move_board) → index
 ```
 
-All public methods route through `evaluate_probs_nply` at the configured ply
-depth — i.e. the dead-cube engine delegation for non-hybrid,
-non-full-depth-opponent strategies (see "Delegation to the Cubeful Evaluation
-Engine" above), with engine-internal roll parallelism requested only at the
-outermost call level; the recursion (`evaluate_probs_nply_impl`) serves the
-hybrid and full-depth-opponent modes.
+All public methods route through `evaluate_probs_nply` → `cubeless_tree_probs`
+at the configured ply depth, with engine-internal roll parallelism requested
+only at the outermost call level.
 
 ## 8. Best Move Selection (Iterative Deepening)
 
@@ -901,15 +756,13 @@ function best_move_index(candidates, pre_move_board, n_plies):
         if survivors.size() ≤ 1: break
 
         if step.ply == 1:
-            // Batch 1-ply scoring (uses filter strategy if hybrid mode)
-            filter_s = filter_strategy ? filter_strategy : base_strategy
-            filter_s.batch_evaluate_candidates_equity(candidates, pre_move_board, equities)
+            // Batch 1-ply scoring
+            base_strategy.batch_evaluate_candidates_equity(candidates, pre_move_board, equities)
         else:
-            // N-ply evaluation for each survivor — cubeless_tree_probs
-            // (the dead-cube engine, deep_prefilter=true); the recursion
-            // only in hybrid mode
+            // N-ply evaluation for each survivor via cubeless_tree_probs
+            // (dead-cube engine with deep_prefilter=true)
             for idx in survivors:
-                probs = cubeless_nply(candidates[idx], pre_move_board, step.ply)
+                probs = cubeless_tree_probs(candidates[idx], pre_move_board, step.ply, n_threads=1, deep_prefilter=true)
                 equities[idx] = cubeless_equity(probs)
 
         // Sort survivors by equity descending
@@ -927,13 +780,10 @@ function best_move_index(candidates, pre_move_board, n_plies):
 
     // Parallel evaluation of survivors (if enabled)
     for each survivor (parallel or serial):
-        probs = cubeless_nply(candidates[idx], pre_move_board, n_plies)
+        probs = cubeless_tree_probs(candidates[idx], pre_move_board, n_plies, n_threads=1, deep_prefilter=true)
         equity = cubeless_equity(probs)
 
     return argmax(equity)
-
-// cubeless_nply = cubeless_tree_probs(…, deep_prefilter=true) for
-// non-hybrid strategies, evaluate_probs_nply_impl for the hybrid evaluator.
 ```
 
 ### Filter Chain Construction
@@ -992,57 +842,10 @@ n_threads = min(parallel_thread_count(n_plies), n_survivors)
 parallel_for(n_survivors, n_threads, evaluate each survivor)
 ```
 
-Each thread calls `evaluate_probs_nply_impl` with `allow_parallel=false` to avoid
-nested parallelism.
+Each thread calls `cubeless_tree_probs` with `n_threads=1` to avoid nested
+parallelism.
 
-## 9. Hybrid Evaluator Mode
-
-The `MultiPlyStrategy` supports an optional separate **filter strategy** for 1-ply
-filtering and opponent move selection, while using the **base strategy** (the more
-accurate model) for leaf evaluations at the deepest ply level.
-
-### Motivation
-
-If a smaller/faster neural network model is available, it can be used for the
-"filtering" steps (1-ply candidate ranking, opponent move selection during recursion)
-while the larger/more accurate model handles the final leaf evaluations. The idea is
-that the fast model's move ordering is good enough for filtering, while accuracy
-matters most at the leaves.
-
-### How It Works
-
-When `filter_strategy` is provided at construction:
-
-- **1-ply candidate scoring** (in `best_move_index_impl` filter chain): Uses
-  `filter_strategy.batch_evaluate_candidates_equity()` instead of `base_strategy`
-- **Opponent move selection** (in `evaluate_probs_nply_impl` fast mode): Uses
-  `filter_strategy.batch_evaluate_candidates_equity()` to pick the opponent's best
-  move at 1-ply
-- **Leaf evaluation** (at `plies ≤ 1`): Always uses
-  `base_strategy.evaluate_probs(board, pre_move_board)`
-
-### Construction
-
-```
-// Standard: single strategy for both filtering and evaluation
-MultiPlyStrategy(base_strategy, n_plies, filter, ...)
-
-// Hybrid: separate filter + leaf strategies
-MultiPlyStrategy(base_strategy, filter_strategy, n_plies, filter, ...)
-```
-
-The `cache_salt` is derived from the base strategy pointer, ensuring different
-strategy instances don't collide in the shared thread-local cache.
-
-### Practical Note
-
-Experiments with a half-size model (Stage 5 Small, 200h hidden) as filter strategy
-and the full model (Stage 5, 400h hidden) as base showed marginal speedup at 4-ply
-(~1.04x) because the NN forward pass is a minority of per-node cost — move
-generation, input encoding, and cache management dominate. The hybrid mode is retained
-for potential future use with faster filter strategies.
-
-## 10. Caching
+## 9. Caching
 
 ### Cubeful Recursion Cache
 
@@ -1092,43 +895,11 @@ so caching them would cost more in key hashing than it saves.
 **Replacement policy:** on collision, replace the first vacant (`generation != current`)
 or matching slot within the 4 probe slots; otherwise evict the first slot.
 
-### Checker Play Position Cache (PosCache)
-
-The `MultiPlyStrategy` uses a separate thread-local position cache for the
-legacy/hybrid N-ply checker recursion (`evaluate_probs_nply_impl`).
-
-**Structure:**
-- 256K entries (262,144, ~36 MB), power of 2 — **lazily allocated** on the
-  first `insert()` so standard cubeful-delegated searches and rollout workers
-  that never enter the legacy recursion never allocate or zero it (`clear()` is
-  a no-op when `count == 0`).
-- Open addressing with max 8 probe steps
-- Auto-clear at 75% load factor
-- Each entry stores: hash, plies, board, probs[5]
-- `cache_salt_` is seeded from `base_->eval_identity()` (updated on
-  `set_bearoff_db()`) so strategies sharing a base and bearoff DB share entries
-  without colliding across different models.
-
-**Hash function:**
-```
-h = 0
-for each board[i]:
-    h ^= hash(board[i]) + 0x9e3779b9 + (h << 6) + (h >> 2)
-
-// Incorporate configuration into hash:
-h ^= cache_salt + 0x9e3779b97f4a7c15 + (h << 6) + (h >> 2)
-h ^= plies + 0x9e3779b9 + (h << 6) + (h >> 2)
-h ^= (full_depth_opponent ? 0x85ebca6b : 0x27d4eb2f)
-
-key = h | 1    // ensure non-zero (0 is the empty marker)
-```
-
 ### SharedPosCache (Cross-Thread)
 
 For parallel rollouts, a lock-free shared position cache prevents redundant
-evaluations across threads. It is fed both by the legacy recursion's nodes and
-by the dead-cube (cubeless) nodes of the cubeful evaluation engine, under
-disjoint (salted) keys — see [docs/rollout.md](rollout.md#12-parallelization).
+evaluations across threads. It is fed by the dead-cube (cubeless) nodes of the
+cubeful evaluation engine — see [docs/rollout.md](rollout.md#12-parallelization).
 
 **Structure:**
 - 2M entries, **lazily materialized** via `std::call_once` (`ensure_entries()`)
@@ -1166,7 +937,7 @@ abandon(reservation):
 
 Threads that hit a COMPUTING entry spin briefly, then fall back to local computation.
 
-## 11. Parallelization
+## 10. Parallelization
 
 ### Thread Pool
 
@@ -1239,15 +1010,14 @@ under one cube state and root board:
 - **Batch checker play (`batch_checker_play`):** passes `threads = 1` per
   position and parallelizes across positions instead.
 
-**2. `MultiPlyStrategy` cubeless paths (`evaluate_probs_nply`,
-`best_move_index_impl`, and legacy hybrid `evaluate_probs_nply_impl`):**
-non-hybrid strategies delegate to `cubeless_tree_probs` (with `plies >= 2`
-parallelism at the top level); `best_move_index_impl` distributes surviving
+**2. `MultiPlyStrategy` cubeless paths (`evaluate_probs_nply` and
+`best_move_index_impl`):**
+`evaluate_probs_nply` delegates to `cubeless_tree_probs` (with `plies >= 2`
+parallelism at the top level), and `best_move_index_impl` distributes surviving
 candidates across threads at `n_plies > 2` (with serial `n_threads = 1` inside
-each worker), and `full_depth_opponent` parallelizes opponent candidates at
-`plies > 2`.
+each worker).
 
-## 12. Match Play
+## 11. Match Play
 
 Match play operates in **Match Winning Chance (MWC)** space internally, using the
 Kazaross-XG2 Match Equity Table (MET). The table supports current scores up to
@@ -1352,7 +1122,7 @@ The recursion operates entirely in MWC space for match play:
   anchor at cv used to score a 3-away trailer's gammon as 2 points instead of the
   match, which put 2-ply No Double up to 0.18 below Double/Take.
 
-## 13. Special Rules: Jacoby and Beaver
+## 12. Special Rules: Jacoby and Beaver
 
 ### Jacoby Rule
 
@@ -1415,7 +1185,7 @@ This rule is applied identically across `decision_from_raw_equities` (1-ply,
 N-ply, and rollouts), `get_ecf3_local` (internal N-ply tree collapse), and
 `opponent_roll_equities` (2-ply detail extraction).
 
-## 14. 2-Ply Detail Extraction
+## 13. 2-Ply Detail Extraction
 
 The `cube_decision_nply_with_details` function captures per-roll cubeful equities for
 the first two turns of a cube decision analysis, providing visibility into the
@@ -1471,7 +1241,7 @@ The weighted average of `cubeful_equity` across all 21 ND player rolls (doubles
 weight 1, non-doubles weight 2, divided by 36) equals `equity_nd`. Similarly for the
 DT section.
 
-## 15. Constants and Presets
+## 14. Constants and Presets
 
 ### Cubeful Recursion
 
@@ -1492,24 +1262,13 @@ DT section.
 | DEEP_FILTER_THRESHOLD | 16 | Deep nodes (below entry ply, `deep_prefilter` on): built-in PubEval if > 16 candidates |
 | DEEP_FILTER_KEEP | 14 | Deep nodes: keep top 14 (env-overridable) |
 
-### Move Selection (Checker Play)
+### Shared Position Cache
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| PREFILTER_THRESHOLD | 20 (default) | Apply PubEval pre-filter if > this many opponent moves |
-| PREFILTER_KEEP | 15 (default) | Keep this many after pre-filtering |
-
-These defaults are configurable per `MultiPlyStrategy` instance via
-`set_prefilter_params(threshold, keep)`.
-
-### Position Cache (Checker Play)
-
-| Constant | Value | Description |
-|----------|-------|-------------|
-| CAPACITY | 262,144 (256K) | Entries per thread-local cache |
+| SharedPosCache CAPACITY | 2M | Cross-thread cache entries |
 | MAX_PROBE | 8 | Linear probing distance |
 | Load factor threshold | 75% | Auto-clear when reached |
-| SharedPosCache CAPACITY | 2M | Cross-thread cache entries |
 
 ### Cube Efficiency
 
@@ -1536,7 +1295,7 @@ use `parallel_for`. Child recursion restricts nested parallelism to deeper nodes
 with more threads than rolls
 (`child_parallel = allow_parallel && (plies - 1 > 2) && ctx.n_threads > 21`).
 
-**Checker play evaluation** (`MultiPlyStrategy::evaluate_probs_nply_impl`,
+**Checker play evaluation** (`MultiPlyStrategy::evaluate_probs_nply`,
 `best_move_index_impl`): Thread count is determined by `parallel_thread_count()`:
 
 ```
@@ -1552,6 +1311,6 @@ n_threads = min(configured_threads, target)
 | 4-ply | 12 |
 | 5-ply | 16 |
 
-The legacy per-thread `PosCache` (256K entries of 136 bytes, ~36 MB) is allocated
-lazily on first insert — the default cubeful evaluation engine bypasses it and uses
-only the compact 32K-entry cubeful eval cache per thread.
+All N-ply evaluation paths use only the compact 32K-entry per-thread cubeful eval
+cache (plus the optional lazily-materialized cross-thread `SharedPosCache` during
+parallel rollouts).

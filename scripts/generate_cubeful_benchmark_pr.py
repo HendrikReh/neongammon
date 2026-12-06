@@ -9,7 +9,7 @@ The Cubeful Benchmark PR measures both:
 2. Cube decisions (double/no-double and take/pass)
 
 Game simulation:
-- Both players use Stage 5 0-ply strategy for checker play
+- Both players use the selected model's 1-ply strategy for checker play
 - Cube decisions use 1-ply Janowski (evaluate_cube_decision_unified)
 - First move: both roll one die, higher die goes first with that roll
 - Every subsequent turn: player considers doubling before rolling
@@ -23,8 +23,8 @@ Rollout needs:
 - Cube decisions: pre-roll board rollouts (cubeless probs), then Janowski conversion
 
 Usage:
-  python python/generate_cubeful_benchmark_pr.py [--n-games 200] [--seed 42]
-  python python/generate_cubeful_benchmark_pr.py --skip-rollout
+  python scripts/generate_cubeful_benchmark_pr.py [--n-games 200] [--seed 42]
+  python scripts/generate_cubeful_benchmark_pr.py --skip-rollout
 """
 
 import os
@@ -45,14 +45,11 @@ sys.path.insert(0, build_dir)
 sys.path.insert(0, os.path.join(project_dir, 'python'))
 
 import bgbot_cpp
+from neongammon.weights import WeightConfig
 
-MODELS_DIR = os.path.join(project_dir, 'models')
 DATA_DIR = os.path.join(project_dir, 'data')
 LOGS_DIR = os.path.join(project_dir, 'logs')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_cubeful_pr')
-
-# Stage 5 hidden sizes
-NH_PR, NH_RC, NH_AT, NH_PM, NH_AN = 200, 400, 400, 400, 400
 
 STARTING_BOARD = [
     0,
@@ -70,23 +67,6 @@ CUBE_TRIVIAL_THRESHOLD = 0.200     # cube: |ND - optimal_action| >= this → tri
 # TINY filter for candidate selection
 FILTER_MAX_MOVES = 5
 FILTER_THRESHOLD = 0.08
-
-
-def get_weights():
-    types = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-    paths = {}
-    for t in types:
-        path = os.path.join(MODELS_DIR, f'sl_s5_{t}.weights.best')
-        if os.path.exists(path):
-            paths[t] = path
-        else:
-            print(f"WARNING: {path} not found")
-            return None
-    return paths
-
-
-def weight_tuple(w):
-    return (w['purerace'], w['racing'], w['attacking'], w['priming'], w['anchoring'])
 
 
 def is_game_over(board):
@@ -160,7 +140,7 @@ def filter_candidates(candidates, equities, chosen_idx):
     return filtered_cands, filtered_eqs, new_chosen_idx
 
 
-def simulate_game(strategy, wt, rng, max_turns=300):
+def simulate_game(strategy, weights, rng, max_turns=300):
     """
     Simulate one money game with cube decisions.
 
@@ -223,7 +203,7 @@ def simulate_game(strategy, wt, rng, max_turns=300):
 
                 cube_result = bgbot_cpp.evaluate_cube_decision_unified(
                     board, cube_value, owner_enum,
-                    "5nn", list(wt), [NH_PR, NH_RC, NH_AT, NH_PM, NH_AN],
+                    weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
                     strategy=strategy)
 
                 equity_nd = cube_result['equity_nd']
@@ -360,7 +340,7 @@ def simulate_game(strategy, wt, rng, max_turns=300):
     return checker_decisions, cube_decisions, turn, game_result
 
 
-def simulate_games_parallel(weights, n_games, seed, n_workers=4):
+def simulate_games_parallel(strategy, weights, n_games, seed, n_workers=4):
     """Simulate games across multiple workers."""
     master_rng = random.Random(seed)
     game_seeds = [master_rng.randint(0, 2**31) for _ in range(n_games)]
@@ -371,14 +351,11 @@ def simulate_games_parallel(weights, n_games, seed, n_workers=4):
     game_results = []
 
     def worker(game_indices_seeds):
-        wt = weight_tuple(weights)
-        strategy = bgbot_cpp.GamePlanStrategy(
-            *wt, NH_PR, NH_RC, NH_AT, NH_PM, NH_AN)
         results = []
         for game_idx, game_seed in game_indices_seeds:
             rng = random.Random(game_seed)
             checker_decs, cube_decs, n_turns, game_res = simulate_game(
-                strategy, wt, rng)
+                strategy, weights, rng)
             for d in checker_decs:
                 d['game'] = game_idx
             for d in cube_decs:
@@ -456,11 +433,14 @@ def main():
                         help='Parallel workers for game simulation')
     parser.add_argument('--skip-rollout', action='store_true',
                         help='Stop after saving decisions')
+    WeightConfig.add_model_arg(parser)
     args = parser.parse_args()
 
-    weights = get_weights()
-    if weights is None:
-        print("Cannot find weight files. Exiting.")
+    weights = WeightConfig.from_args(args)
+    try:
+        weights.validate()
+    except FileNotFoundError as exc:
+        print(f"{exc}. Exiting.")
         sys.exit(1)
 
     os.makedirs(BENCHMARK_DIR, exist_ok=True)
@@ -470,8 +450,10 @@ def main():
     decisions_file = os.path.join(BENCHMARK_DIR, 'decisions.json')
 
     bgbot_cpp.init_escape_tables()
+    strategy = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
 
-    log(log_file, f"=== Cubeful Benchmark PR Generation ===")
+    log(log_file, f"=== Cubeful Benchmark PR Generation ({args.model}) ===")
     log(log_file, f"Games: {args.n_games}, Seed: {args.seed}")
 
     # Simulate games
@@ -480,7 +462,7 @@ def main():
 
     (checker_decisions, cube_decisions, n_turns,
      game_results, sim_elapsed) = simulate_games_parallel(
-        weights, args.n_games, args.seed, args.sim_workers)
+        strategy, weights, args.n_games, args.seed, args.sim_workers)
 
     # Sort decisions
     checker_decisions.sort(key=lambda d: (d.get('game', 0), d['turn']))

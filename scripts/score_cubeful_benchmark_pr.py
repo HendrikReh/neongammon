@@ -17,10 +17,10 @@ For cube decisions:
 Cubeful PR = mean(all_errors) * 500
 
 Usage:
-  python python/score_cubeful_benchmark_pr.py                # Score Stage 5 at 1-ply
-  python python/score_cubeful_benchmark_pr.py --plies 2      # Score at 2-ply
-  python python/score_cubeful_benchmark_pr.py --checker-only  # Checker-play only
-  python python/score_cubeful_benchmark_pr.py --cube-only     # Cube only
+  python scripts/score_cubeful_benchmark_pr.py                # Score production model at 1-ply
+  python scripts/score_cubeful_benchmark_pr.py --plies 2      # Score at 2-ply
+  python scripts/score_cubeful_benchmark_pr.py --checker-only  # Checker-play only
+  python scripts/score_cubeful_benchmark_pr.py --cube-only     # Cube only
 """
 
 import os
@@ -38,40 +38,15 @@ sys.path.insert(0, build_dir)
 sys.path.insert(0, os.path.join(project_dir, 'python'))
 
 import bgbot_cpp
+from neongammon.weights import WeightConfig
 
-MODELS_DIR = os.path.join(project_dir, 'models')
 DATA_DIR = os.path.join(project_dir, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_cubeful_pr')
-
-STAGES = {
-    5: {
-        'hidden': (200, 400, 400, 400, 400),
-        'weights': {
-            'purerace': 'sl_s5_purerace.weights.best',
-            'racing': 'sl_s5_racing.weights.best',
-            'attacking': 'sl_s5_attacking.weights.best',
-            'priming': 'sl_s5_priming.weights.best',
-            'anchoring': 'sl_s5_anchoring.weights.best',
-        },
-    },
-}
 
 FILTER_MAX_MOVES = 5
 FILTER_THRESHOLD = 0.08
 
 GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-
-
-def get_stage_weights(stage):
-    cfg = STAGES[stage]
-    paths = {}
-    for t in ['purerace', 'racing', 'attacking', 'priming', 'anchoring']:
-        path = os.path.join(MODELS_DIR, cfg['weights'][t])
-        if not os.path.exists(path):
-            print(f"WARNING: {path} not found")
-            return None, None
-        paths[t] = path
-    return paths, cfg['hidden']
 
 
 def load_benchmark_data():
@@ -130,7 +105,7 @@ def prepare_checker_decisions(checker_decisions, rollout_data):
     return prepared, n_missing
 
 
-def score_cube_decisions(cube_decisions, rollout_data, weights, hidden, n_plies=1):
+def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n_plies=1):
     """Score cube decisions using rollout-derived reference equities.
 
     For each cube decision:
@@ -142,10 +117,6 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, hidden, n_plies=
 
     Returns dict with per-plan and overall statistics.
     """
-    wt = (weights['purerace'], weights['racing'], weights['attacking'],
-          weights['priming'], weights['anchoring'])
-    ht = hidden
-
     total_error = 0.0
     n_scored = 0
     n_missing = 0
@@ -181,7 +152,8 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, hidden, n_plies=
         # Reference cube decision from rollout probs
         cube_value = dec['cube_value']
         is_race = bgbot_cpp.is_race(board)
-        cube_x = bgbot_cpp.cube_efficiency(board, is_race)
+        player_pips, opp_pips = bgbot_cpp.pip_counts(board)
+        cube_x = bgbot_cpp.cube_efficiency(ref_probs, is_race, player_pips, opp_pips)
 
         if dec['decision_type'] == 'double':
             # Doubler's decision: need cube owner from doubler's perspective
@@ -198,21 +170,20 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, hidden, n_plies=
 
             # Strategy's cube decision
             if n_plies == 1:
-                strat_result = bgbot_cpp.evaluate_cube_decision(
+                strat_result = bgbot_cpp.evaluate_cube_decision_unified(
                     board, cube_value, owner_enum,
-                    *wt, *ht)
+                    weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+                    strategy=base_strategy)
                 strat_should_double = strat_result['should_double']
                 strat_optimal_eq = strat_result['optimal_equity']
             else:
-                strat_result = bgbot_cpp.cube_decision_nply(
+                strat_result = bgbot_cpp.cube_decision_nply_unified(
                     board, cube_value, owner_enum,
                     n_plies=n_plies,
-                    purerace_weights=wt[0], racing_weights=wt[1],
-                    attacking_weights=wt[2], priming_weights=wt[3],
-                    anchoring_weights=wt[4],
-                    n_hidden_purerace=ht[0], n_hidden_racing=ht[1],
-                    n_hidden_attacking=ht[2], n_hidden_priming=ht[3],
-                    n_hidden_anchoring=ht[4])
+                    strategy_type=weights.strategy_type,
+                    weight_paths=weights.weight_paths_list,
+                    hidden_sizes=weights.hidden_sizes_list,
+                    strategy=base_strategy)
                 strat_should_double = strat_result['should_double']
                 strat_optimal_eq = strat_result['optimal_equity']
 
@@ -249,20 +220,19 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, hidden, n_plies=
 
             # Strategy's take/pass decision
             if n_plies == 1:
-                strat_result = bgbot_cpp.evaluate_cube_decision(
+                strat_result = bgbot_cpp.evaluate_cube_decision_unified(
                     board, cube_value, owner_enum,
-                    *wt, *ht)
+                    weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
+                    strategy=base_strategy)
                 strat_should_take = strat_result['should_take']
             else:
-                strat_result = bgbot_cpp.cube_decision_nply(
+                strat_result = bgbot_cpp.cube_decision_nply_unified(
                     board, cube_value, owner_enum,
                     n_plies=n_plies,
-                    purerace_weights=wt[0], racing_weights=wt[1],
-                    attacking_weights=wt[2], priming_weights=wt[3],
-                    anchoring_weights=wt[4],
-                    n_hidden_purerace=ht[0], n_hidden_racing=ht[1],
-                    n_hidden_attacking=ht[2], n_hidden_priming=ht[3],
-                    n_hidden_anchoring=ht[4])
+                    strategy_type=weights.strategy_type,
+                    weight_paths=weights.weight_paths_list,
+                    hidden_sizes=weights.hidden_sizes_list,
+                    strategy=base_strategy)
                 strat_should_take = strat_result['should_take']
 
             ref_should_take = ref_cd.should_take
@@ -417,8 +387,7 @@ def print_cube_result(label, result):
 
 def main():
     parser = argparse.ArgumentParser(description='Score strategies on Cubeful Benchmark PR')
-    parser.add_argument('--stage', type=int, default=5,
-                        choices=[5], help='Model stage (default: 5)')
+    WeightConfig.add_model_arg(parser)
     parser.add_argument('--plies', type=int, default=1,
                         help='Ply depth for cube scoring (default: 1)')
     parser.add_argument('--checker-plies', type=int, default=None,
@@ -444,14 +413,15 @@ def main():
     print(f"  Data from {meta['n_games']} games, {meta['n_turns']} turns")
     print()
 
-    weights, hidden = get_stage_weights(args.stage)
-    if weights is None:
-        print("Weight files not found.")
+    weights = WeightConfig.from_args(args)
+    try:
+        weights.validate()
+    except FileNotFoundError as exc:
+        print(f"Weight files not found: {exc}")
         sys.exit(1)
 
-    wt = (weights['purerace'], weights['racing'], weights['attacking'],
-          weights['priming'], weights['anchoring'])
-    ht = hidden
+    base_strategy = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
 
     checker_result = None
     cube_result = None
@@ -466,12 +436,16 @@ def main():
         if prepared:
             t0 = time.perf_counter()
             if args.checker_plies == 1:
-                raw = bgbot_cpp.score_benchmark_pr_1ply(
-                    prepared, *wt, *ht, n_threads=args.threads)
+                raw = bgbot_cpp.score_benchmark_pr_strategy(
+                    prepared, base_strategy, n_threads=args.threads)
             else:
-                raw = bgbot_cpp.score_benchmark_pr_nply(
-                    prepared, *wt, *ht,
+                mp_strategy = bgbot_cpp.create_multipy_from_base(
+                    base_strategy,
                     n_plies=args.checker_plies,
+                    filter_max_moves=FILTER_MAX_MOVES,
+                    filter_threshold=FILTER_THRESHOLD)
+                raw = bgbot_cpp.score_benchmark_pr_strategy(
+                    prepared, mp_strategy, base_strategy,
                     filter_max_moves=FILTER_MAX_MOVES,
                     filter_threshold=FILTER_THRESHOLD,
                     n_threads=args.threads)
@@ -486,7 +460,7 @@ def main():
         print(f"Scoring cube decisions at {args.plies}-ply...")
         t0 = time.perf_counter()
         cube_raw = score_cube_decisions(
-            cube_decisions, rollout_data, weights, hidden, n_plies=args.plies)
+            cube_decisions, rollout_data, weights, base_strategy, n_plies=args.plies)
         elapsed = time.perf_counter() - t0
         print(f"  [{elapsed:.1f}s] ", end='')
         cube_result = print_cube_result(

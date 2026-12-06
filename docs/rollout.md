@@ -1180,9 +1180,10 @@ function rollout_thread_count(n_trials):
 ```
 
 The conservative default of 1 thread for truncated N-ply rollouts exists because
-`MultiPlyStrategy`'s thread-local `PosCache` (256K entries) provides significant
-speedup when warm. Splitting trials across threads fragments the cache, often
-making parallel execution slower than serial.
+the thread-local `CubefulEvalCache` (32K entries) provides significant speedup
+when warm. Splitting trials across threads fragments the per-thread cache, often
+making parallel execution slower than serial unless `SharedPosCache` absorbs the
+overlap.
 
 ### Work-Stealing Pattern
 
@@ -1195,7 +1196,7 @@ chunk_size = (truncation_depth <= 0 || n_trials / workers < 32) ? 1 : 8
 atomic<int> next_trial = 0
 
 thread_function:
-    clear_thread_local_caches()          // N-ply PosCache + O(1) cubeful eval cache
+    clear_thread_local_caches()          // O(1) cubeful eval cache
     enable_shared_pos_cache()
 
     while (start = next_trial.fetch_add(chunk_size)) < n_trials:
@@ -1221,18 +1222,14 @@ live-cube rollouts never materialize the table) is activated to share N-ply
 position evaluations across threads. This prevents redundant expensive
 evaluations when different trials reach the same positions.
 
-Two producers feed it:
-- `MultiPlyStrategy::evaluate_probs_nply_impl` nodes (the hybrid-evaluator
-  cubeless N-ply recursion), keyed by (board, plies).
-- **Dead-cube nodes of the cubeful evaluation engine** (the cubeless trial
-  paths: trial move selection and cubeless truncation). When every valid cube
-  state at a tree node is dead, the node's equities are fully determined by
-  its cubeless probs (`equity == cubeless_equity(probs)`, which is linear in
-  the probs), so only the probs need to be stored. Keys are the engine's
-  (board, plies, cci, cube-fingerprint) cache key XOR a producer salt, so the
-  two producers' entries can never be confused. Dead-node equities are always
-  re-derived from the node probs — locally computed or shared-cache served —
-  so results are bit-identical regardless of which thread computed an entry.
+It caches **dead-cube nodes of the cubeful evaluation engine** (the cubeless trial
+paths: trial move selection and cubeless truncation). When every valid cube
+state at a tree node is dead, the node's equities are fully determined by
+its cubeless probs (`equity == cubeless_equity(probs)`, which is linear in
+the probs), so only the probs need to be stored. Keys are the engine's
+(board, plies, cci, cube-fingerprint) cache key. Dead-node equities are always
+re-derived from the node probs — locally computed or shared-cache served —
+so results are bit-identical regardless of which thread computed an entry.
 
 This cross-thread sharing is what makes 16-thread cubeless rollouts scale:
 trial subtrees overlap heavily (especially the early-move N-ply selections,
@@ -1578,7 +1575,6 @@ default `parallel_threads=0`, both stages use the budget resolved from
 | Deep pre-filter (cubeful recursion) | 16 → 14 | Built-in PubEval prune at sub-entry-ply nodes of rollout-internal cubeful evaluations, including the dead-cube cubeless trees (see [docs/multi-ply.md](multi-ply.md#6-move-selection-within-the-cubeful-recursion)) |
 | VR pre-filter threshold | 0.12 | 1-ply threshold for N-ply VR candidate narrowing |
 | VR pre-filter max | 8 | Maximum candidates after VR pre-filter |
-| PosCache capacity | 256K | Thread-local N-ply position cache entries |
 | SharedPosCache capacity | 2M | Cross-thread position cache entries |
 | SharedPosCache clear threshold | 75% | Clear when inserts exceed this fraction |
 | Stratified dice levels | 6 | Hierarchical permutation depth |

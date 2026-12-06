@@ -40,14 +40,11 @@ sys.path.insert(0, build_dir)
 sys.path.insert(0, os.path.join(project_dir, 'python'))
 
 import bgbot_cpp
+from neongammon.weights import WeightConfig
 
-MODELS_DIR = os.path.join(project_dir, 'models')
 DATA_DIR = os.path.join(project_dir, 'data')
 LOGS_DIR = os.path.join(project_dir, 'logs')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
-
-# Stage 5 hidden sizes
-NH_PR, NH_RC, NH_AT, NH_PM, NH_AN = 200, 400, 400, 400, 400
 
 STARTING_BOARD = [
     0,
@@ -64,23 +61,6 @@ TRIVIAL_THRESHOLD = 0.001
 # TINY filter for candidate selection
 FILTER_MAX_MOVES = 5
 FILTER_THRESHOLD = 0.08
-
-
-def get_weights():
-    types = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-    paths = {}
-    for t in types:
-        path = os.path.join(MODELS_DIR, f'sl_s5_{t}.weights.best')
-        if os.path.exists(path):
-            paths[t] = path
-        else:
-            print(f"WARNING: {path} not found")
-            return None
-    return paths
-
-
-def weight_tuple(w):
-    return (w['purerace'], w['racing'], w['attacking'], w['priming'], w['anchoring'])
 
 
 def is_game_over(board):
@@ -206,7 +186,7 @@ def simulate_game(strategy, rng, max_turns=300):
     return decisions, turn
 
 
-def simulate_games_parallel(weights, n_games, seed, n_workers=4):
+def simulate_games_parallel(base_strategy, n_games, seed, n_workers=4):
     """Simulate games across multiple workers."""
     # Each worker gets a range of games with deterministic seeds
     master_rng = random.Random(seed)
@@ -217,9 +197,7 @@ def simulate_games_parallel(weights, n_games, seed, n_workers=4):
 
     def worker(game_indices_seeds):
         """Worker simulates a batch of games."""
-        strategy = bgbot_cpp.create_multipy_5nn(
-            *weight_tuple(weights), NH_PR, NH_RC, NH_AT, NH_PM, NH_AN,
-            n_plies=2)
+        strategy = bgbot_cpp.create_multipy_from_base(base_strategy, n_plies=2)
         results = []
         for game_idx, game_seed in game_indices_seeds:
             rng = random.Random(game_seed)
@@ -410,6 +388,7 @@ def main():
                         help='Roll out only every Nth decision (1 = all). Needs '
                              '--resume, so the saved decisions are sampled rather '
                              'than re-simulated and overwritten.')
+    WeightConfig.add_model_arg(parser)
     args = parser.parse_args()
     if args.decision_step < 1:
         parser.error('--decision-step must be >= 1')
@@ -417,9 +396,11 @@ def main():
         parser.error('--decision-step > 1 needs --resume (it samples the saved '
                      'decisions; without --resume they would be re-simulated)')
 
-    weights = get_weights()
-    if weights is None:
-        print("Cannot find weight files. Exiting.")
+    weights = WeightConfig.from_args(args)
+    try:
+        weights.validate()
+    except FileNotFoundError as exc:
+        print(f"{exc}. Exiting.")
         sys.exit(1)
 
     os.makedirs(BENCHMARK_DIR, exist_ok=True)
@@ -431,8 +412,10 @@ def main():
     results_file = os.path.join(BENCHMARK_DIR, 'results.json')
 
     bgbot_cpp.init_escape_tables()
+    base_strategy = bgbot_cpp.create_strategy(
+        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
 
-    log(log_file, f"=== Benchmark PR Generation ===")
+    log(log_file, f"=== Benchmark PR Generation ({args.model}) ===")
     log(log_file, f"Games: {args.n_games}, Seed: {args.seed}")
 
     # Step 1: Simulate games and collect decisions
@@ -450,7 +433,7 @@ def main():
             f"{args.sim_workers} workers...")
 
         all_decisions, n_turns, sim_elapsed = simulate_games_parallel(
-            weights, args.n_games, args.seed, args.sim_workers)
+            base_strategy, args.n_games, args.seed, args.sim_workers)
         n_games = args.n_games
 
         # Sort decisions by game index then turn for consistency
@@ -502,12 +485,13 @@ def main():
     n_to_rollout = len(positions) - len(completed)
     if n_to_rollout > 0:
         log(log_file, "Timing estimate: rolling out 5 sample positions...")
-        rollout_est = bgbot_cpp.create_rollout_5nn(
-            *weight_tuple(weights), NH_PR, NH_RC, NH_AT, NH_PM, NH_AN,
+        rollout_est = bgbot_cpp.create_rollout_from_base(
+            base_strategy,
             n_trials=args.n_trials, truncation_depth=0,
             decision_ply=2,
             n_threads=args.threads,
-            late_ply=1, late_threshold=3)
+            late_ply=1, late_threshold=3,
+            ultra_late_threshold=9999)
 
         sample_keys = [k for k in positions if k not in completed][:5]
         times = []
@@ -531,12 +515,13 @@ def main():
 
     # Step 5: Run rollouts
     log(log_file, f"Starting rollouts (2-ply, {args.n_trials} trials, VR=1, late=1@3)...")
-    rollout = bgbot_cpp.create_rollout_5nn(
-        *weight_tuple(weights), NH_PR, NH_RC, NH_AT, NH_PM, NH_AN,
+    rollout = bgbot_cpp.create_rollout_from_base(
+        base_strategy,
         n_trials=args.n_trials, truncation_depth=0,
         decision_ply=2,
         n_threads=args.threads,
-        late_ply=1, late_threshold=3)
+        late_ply=1, late_threshold=3,
+        ultra_late_threshold=9999)
 
     rollout_equities = run_rollouts(
         positions, rollout, rollout_file, log_file, completed)
@@ -546,7 +531,7 @@ def main():
     errors.sort(key=lambda x: -x['error'])
 
     log(log_file, f"\n{'='*60}")
-    log(log_file, f"Benchmark PR (2-ply strategy, Stage 5): {benchmark_pr:.2f}")
+    log(log_file, f"Benchmark PR (2-ply strategy, {args.model}): {benchmark_pr:.2f}")
     log(log_file, f"Total decisions: {len(all_decisions)}")
     log(log_file, f"Total unique positions rolled out: {len(positions)}")
     log(log_file, f"{'='*60}")

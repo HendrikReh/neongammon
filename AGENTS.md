@@ -61,7 +61,7 @@ GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `s
 
 ## Technical Gotchas
 
-- **Shared thread-local cache:** `MultiPlyStrategy::get_cache()` uses a `thread_local static PosCache` shared across all instances — call `clear_cache()` between strategy comparisons.
+- **Per-thread evaluation cache:** the cubeful evaluation engine (`cube_eval.cpp`, which also backs `MultiPlyStrategy`) keeps a thread-local `CubefulEvalCache` keyed by evaluator identity; call `MultiPlyStrategy::clear_cache()` (or `clear_cubeful_eval_cache()`) when you want a cold cache between strategy comparisons.
 - **C++ stream formatting:** `std::fixed` is sticky; reset with `std::defaultfloat` when default formatting is needed.
 - **Extended encoder init:** call `init_escape_tables()` once before using the 244-input contact encoder.
 - **Full rollouts & `ultra_late_threshold`:** the default `ultra_late_threshold=2` drops checker eval to 1-ply at move 2+ and thins VR to even moves (cube decisions always use `cube_eval_config_`). Pass `ultra_late_threshold=9999` for accurate full rollouts (`truncation_depth=0`).

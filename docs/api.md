@@ -41,7 +41,7 @@ from `neongammon`.** This is the standard model-independent Python interface —
 abstracts away whether the production model is a 5-NN, 17-NN pair, or 24-NN
 backgame-aware phased strategy (`stage11r`, Stage 11 R2).
 Do NOT call low-level `bgbot_cpp` functions directly (e.g.
-`cube_decision_nply`, `cube_decision_nply_pair`) unless you need to target a
+`evaluate_cube_decision_unified`, `cube_decision_nply_unified`) unless you need to target a
 specific model type or need parameters not exposed by the public API.
 
 The library provides both **Python** and **C++** interfaces across seven categories
@@ -269,15 +269,16 @@ Note: `batch_evaluate` and `batch_cube_action` apply Janowski once at the root o
 cubeless probabilities (using the 1-ply money contact cube life at every depth) rather
 than running the recursive N-ply cubeful cube tree.
 
-**C++ / pybind11 (`bgbot_cpp`)** — `evaluate_cube_decision()` (1-ply), `cube_decision_nply()` (N-ply),
-`cube_decision_rollout()`:
+**C++ / pybind11 (`bgbot_cpp`)** — `evaluate_cube_decision_unified()` (1-ply), `cube_decision_nply_unified()` (N-ply),
+and `RolloutStrategy.cube_decision()` (via `create_rollout_from_base()` / `create_rollout()`):
 ```python
 # pybind11 defaults: jacoby=True, beaver=True for money play (auto-disabled in match play)
 # C++ struct defaults: CubeInfo has jacoby=false, beaver=false; RolloutConfig has ultra_late_threshold=2
 # Python simulation / cube_points default beaver=False; Python full/2T/3T rollouts default ultra_late_threshold=9999
-bgbot_cpp.evaluate_cube_decision(checkers, cube_value, owner, ..., jacoby=True, beaver=True)
-bgbot_cpp.cube_decision_nply(checkers, cube_value, owner, n_plies, ..., jacoby=True, beaver=True)
-bgbot_cpp.cube_decision_rollout(checkers, cube_value, owner, ..., jacoby=True, beaver=True)
+bgbot_cpp.evaluate_cube_decision_unified(checkers, cube_value, owner, ..., jacoby=True, beaver=True)
+bgbot_cpp.cube_decision_nply_unified(checkers, cube_value, owner, n_plies, ..., jacoby=True, beaver=True)
+rollout = bgbot_cpp.create_rollout_from_base(base, n_trials=1296, truncation_depth=0, ultra_late_threshold=9999)
+rollout.cube_decision(checkers, cube_value, owner, ..., jacoby=True, beaver=True)
 ```
 
 C++ batch pre-roll: `bgbot_cpp.batch_evaluate_positions(positions, strategy, n_threads)`

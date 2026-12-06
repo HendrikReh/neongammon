@@ -1,31 +1,31 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 Mark Higgins
-"""Evaluate a position with Stage 5 and GNUbg side-by-side.
+"""Evaluate a position with NeonGammon and GNUbg side-by-side.
 
 Supports both cube action and checker play analysis, for money games or match play.
-Evaluates at 1-ply through 4-ply plus rollout (Stage 5 only), and prints a comparison table.
+Evaluates at 1-ply through 4-ply plus rollout (NeonGammon only), and prints a comparison table.
 
 Usage:
     # Cube action (money game, centered cube)
-    python neongammon/scripts/eval_position.py cube \
+    python scripts/eval_position.py cube \
         --checkers "0,2,3,2,2,1,3,1,0,0,0,0,1,0,-1,-1,0,0,0,-3,-2,-3,-2,-2,-1,0"
 
     # Cube action (match play: 5-point match, player 3 pts, opp 0 pts)
-    python neongammon/scripts/eval_position.py cube \
+    python scripts/eval_position.py cube \
         --checkers "0,2,3,2,2,1,3,1,0,0,0,0,1,0,-1,-1,0,0,0,-3,-2,-3,-2,-2,-1,0" \
         --match 5 --score 3 0
 
     # Cube action with player owning cube=2
-    python neongammon/scripts/eval_position.py cube \
+    python scripts/eval_position.py cube \
         --checkers "..." --cube-value 2 --cube-owner player
 
     # Checker play
-    python neongammon/scripts/eval_position.py checker \
+    python scripts/eval_position.py checker \
         --checkers "0,-2,0,0,0,0,5,0,3,0,0,0,-5,5,0,0,0,-3,0,-5,0,0,0,0,2,0" \
         --dice 3 1
 
     # Checker play (match play)
-    python neongammon/scripts/eval_position.py checker \
+    python scripts/eval_position.py checker \
         --checkers "..." --dice 3 1 --match 5 --score 3 0
 """
 
@@ -39,29 +39,33 @@ import time
 # ---------------------------------------------------------------------------
 
 project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-root_dir = os.path.dirname(project_dir)
 sys.path.insert(0, os.path.join(project_dir, 'python'))
-sys.path.insert(0, os.path.join(root_dir, 'build'))
+sys.path.insert(0, os.path.join(project_dir, 'build'))
 
 
 # ---------------------------------------------------------------------------
 # Cube action analysis
 # ---------------------------------------------------------------------------
 
+def _cube_result_to_dict(cr):
+    return {
+        'probs': [
+            cr.probs.win, cr.probs.gammon_win, cr.probs.backgammon_win,
+            cr.probs.gammon_loss, cr.probs.backgammon_loss,
+        ],
+        'cubeless_equity': cr.cubeless_equity,
+        'equity_nd': cr.equity_nd,
+        'equity_dt': cr.equity_dt,
+        'equity_dp': cr.equity_dp,
+        'should_double': cr.should_double,
+        'should_take': cr.should_take,
+    }
+
+
 def run_cube_analysis(checkers, cube_value, cube_owner_str, match_length,
                       player_score, opp_score, is_crawford):
     import bgbot_cpp
-    from neongammon.weights import WeightConfig
-
-    w = WeightConfig.default()
-    w.validate()
-
-    owner_map = {
-        "centered": bgbot_cpp.CubeOwner.CENTERED,
-        "player": bgbot_cpp.CubeOwner.PLAYER,
-        "opponent": bgbot_cpp.CubeOwner.OPPONENT,
-    }
-    owner = owner_map[cube_owner_str]
+    from neongammon import BatchModels, BgBotAnalyzer
 
     # Match play params
     if match_length and match_length > 0:
@@ -88,44 +92,28 @@ def run_cube_analysis(checkers, cube_value, cube_owner_str, match_length,
         print("Game: Unlimited (money)")
     print()
 
-    # --- Stage 5 ---
+    # --- NeonGammon ---
+    models = BatchModels()
     sage = {}
 
-    # 1-ply
-    t0 = time.time()
-    r = bgbot_cpp.evaluate_cube_decision(
-        checkers, cube_value, owner, *w.weight_args,
-        away1=away1, away2=away2, is_crawford=is_crawford)
-    sage['1ply'] = {'result': r, 'time': time.time() - t0}
-
-    # 2-4 ply
-    for n_ply in [2, 3, 4]:
+    for n_ply in [1, 2, 3, 4]:
+        analyzer = BgBotAnalyzer(eval_level=f'{n_ply}ply', cubeful=True, models=models)
         t0 = time.time()
-        r = bgbot_cpp.cube_decision_nply(
-            checkers, cube_value, owner, n_plies=n_ply,
-            purerace_weights=w.purerace, racing_weights=w.racing,
-            attacking_weights=w.attacking, priming_weights=w.priming,
-            anchoring_weights=w.anchoring,
-            n_hidden_purerace=w.n_hidden_purerace, n_hidden_racing=w.n_hidden_racing,
-            n_hidden_attacking=w.n_hidden_attacking, n_hidden_priming=w.n_hidden_priming,
-            n_hidden_anchoring=w.n_hidden_anchoring,
+        cr = analyzer.cube_action(
+            checkers, cube_value=cube_value, cube_owner=cube_owner_str,
             away1=away1, away2=away2, is_crawford=is_crawford)
-        sage[f'{n_ply}ply'] = {'result': r, 'time': time.time() - t0}
+        sage[f'{n_ply}ply'] = {'result': _cube_result_to_dict(cr), 'time': time.time() - t0}
 
     # Rollout
-    t0 = time.time()
-    r = bgbot_cpp.cube_decision_rollout(
-        checkers, cube_value, owner,
-        purerace_weights=w.purerace, racing_weights=w.racing,
-        attacking_weights=w.attacking, priming_weights=w.priming,
-        anchoring_weights=w.anchoring,
-        n_hidden_purerace=w.n_hidden_purerace, n_hidden_racing=w.n_hidden_racing,
-        n_hidden_attacking=w.n_hidden_attacking, n_hidden_priming=w.n_hidden_priming,
-        n_hidden_anchoring=w.n_hidden_anchoring,
+    rollout_analyzer = BgBotAnalyzer(
+        eval_level='rollout', cubeful=True, models=models,
         n_trials=1296, truncation_depth=0, decision_ply=1,
-        n_threads=0, seed=42,
+        parallel_threads=0, seed=42)
+    t0 = time.time()
+    cr = rollout_analyzer.cube_action(
+        checkers, cube_value=cube_value, cube_owner=cube_owner_str,
         away1=away1, away2=away2, is_crawford=is_crawford)
-    sage['rollout'] = {'result': r, 'time': time.time() - t0}
+    sage['rollout'] = {'result': _cube_result_to_dict(cr), 'time': time.time() - t0}
 
     # --- GNUbg ---
     from neongammon.gnubg import GnuBgAnalyzer
@@ -214,11 +202,8 @@ def _print_cube_tables(sage, gnubg):
 def run_checker_analysis(checkers, die1, die2, cube_value, cube_owner_str,
                          match_length, player_score, opp_score, is_crawford):
     import bgbot_cpp
-    from neongammon import BgBotAnalyzer
+    from neongammon import BatchModels, BgBotAnalyzer
     from neongammon.gnubg import GnuBgAnalyzer
-    from neongammon.weights import WeightConfig
-
-    w = WeightConfig.default()
 
     # Match play params
     if match_length and match_length > 0:
@@ -245,10 +230,11 @@ def run_checker_analysis(checkers, die1, die2, cube_value, cube_owner_str,
         print("Game: Unlimited (money)")
     print()
 
-    # --- Stage 5 at each level ---
+    # --- NeonGammon at each level ---
+    models = BatchModels()
     sage = {}
     for level_str in ['1ply', '2ply', '3ply', '4ply']:
-        analyzer = BgBotAnalyzer(eval_level=level_str, cubeful=(away1 > 0))
+        analyzer = BgBotAnalyzer(eval_level=level_str, cubeful=(away1 > 0), models=models)
         t0 = time.time()
         result = analyzer.checker_play(
             checkers, die1, die2, cube_value=cube_value, cube_owner=cube_owner_str,
@@ -323,7 +309,7 @@ def parse_checkers(s):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Evaluate a position with Stage 5 and GNUbg side-by-side.')
+        description='Evaluate a position with NeonGammon and GNUbg side-by-side.')
     subparsers = parser.add_subparsers(dest='mode', required=True)
 
     # Common args

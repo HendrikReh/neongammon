@@ -266,14 +266,6 @@ scoring runs after each epoch; the best-scoring weights are saved as `.best`.
 
 See [docs/benchmarking.md](benchmarking.md) for all benchmarking commands.
 
-### Hybrid Evaluator (Multi-Ply with Separate Filter Model)
-
-`MultiPlyStrategy` supports an optional separate filter strategy for 1-ply filtering
-and opponent move selection while keeping the main strategy at leaves. Full details live
-in [docs/multi-ply.md](multi-ply.md#9-hybrid-evaluator-mode); see
-[docs/model-history.md](model-history.md#stage-5-small-s5s--fast-filter-model) for why
-halving hidden nodes did not meaningfully speed up 4-ply search.
-
 
 ## Training a New Pair Strategy Model (End-to-End Process)
 
@@ -284,7 +276,8 @@ model (like S7 or S8), so future training runs can follow the same process.
 
 - MLX installed (`pip install mlx`) for the SL phases
 - C++ build with pair strategy support (`td_train_gameplan_pair`,
-  `score_benchmarks_pair`, `create_multipy_pair`, `create_rollout_pair`)
+  `create_strategy`, `create_multipy_from_base`, `create_rollout_from_base`,
+  `score_benchmarks_multipy`)
 - Training data in `data/`: `contact-train-data`, `crashed-train-data`, `purerace-train-data`
 - Benchmark files in `data/`: `purerace.bm`, `racing.bm`, `attacking.bm`, `priming.bm`,
   `anchoring.bm`, `contact.bm`, `crashed.bm`, `race.bm`
