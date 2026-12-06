@@ -21,7 +21,7 @@ The script needs `uv` and the Xcode Command Line Tools. It stops at the first fa
 
 `--package` adds two checks. It builds the sdist and checks its manifest and size with `tests/sdist_contents.py`. Then it builds a wheel from that sdist, installs it in a fresh venv, runs the wheel-content, runtime, encoding-golden and native-safety tests, and calls `neongammon info`, `probe` and `eval --level 1ply`.
 
-## Verify the handbook
+## Verify and publish the handbook
 
 Run these commands from the repository root with Python 3.11 or newer:
 
@@ -32,18 +32,29 @@ build/docs-venv/bin/zensical build --clean --strict
 test -s site/index.html
 ```
 
-The strict build checks links and section anchors and writes the searchable site to `site/`. GitHub Pages serves the last published build.
+The strict build checks links and section anchors and writes the searchable site to `site/`. GitHub Pages serves the last published build at [hendrikreh.github.io/neongammon](https://hendrikreh.github.io/neongammon/).
+
+To publish the handbook or package a release snapshot, use `scripts/publish_docs.sh`:
+
+```bash
+scripts/publish_docs.sh --dry-run                # strict build from a clean git archive of origin/main
+scripts/publish_docs.sh                          # verify locally, dispatch docs.yml, and verify GitHub Pages
+scripts/publish_docs.sh --zip v5.0.0             # build build/release/v5.0.0/neongammon-5.0.0-handbook.zip
+scripts/publish_docs.sh --zip v5.0.0 --upload    # also attach the ZIP to GitHub Release v5.0.0
+```
+
+When GitHub Actions is disabled at the repository level, `scripts/publish_docs.sh` temporarily enables it only for the `docs.yml` run (leaving `Source tests` and `Build wheels` disabled) and restores `actions/permissions.enabled = false` on exit, even if the workflow fails. Set `NEONGAMMON_DOCS_PYTHON` to reuse another Python environment with Zensical installed.
 
 ## Build and publish a release
 
 Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, commit, and tag the commit. Then build and test the assets:
 
 ```bash
-git tag v4.1.1
-scripts/release_local.sh v4.1.1
+git tag v5.0.0
+scripts/release_local.sh v5.0.0
 ```
 
-The script stops unless the tag's `pyproject.toml` has the same version. It runs `scripts/verify_local.sh --commit <tag> --package`, then builds one wheel for each CPython version in `tool.cibuildwheel.build` (3.10 to 3.14). The wheels use `uv`-managed interpreters, which `uv` downloads on first use. They need neither the python.org installers nor `sudo`. `MACOSX_DEPLOYMENT_TARGET=11.0` gives them the `macosx_11_0_arm64` platform tag of earlier releases.
+The script stops unless the tag's `pyproject.toml` has the same version. It runs `scripts/verify_local.sh --commit <tag> --package`, then builds one wheel for each CPython version in `tool.cibuildwheel.build` (3.10 to 3.14). The wheels use `uv`-managed interpreters, which `uv` downloads on first use. They need neither the python.org installers nor `sudo`. `MACOSX_DEPLOYMENT_TARGET=14.0` gives them the `macosx_14_0_arm64` platform tag (satisfying macOS 13.3+ `ACCELERATE_NEW_LAPACK`).
 
 For each wheel the script:
 
@@ -54,8 +65,8 @@ For each wheel the script:
 The wheels and the sdist end up in `build/release/<tag>/` of the main checkout. To publish them, push the tag and rerun the script with `--upload`. It creates the GitHub release if it does not exist yet, with the notes "See CHANGELOG.md.", and replaces assets of the same name:
 
 ```bash
-git push origin v4.1.1
-scripts/release_local.sh v4.1.1 --upload
+git push origin v5.0.0
+scripts/release_local.sh v5.0.0 --upload
 ```
 
 NeonDojo fetches the `cp312` wheel from the release by its SHA-256 in `tools/open-sage/requirements-macos-arm64.lock` (for its bundled weights and bearoff database). Update that hash in NeonDojo after publishing, because a rebuilt wheel has a different hash.

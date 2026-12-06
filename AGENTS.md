@@ -43,7 +43,7 @@ Key regression tests to run when touching sensitive areas:
 
 ### Verify and Release
 
-GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `scripts/verify_local.sh` before merging (add `--package` for packaging changes); it checks the committed `HEAD` in a clean worktree. Run `zensical build --clean --strict` to verify handbook links and anchors. Build, test, and publish release wheels with `scripts/release_local.sh <tag> [--upload]`. See [docs/releasing.md](docs/releasing.md).
+GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `scripts/verify_local.sh` before merging (add `--package` for packaging changes); it checks the committed `HEAD` in a clean worktree. Run `zensical build --clean --strict` to verify handbook links and anchors, and `scripts/publish_docs.sh` to publish the handbook to GitHub Pages or package a release handbook ZIP. Build, test, and publish release wheels with `scripts/release_local.sh <tag> [--upload]`. See [docs/releasing.md](docs/releasing.md).
 
 ### Promoting a New Production Model
 

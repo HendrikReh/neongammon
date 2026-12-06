@@ -37,11 +37,11 @@ def _run_isolated(script: str, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("bad_abi", [1, 999])
+@pytest.mark.parametrize("bad_abi", [2, 999])
 def test_abi_version_mismatch_produces_actionable_error_everywhere(bad_abi):
     import bgbot_cpp
 
-    assert bgbot_cpp.ABI_VERSION == 2
+    assert bgbot_cpp.ABI_VERSION == 3
 
     paths = [
         str(_import_root()),
@@ -390,8 +390,8 @@ def test_runtime_info_when_native_is_unavailable(monkeypatch):
     from neongammon import runtime as rt
 
     info = rt.runtime_info()
-    assert info["abi_version"] == 2
-    assert info["expected_abi_version"] == 2
+    assert info["abi_version"] == 3
+    assert info["expected_abi_version"] == 3
 
     def _fail():
         raise ImportError("no native")

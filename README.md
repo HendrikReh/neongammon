@@ -91,7 +91,7 @@ GitHub Actions test and wheel workflows are disabled; verify and package locally
 ```bash
 scripts/verify_local.sh                # committed HEAD in a clean worktree (ASan/UBSan + pytest)
 scripts/verify_local.sh --package      # also verify sdist manifest and installed wheel + CLI
-scripts/release_local.sh v4.1.1        # build & test arm64 wheels for Python 3.10–3.14
+scripts/release_local.sh v5.0.0        # build & test arm64 wheels for Python 3.10–3.14
 ```
 
 See [docs/releasing.md](docs/releasing.md) for details and `--upload` publishing steps.

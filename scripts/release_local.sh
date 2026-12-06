@@ -5,7 +5,7 @@
 #   scripts/release_local.sh v4.1.0           verify the tag, build and test all assets
 #   scripts/release_local.sh v4.1.0 --upload  then attach them to the GitHub release
 #
-# Builds macosx_11_0_arm64 wheels for every CPython in tool.cibuildwheel.build
+# Builds macosx_14_0_arm64 wheels for every CPython in tool.cibuildwheel.build
 # (3.10-3.14) with uv-managed interpreters, plus the sdist. Each wheel is
 # installed in a fresh venv and runs the tool.cibuildwheel test-command.
 set -euo pipefail
@@ -63,9 +63,9 @@ echo "Release $tag: CPython $pythons"
 for py in $pythons; do
   printf '\n==> Wheel for Python %s\n' "$py"
   tag_py="cp${py/./}"
-  # The deployment target sets the macosx_11_0 platform tag of the releases.
-  MACOSX_DEPLOYMENT_TARGET=11.0 uv build --quiet --wheel --python "$py" --out-dir "$out"
-  wheel="$out/neongammon-$version-$tag_py-$tag_py-macosx_11_0_arm64.whl"
+  # The deployment target sets the macosx_14_0 platform tag (satisfies macOS 13.3+ ACCELERATE_NEW_LAPACK).
+  MACOSX_DEPLOYMENT_TARGET=14.0 uv build --quiet --wheel --python "$py" --out-dir "$out"
+  wheel="$out/neongammon-$version-$tag_py-$tag_py-macosx_14_0_arm64.whl"
   [ -f "$wheel" ] || { echo "Expected $wheel" >&2; ls "$out" >&2; exit 1; }
 
   # The extension may link only system libraries, never Homebrew or MacPorts.

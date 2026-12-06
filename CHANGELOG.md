@@ -19,6 +19,39 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-06
+
+### Upgrade notes
+
+- **Rebuild `bgbot_cpp` in source checkouts:** This release raises the native extension ABI to `3` (`bgbot_cpp.ABI_VERSION == 3`). Older `4.x` extensions are rejected on import.
+- **macOS 14+ wheels:** Release wheels are built with `MACOSX_DEPLOYMENT_TARGET=14.0` (`macosx_14_0_arm64`) to satisfy unconditional `ACCELERATE_NEW_LAPACK` BLAS calls (macOS 13.3+).
+- **`stage11r`-only model registry and wheels:** `MODELS` in `neongammon.weights` now contains only `stage11r` (`PRODUCTION_MODEL`), and wheels bundle only its 21 weights plus `data/bearoff_1sided.db` (22 assets total; `stage9` and the 3 Stage-9-only weights have been removed). Replace `WeightConfigPair` with `WeightConfig`.
+- **Removed Python compatibility shims:** Import from `neongammon` (or `neongammon.facade` / `neongammon.strategies` / `neongammon.rollout`) instead of the removed `neongammon.analyzer` module; replace `_contact_cube_life`/`_contact_cube_slope` with `contact_cube_life`/`contact_cube_slope`; use `NEONGAMMON_GNUBG` / `NEONGAMMON_SETTINGS` instead of `BGSAGE_*` env vars and `~/.config/bgsage`; drop the deprecated `cube_late` rollout argument; and use `GnuBgAnalyzer` instead of the removed module-level `post_move_analytics*` / `GNUBG_CLI` helpers in `neongammon.gnubg`.
+- **Removed C++ / pybind11 legacy APIs:** Use `bgbot_cpp.RoutedStrategy` with an explicit `RoutingManifest` (instead of `BackgameAwarePairStrategy`, `GamePlanStrategy`, `GamePlanPairStrategy`, `MultiNNStrategy`, or count-based `legacy_routing()`), and use the unified `create_strategy`, `create_multipy_from_base`, `create_rollout_from_base`, `*_unified`, and `ScenarioSet` bindings instead of the removed 5-NN/pair/stage9 wrappers. The unused `neongammon_c.{h,cpp}` C-ABI stub has been removed.
+
+### Added
+
+- Added `scripts/publish_docs.sh` to verify the Zensical handbook from a clean git archive, publish to GitHub Pages, or package and upload release handbook ZIP snapshots (`--zip <tag> [--upload]`).
+
+### Changed
+
+- **Unified model configuration & routing:** Collapsed `WeightConfig` and `WeightConfigPair` into a single `WeightConfig` class supporting `stage11r`, bound `RoutedStrategy` directly without the `BackgameAwarePairStrategy` alias, removed the dead Stage 10 blended-sentinel branch from `cube_eval.cpp`'s hot `eval_groups_pair` loop, and defaulted unused `strategy_type`/`weight_paths`/`hidden_sizes` args on `evaluate_cube_decision_unified` / `cube_decision_nply_unified`. ([#182](https://github.com/HendrikReh/neongammon/issues/182))
+- **Clean `MultiPlyStrategy` architecture:** Simplified `MultiPlyStrategy` to a direct wrapper over `cubeless_tree_probs` (`cube_eval.cpp`), keeping `SharedPosCache` and `clear_cache()`. ([#183](https://github.com/HendrikReh/neongammon/issues/183))
+- **Apple Silicon BLAS & Modal x86-64 flags:** Enabled `ACCELERATE_NEW_LAPACK` unconditionally on Apple Silicon Accelerate builds (with `MACOSX_DEPLOYMENT_TARGET=14.0` for release wheels) and replaced `-ffast-math` on the Modal Linux x86-64 build with `-funsafe-math-optimizations -fno-math-errno`. ([#183](https://github.com/HendrikReh/neongammon/issues/183), [#177](https://github.com/HendrikReh/neongammon/issues/177))
+- **Active scripts & handbook:** Migrated `scripts/eval_position.py`, `scripts/generate_benchmark_pr.py`, `scripts/generate_cubeful_benchmark_pr.py`, `scripts/score_cubeful_benchmark_pr.py`, `scripts/modal_rollout.py`, `scripts/calibrate_difficulty.py`, and `scripts/score_folder_vs_xg.py` to `stage11r` and the unified bindings; consolidated agent guidance in `AGENTS.md` and refreshed handbook documentation. ([#182](https://github.com/HendrikReh/neongammon/issues/182), [#183](https://github.com/HendrikReh/neongammon/issues/183), [#177](https://github.com/HendrikReh/neongammon/issues/177))
+
+### Removed
+
+- **Legacy models, strategies & 214/196-input compat:** Removed `stage3`–`stage11` from `MODELS`, the 3 Stage-9-only weights from `sdist.include`/`BUNDLED_ASSET_SHA256`, `PosType`/`classify_position`, `MultiNNStrategy`, `GamePlanStrategy`, `GamePlanPairStrategy`, `BackgameAwarePairStrategy`, `legacy_routing()`, Stage 10 probability blending (`side_backgame`, `blend_extra`, `BLENDED_*`), `NN_INPUTS` / `std::array<float, 196>` overloads, and 214-input format support. ([#182](https://github.com/HendrikReh/neongammon/issues/182))
+- **Legacy `PosCache` recursion, superseded wrappers & dead fallbacks:** Removed the 36 MB `PosCache`, `evaluate_probs_nply_impl`, hybrid `filter_strat_`/`filter_base`, `full_depth_opponent_`, `tests/test_legacy_pos_cache.py`, `BenchmarkScenario`/`make_scenario`, 25+ superseded strategy-specific pybind11 bindings, obsolete C++ trainers (`td_train`, `td_train_pasko`, `td_train_multi`, `td_train_gameplan`, CPU `supervised_train` — keeping `td_train_gameplan_pair` and `td_train_backgame_truncated`), `PubEval::WeightSource::LISTNET`, non-NEON/non-AVX2 scalar `#else` fallbacks, pre-macOS-13.3 CBLAS fallback, and the unused `neongammon_c.{h,cpp}` C-ABI stub. ([#183](https://github.com/HendrikReh/neongammon/issues/183))
+- **Python compatibility shims:** Removed `BGSAGE_*` env/config fallbacks, `neongammon/analyzer.py`, `_contact_cube_life`/`_contact_cube_slope`, the deprecated `cube_late` rollout parameter, `GNUBG_CLI` and module-level `post_move_analytics*` in `neongammon.gnubg`, unreachable older-extension fallbacks and always-`True` capability flags, and historical illegal-transition/string-dice fallbacks in `neongammon.text_export`. ([#184](https://github.com/HendrikReh/neongammon/issues/184))
+- **Obsolete scripts & Stage 5/8 C++ apps:** Removed the 27 compatibility symlinks in `scripts/`, `scripts/archive/`, `tests/test_archived_scripts.py`, obsolete 5-NN/214-input scripts, `scripts/aggregate_xg_match_pr.py`, and outdated Stage 5/8 standalone `cpp/apps/` binaries. ([#185](https://github.com/HendrikReh/neongammon/issues/185))
+
+### Fixed
+
+- **Rollout edge cases:** Guarded terminal `cubeful_rollout_position` Jacoby suppression with `!cube_is_dead(cube)`, required both ND and DT standard-error convergence for adaptive `target_se` cube rollouts, and gated `Move1Cache` cubeful prefill on `1 < cubeful_late_threshold`. ([#177](https://github.com/HendrikReh/neongammon/issues/177))
+- **Modal & parser hardening:** Reported live chunk failures in intermediate `scripts/modal_rollout.py` progress logs, wrapped corrupt zlib errors as `ValueError` in `neongammon.xg_file`, guarded non-finite floats in `neongammon.xg_compare`, and validated `.bm` lines and empty training shapes in `neongammon.data`. ([#177](https://github.com/HendrikReh/neongammon/issues/177))
+
 ## [4.1.1] - 2026-12-05
 
 ### Added
@@ -1095,7 +1128,8 @@ The fork's first release.
   module before copying it, because `cp` over a loaded `.so` makes macOS kill
   the next import ([#12](https://github.com/HendrikReh/neongammon/pull/12)).
 
-[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/HendrikReh/neongammon/compare/v4.1.1...v5.0.0
 [4.1.1]: https://github.com/HendrikReh/neongammon/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/HendrikReh/neongammon/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/HendrikReh/neongammon/compare/v4.0.0...v4.0.1
