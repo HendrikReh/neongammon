@@ -18,7 +18,6 @@ RolloutResult RolloutStrategy::run_trials_parallel(
     RolloutProgressCallback progress) const
 {
     std::lock_guard<std::recursive_mutex> instance_lock(rollout_mutex_);
-    MultiPlyStrategy::get_cache().clear();
     clear_cubeful_eval_cache();
 
     const int n_trials = config_.n_trials;
@@ -80,7 +79,6 @@ RolloutResult RolloutStrategy::run_trials_parallel(
         MonotonicProgressReporter progress_reporter(progress, n_trials, report_interval, chunk_size);
 
         multipy_parallel_run(n_threads, [&]() {
-            MultiPlyStrategy::get_cache().clear();
             clear_cubeful_eval_cache();
             ScopedSharedCache shared_guard(shared_cache);
             int start;
@@ -128,7 +126,6 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
         validate_met_away_scores(cube.match.away1, cube.match.away2);
     }
     std::lock_guard<std::recursive_mutex> instance_lock(rollout_mutex_);
-    MultiPlyStrategy::get_cache().clear();
     clear_cubeful_eval_cache();
 
     const int n_trials = config_.n_trials;
@@ -291,7 +288,6 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
             };
 
             multipy_parallel_run(n_threads, [&]() {
-                MultiPlyStrategy::get_cache().clear();
                 clear_cubeful_eval_cache();
                 ScopedSharedCache shared_guard(shared_cache);
 

@@ -13,5 +13,4 @@ PYBIND11_MODULE(bgbot_cpp, m) {
     bind_training(m);
     bind_rollout(m);
     bind_eval(m);
-    bind_cube_rollout(m);
 }

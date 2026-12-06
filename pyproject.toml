@@ -87,7 +87,7 @@ sdist.exclude = [
     "**/*_tdinit*",
 ]
 # Exact weight manifest shared with the CMake wheel install. Stage 11 (S11R2) uses
-# 21 distinct files; Stage 9 also uses its original race net and two backgame nets.
+# 21 distinct files.
 sdist.include = [
     "data/bearoff_1sided.db",
     "models/sl_s11r_bg_containment.weights.best",
@@ -104,12 +104,9 @@ sdist.include = [
     "models/sl_s9_att_att.weights.best",
     "models/sl_s9_att_prim.weights.best",
     "models/sl_s9_att_race.weights.best",
-    "models/sl_s9_opponent_bg.weights.best",
-    "models/sl_s9_player_bg.weights.best",
     "models/sl_s9_prim_anch.weights.best",
     "models/sl_s9_prim_att.weights.best",
     "models/sl_s9_prim_race.weights.best",
-    "models/sl_s9_purerace.weights.best",
     "models/sl_s9_race_anch.weights.best",
     "models/sl_s9_race_att.weights.best",
     "models/sl_s9_race_prim.weights.best",
@@ -135,7 +132,6 @@ python -I -m pytest -q -rs \
   --ignore=tests/test_backgame_category.py \
   --ignore=tests/test_batch_eval_null_and_bearoff.py \
   --ignore=tests/test_difficulty_calibration.py \
-  --ignore=tests/test_legacy_pos_cache.py \
   --ignore=tests/test_modal_rollout.py \
   --ignore=tests/test_xg_batch.py \
   --ignore=tests/test_xg_h2h.py \

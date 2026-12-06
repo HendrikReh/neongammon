@@ -161,12 +161,6 @@ class RolloutStrategy : public Strategy {
 public:
     RolloutStrategy(std::shared_ptr<Strategy> base, RolloutConfig config);
 
-    // Hybrid constructor: uses filter_base for 1-ply filtering/opponent move
-    // selection within multi-ply strategies, base for leaf evaluations and VR.
-    RolloutStrategy(std::shared_ptr<Strategy> base,
-                    std::shared_ptr<Strategy> filter_base,
-                    RolloutConfig config);
-
     // Strategy interface
     double evaluate(const Board& board, bool pre_move_is_race) const override;
     std::array<float, NUM_OUTPUTS> evaluate_probs(
@@ -449,7 +443,7 @@ private:
     };
 
     // Common constructor initialization helper.
-    void init_strategy(std::shared_ptr<Strategy> filter_base);
+    void init_strategy();
 
     // Unified cubeful cube-decision runner backing both cubeful_cube_decision
     // (max_batches=1, target_se=0) and cubeful_cube_decision_batched.

@@ -26,7 +26,7 @@ from neongammon import (
 )
 from neongammon.cubeful import CUBEFUL_FILTERED_PLIES
 from neongammon.strategies import contact_cube_life, contact_cube_slope
-from neongammon.weights import WeightConfig, available_models, default_weights
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig, default_weights
 
 from .batch_positions import random_positions
 
@@ -40,9 +40,7 @@ CUBES = [
 POSITIONS = random_positions(12, seed=5, contexts=CUBES)
 PRE_ROLL = [{k: v for k, v in p.items() if k not in ("die1", "die2")} for p in POSITIONS]
 
-MODELS = {"stage11": default_weights()}
-if "stage5" in available_models():
-    MODELS["stage5"] = WeightConfig.from_model("stage5")
+MODELS = {PRODUCTION_MODEL: default_weights()}
 
 
 def _rows(results):
@@ -55,16 +53,10 @@ def _rows(results):
 
 
 def _old_base(w):
-    if w.strategy_type == "5nn":
-        return bgbot_cpp.GamePlanStrategy(*w.weight_args)
     return bgbot_cpp.create_strategy(w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
 
 
 def _old_multipy(w, n_plies):
-    if w.strategy_type == "5nn":
-        return bgbot_cpp.create_multipy_5nn(
-            *w.weight_args, n_plies=n_plies, filter_max_moves=5, filter_threshold=0.08,
-            parallel_evaluate=False, parallel_threads=0)
     return bgbot_cpp.create_multipy(
         w.strategy_type, w.weight_paths_list, w.hidden_sizes_list, n_plies=n_plies,
         filter_max_moves=5, filter_threshold=0.08,
@@ -137,8 +129,7 @@ def test_reused_models_give_the_same_results(level):
 # ---------------------------------------------------------------------------
 
 
-FACTORIES = ("create_strategy", "create_multipy", "create_multipy_5nn",
-             "create_multipy_from_base", "GamePlanStrategy")
+FACTORIES = ("create_strategy", "create_multipy", "create_multipy_from_base")
 
 
 class _Count:
@@ -193,7 +184,7 @@ def test_weights_and_models_together_must_agree():
     models = BatchModels()
     assert batch_evaluate(PRE_ROLL[:1], weights=models.weights, models=models)
     with pytest.raises(ValueError):
-        batch_evaluate(PRE_ROLL[:1], weights=WeightConfig.from_model("stage9"), models=models)
+        batch_evaluate(PRE_ROLL[:1], weights=WeightConfig.from_model(PRODUCTION_MODEL), models=models)
 
 
 def test_concurrent_calls_can_share_models():

@@ -157,7 +157,7 @@ public:
     // Root routing. The NN a whole search tree rooted at `root` should be
     // evaluated with — every candidate, reply and leaf, races excepted — or
     // -1 to let each node pick its own net. Only region-specialist nets pin
-    // a tree; see BackgameAwarePairStrategy::set_root_pinned for why.
+    // a tree; see RoutedStrategy::set_root_pinned for why.
     virtual int root_pin_for(const Board& /*root*/) const { return -1; }
     virtual void set_root_pinned(std::vector<int>) {
         throw std::runtime_error("wrapped strategy has no root routing");
@@ -224,7 +224,7 @@ public:
                                 bool pre_move_is_race) const;
 
     // Overload that takes the full pre-move board for strategies that need it
-    // (e.g., GamePlanStrategy needs to classify the pre-move game plan).
+    // (e.g., RoutedStrategy needs to classify the pre-move game plan).
     // Default implementation calls best_move_index(candidates, is_race(pre_move_board)).
     virtual int best_move_index(const std::vector<Board>& candidates,
                                 const Board& pre_move_board) const;
@@ -266,7 +266,7 @@ public:
     // ----- Batch evaluation methods -----
     // These evaluate multiple candidate post-move boards efficiently.
     // Default implementations loop over candidates calling evaluate_probs().
-    // Concrete strategies (GamePlanStrategy, etc.) override with optimized
+    // Concrete strategies (RoutedStrategy, etc.) override with optimized
     // batch encoding + forward pass implementations.
 
     // Evaluate all candidates, fill equities[0..n-1], return best index.

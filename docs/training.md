@@ -104,8 +104,8 @@ file (26 ints per line, side that just moved positive — what the harvest
 scripts write) on Modal CPU containers and appends to the matching
 `<name>-rollout` file in the SL trainers' format, plus a `.meta.jsonl`
 sidecar (equity, SEs, seconds). It replaces the parent repo's
-`rollout_backgame_positions.py` for this fork. Defaults are the S11 piles'
-convention: `--model stage9`, 1,296 trials, no truncation, 3-ply checker play
+`rollout_backgame_positions.py` for this fork. Defaults are `--model stage11r`,
+1,296 trials, no truncation, 3-ply checker play
 throughout (`ultra_late_threshold=9999`), VR, PubEval 20/15 prefilter,
 and the bearoff DB. Resume checks every label against its sidecar entry and
 requires the same rollout settings, model weights, bearoff data, and engine

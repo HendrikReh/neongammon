@@ -668,196 +668,6 @@ void bind_eval(py::module_& m) {
        py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
        py::arg("jacoby") = true, py::arg("beaver") = false);
 
-    // Convenience: evaluate pre-roll probs + cube decision in one call
-    m.def("evaluate_cube_decision", [](const std::vector<int>& checkers,
-                                        int cube_value, CubeOwner owner,
-                                        const std::string& purerace_w,
-                                        const std::string& racing_w,
-                                        const std::string& attacking_w,
-                                        const std::string& priming_w,
-                                        const std::string& anchoring_w,
-                                        int n_h_purerace,
-                                        int n_h_racing,
-                                        int n_h_attacking,
-                                        int n_h_priming,
-                                        int n_h_anchoring,
-                                        int away1, int away2, bool is_crawford,
-                                        float cube_x_override, bool jacoby,
-                                        bool beaver, int max_cube_value,
-                                        const BearoffDB* bearoff_db) {
-        validate_cube_value(cube_value);
-        validate_met_away_scores(away1, away2);
-        Board board = list_to_board(checkers);
-        auto gps = std::make_shared<GamePlanStrategy>(
-            purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-            n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-        std::shared_ptr<Strategy> strat = gps;
-        if (bearoff_db && bearoff_db->is_loaded()) {
-            strat = std::make_shared<BearoffStrategy>(gps, bearoff_db);
-        }
-
-        // Pre-roll probs: flip → evaluate → invert → clamp
-        Board flipped = flip(board);
-        bool race = is_race(board);
-        auto post_move_probs = strat->evaluate_probs(flipped, race);
-        auto pre_roll_probs = invert_probs(post_move_probs);
-        clamp_probs_to_board(pre_roll_probs, board);
-
-        // Cube efficiency (use override if provided)
-        float x;
-        if (cube_x_override >= 0.0f) {
-            x = cube_x_override;
-        } else {
-            auto [pp, op] = pip_counts(board);
-            x = cube_efficiency(pre_roll_probs, race, pp, op);
-        }
-
-        // Cube decision
-        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, cube_x_override, jacoby, beaver, max_cube_value};
-        auto cd = cube_decision_1ply(pre_roll_probs, ci, x);
-
-        // Cubeless equity
-        float cl_eq = cubeless_equity(pre_roll_probs);
-
-        py::dict result;
-        result["probs"] = pre_roll_probs;
-        result["cubeless_equity"] = cl_eq;
-        result["cube_x"] = x;
-        result["equity_nd"] = cd.equity_nd;
-        result["equity_dt"] = cd.equity_dt;
-        result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
-        result["equity_dp"] = cd.equity_dp;
-        result["should_double"] = cd.should_double;
-        result["should_take"] = cd.should_take;
-        result["optimal_equity"] = cd.optimal_equity;
-        result["is_beaver"] = cd.is_beaver;
-        result["is_race"] = race;
-        return result;
-    }, "Evaluate pre-roll probs and cube decision for a position.\n"
-       "Returns dict with probs, cubeless_equity, cube_x, equity_nd/dt/dp, should_double, should_take, optimal_equity, is_beaver.",
-       py::arg("checkers"),
-       py::arg("cube_value") = 1,
-       py::arg("owner") = CubeOwner::CENTERED,
-       py::arg("purerace_weights") = "",
-       py::arg("racing_weights") = "",
-       py::arg("attacking_weights") = "",
-       py::arg("priming_weights") = "",
-       py::arg("anchoring_weights") = "",
-       py::arg("n_hidden_purerace") = 200,
-       py::arg("n_hidden_racing") = 400,
-       py::arg("n_hidden_attacking") = 400,
-       py::arg("n_hidden_priming") = 400,
-       py::arg("n_hidden_anchoring") = 400,
-       py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
-       py::arg("cube_x_override") = -1.0f, py::arg("jacoby") = true,
-       py::arg("beaver") = true, py::arg("max_cube_value") = 0,
-       py::arg("bearoff_db") = nullptr);
-
-    // N-ply cube decision (standalone — creates its own strategy, serial by default)
-    m.def("cube_decision_nply", [](const std::vector<int>& checkers,
-                                    int cube_value, CubeOwner owner,
-                                    int n_plies,
-                                    const std::string& purerace_w,
-                                    const std::string& racing_w,
-                                    const std::string& attacking_w,
-                                    const std::string& priming_w,
-                                    const std::string& anchoring_w,
-                                    int n_h_purerace,
-                                    int n_h_racing,
-                                    int n_h_attacking,
-                                    int n_h_priming,
-                                    int n_h_anchoring,
-                                    int filter_max_moves,
-                                    float filter_threshold,
-                                    int n_threads,
-                                    int away1, int away2, bool is_crawford,
-                                    float cube_x_override, bool jacoby,
-                                    bool beaver, int max_cube_value,
-                                    const BearoffDB* bearoff_db,
-                                    bool incl_2ply_details) {
-        validate_search_depth(n_plies, MAX_CUBE_DECISION_PLIES);
-        if (incl_2ply_details && n_plies < 2) {
-            throw std::invalid_argument(
-                "incl_2ply_details requires n_plies >= 2 (analysis depth not deep enough)");
-        }
-        validate_cube_value(cube_value);
-        validate_met_away_scores(away1, away2);
-
-        Board board = list_to_board(checkers);
-        auto gps = std::make_shared<GamePlanStrategy>(
-            purerace_w, racing_w, attacking_w, priming_w, anchoring_w,
-            n_h_purerace, n_h_racing, n_h_attacking, n_h_priming, n_h_anchoring);
-
-        // Wrap in BearoffStrategy if DB is available
-        std::shared_ptr<Strategy> base_strat = gps;
-        if (bearoff_db && bearoff_db->is_loaded()) {
-            base_strat = std::make_shared<BearoffStrategy>(gps, bearoff_db);
-        }
-
-        CubeInfo ci{cube_value, owner, {away1, away2, is_crawford}, cube_x_override, jacoby, beaver, max_cube_value};
-        MoveFilter filter{filter_max_moves, filter_threshold};
-
-        CubeDecision cd;
-        TwoPlyDetails details;
-        std::array<float, NUM_OUTPUTS> pre_roll_probs;
-        float cl_eq;
-        {
-            py::gil_scoped_release release;
-            // The decision's own tree supplies the pre-roll probabilities
-            // (the bearoff DB's for an exact bearoff position).
-            if (incl_2ply_details) {
-                cd = cube_decision_nply_with_details(board, ci, *base_strat, n_plies, filter,
-                                                     n_threads, details, nullptr, {},
-                                                     &pre_roll_probs);
-            } else {
-                cd = cube_decision_nply(board, ci, *base_strat, n_plies, filter, n_threads,
-                                        nullptr, {}, &pre_roll_probs);
-            }
-            cl_eq = cubeless_equity(pre_roll_probs);
-        }
-
-        py::dict result;
-        result["probs"] = pre_roll_probs;
-        result["cubeless_equity"] = cl_eq;
-        result["equity_nd"] = cd.equity_nd;
-        result["equity_dt"] = cd.equity_dt;
-        result["equity_dt_unbeavered"] = cd.equity_dt_unbeavered;
-        result["equity_dp"] = cd.equity_dp;
-        result["should_double"] = cd.should_double;
-        result["should_take"] = cd.should_take;
-        result["optimal_equity"] = cd.optimal_equity;
-        result["is_beaver"] = cd.is_beaver;
-        result["n_plies"] = n_plies;
-        if (incl_2ply_details) {
-            result["details"] = two_ply_details_to_dict(details);
-        }
-        return result;
-    }, "N-ply cube decision for a pre-roll position.\n"
-       "Returns dict with probs, cubeless_equity, equity_nd/dt/dp, should_double, should_take, optimal_equity, is_beaver.\n"
-       "When incl_2ply_details=True, also returns player_rolls with per-roll details.",
-       py::arg("checkers"),
-       py::arg("cube_value") = 1,
-       py::arg("owner") = CubeOwner::CENTERED,
-       py::arg("n_plies") = 2,
-       py::arg("purerace_weights") = "",
-       py::arg("racing_weights") = "",
-       py::arg("attacking_weights") = "",
-       py::arg("priming_weights") = "",
-       py::arg("anchoring_weights") = "",
-       py::arg("n_hidden_purerace") = 200,
-       py::arg("n_hidden_racing") = 400,
-       py::arg("n_hidden_attacking") = 400,
-       py::arg("n_hidden_priming") = 400,
-       py::arg("n_hidden_anchoring") = 400,
-       py::arg("filter_max_moves") = 5,
-       py::arg("filter_threshold") = 0.08f,
-       py::arg("n_threads") = 1,
-       py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
-       py::arg("cube_x_override") = -1.0f, py::arg("jacoby") = true,
-       py::arg("beaver") = true, py::arg("max_cube_value") = 0,
-       py::arg("bearoff_db") = nullptr,
-       py::arg("incl_2ply_details") = false);
-
     // ======================== Batch position evaluation ========================
 
     // Evaluate a batch of pre-roll positions in parallel.
@@ -1267,9 +1077,9 @@ void bind_eval(py::module_& m) {
        py::arg("checkers"),
        py::arg("cube_value") = 1,
        py::arg("owner") = CubeOwner::CENTERED,
-       py::arg("strategy_type"),
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
+       py::arg("strategy_type") = "",
+       py::arg("weight_paths") = std::vector<std::string>{},
+       py::arg("hidden_sizes") = std::vector<int>{},
        py::arg("away1") = 0, py::arg("away2") = 0, py::arg("is_crawford") = false,
        py::arg("cube_x_override") = -1.0f, py::arg("jacoby") = true,
        py::arg("beaver") = true, py::arg("max_cube_value") = 0,
@@ -1399,9 +1209,9 @@ void bind_eval(py::module_& m) {
        py::arg("cube_value") = 1,
        py::arg("owner") = CubeOwner::CENTERED,
        py::arg("n_plies") = 2,
-       py::arg("strategy_type"),
-       py::arg("weight_paths"),
-       py::arg("hidden_sizes"),
+       py::arg("strategy_type") = "",
+       py::arg("weight_paths") = std::vector<std::string>{},
+       py::arg("hidden_sizes") = std::vector<int>{},
        py::arg("filter_max_moves") = 5,
        py::arg("filter_threshold") = 0.08f,
        py::arg("n_threads") = 1,

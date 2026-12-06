@@ -15,14 +15,13 @@
 
 namespace bgbot {
 
-constexpr int NN_INPUTS  = TESAURO_INPUTS;  // 196 (legacy, for backward compat)
 constexpr int NN_OUTPUTS = NUM_OUTPUTS;     // 5: P(win), P(gw), P(bw), P(gl), P(bl)
 
 class NeuralNetwork {
 public:
     // Construct with random weights drawn from normal(0, eps).
     explicit NeuralNetwork(int n_hidden = 120,
-                           int n_inputs = NN_INPUTS,
+                           int n_inputs = TESAURO_INPUTS,
                            float eps = 0.1f,
                            uint32_t seed = 42);
 
@@ -31,12 +30,6 @@ public:
     // Forward pass: inputs -> 5 sigmoid outputs.
     // `inputs` must point to at least n_inputs_ floats.
     std::array<float, NN_OUTPUTS> forward(const float* inputs) const;
-
-    // Overload for std::array<float, 196> backward compat
-    std::array<float, NN_OUTPUTS> forward(
-        const std::array<float, NN_INPUTS>& inputs) const {
-        return forward(inputs.data());
-    }
 
     // Batch forward pass: evaluate multiple input vectors at once.
     // Each input is n_inputs_ floats, stored contiguously (stride = n_inputs_).
@@ -109,14 +102,6 @@ public:
         transposed_weights_valid_.store(false, std::memory_order_release);
     }
 
-    // Legacy overload for std::array<float, 196>
-    void forward_batch(
-        const std::array<float, NN_INPUTS>* inputs_array,
-        std::array<float, NN_OUTPUTS>* outputs_array,
-        int count) const {
-        forward_batch(reinterpret_cast<const float*>(inputs_array), outputs_array, count);
-    }
-
     // Compute equity from 5 output probabilities.
     // Delegates to the free function compute_equity() in strategy.h.
     static double compute_equity(const std::array<float, NN_OUTPUTS>& outputs) {
@@ -128,12 +113,6 @@ public:
     // Forward pass that caches all intermediate values for td_update().
     // `inputs` must point to at least n_inputs_ floats.
     std::array<float, NN_OUTPUTS> forward_with_gradients(const float* inputs);
-
-    // Overload for backward compat
-    std::array<float, NN_OUTPUTS> forward_with_gradients(
-        const std::array<float, NN_INPUTS>& inputs) {
-        return forward_with_gradients(inputs.data());
-    }
 
     // Apply TD weight update using cached gradients from forward_with_gradients().
     void td_update(const std::array<float, NN_OUTPUTS>& targets, float alpha);
@@ -211,7 +190,7 @@ public:
 
     // Construct by loading weights from a file.
     explicit NNStrategy(const std::string& weights_path, int n_hidden = 120,
-                        int n_inputs = NN_INPUTS);
+                        int n_inputs = TESAURO_INPUTS);
 
     // Evaluate a post-move board. Returns equity.
     double evaluate(const Board& board, bool pre_move_is_race) const override;
@@ -233,273 +212,9 @@ private:
 };
 
 
-// Position type classification
-enum class PosType { CONTACT, CRASHED, RACE };
-
-inline PosType classify_position(const Board& board) {
-    if (is_race(board)) return PosType::RACE;
-    if (is_crashed(board)) return PosType::CRASHED;
-    return PosType::CONTACT;
-}
-
-
-// Strategy that uses three separate neural networks for contact, crashed, and race.
-class MultiNNStrategy : public Strategy {
-public:
-    using Strategy::best_move_index;  // inherit Board overload
-
-    // Construct with three networks. crashed_nn can be null (falls back to contact_nn).
-    MultiNNStrategy(std::shared_ptr<NeuralNetwork> contact_nn,
-                    std::shared_ptr<NeuralNetwork> crashed_nn,
-                    std::shared_ptr<NeuralNetwork> race_nn);
-
-    // Construct from weight files (contact + race only, crashed = contact)
-    MultiNNStrategy(const std::string& contact_weights,
-                    const std::string& race_weights,
-                    int n_hidden = 120);
-
-    // Full constructor with all three weight files (same hidden size)
-    MultiNNStrategy(const std::string& contact_weights,
-                    const std::string& crashed_weights,
-                    const std::string& race_weights,
-                    int n_hidden = 120);
-
-    // Full constructor with all three weight files and separate hidden sizes
-    MultiNNStrategy(const std::string& contact_weights,
-                    const std::string& crashed_weights,
-                    const std::string& race_weights,
-                    int n_hidden_contact,
-                    int n_hidden_crashed,
-                    int n_hidden_race);
-
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
-
-    std::array<float, NN_OUTPUTS> evaluate_probs(
-        const Board& board, bool pre_move_is_race) const override;
-
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-
-    std::shared_ptr<NeuralNetwork> contact_nn() { return contact_nn_; }
-    std::shared_ptr<NeuralNetwork> crashed_nn() { return crashed_nn_; }
-    std::shared_ptr<NeuralNetwork> race_nn() { return race_nn_; }
-
-private:
-    std::shared_ptr<NeuralNetwork> contact_nn_;
-    std::shared_ptr<NeuralNetwork> crashed_nn_;  // may be null (use contact_nn)
-    std::shared_ptr<NeuralNetwork> race_nn_;
-
-    double evaluate_with_nn(const Board& board, PosType ptype) const;
-    std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, PosType ptype) const;
-    const NeuralNetwork& select_nn(PosType ptype) const;
-};
-
-
-// Strategy that uses five separate neural networks based on game plan classification:
-// PureRace (80h, 196 inputs), Racing/Attacking/Priming/Anchoring (120h, 214 inputs).
-class GamePlanStrategy : public Strategy {
-public:
-    GamePlanStrategy(std::shared_ptr<NeuralNetwork> purerace_nn,
-                     std::shared_ptr<NeuralNetwork> racing_nn,
-                     std::shared_ptr<NeuralNetwork> attacking_nn,
-                     std::shared_ptr<NeuralNetwork> priming_nn,
-                     std::shared_ptr<NeuralNetwork> anchoring_nn);
-
-    GamePlanStrategy(const std::string& purerace_weights,
-                     const std::string& racing_weights,
-                     const std::string& attacking_weights,
-                     const std::string& priming_weights,
-                     const std::string& anchoring_weights,
-                     int n_hidden_purerace = 80,
-                     int n_hidden_racing = 120,
-                     int n_hidden_attacking = 120,
-                     int n_hidden_priming = 120,
-                     int n_hidden_anchoring = 120);
-
-    // Construct from vectors (length 5 each), matching pair strategy API.
-    // Order: [purerace, racing, attacking, priming, anchoring].
-    GamePlanStrategy(const std::vector<std::string>& weight_paths,
-                     const std::vector<int>& hidden_sizes);
-
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
-
-    std::array<float, NN_OUTPUTS> evaluate_probs(
-        const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NN_OUTPUTS> evaluate_probs(
-        const Board& board, const Board& pre_move_board) const override;
-
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-
-    // Override: classify pre-move board's game plan and use that NN for all candidates
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
-
-    std::shared_ptr<NeuralNetwork> purerace_nn() { return purerace_nn_; }
-    std::shared_ptr<NeuralNetwork> racing_nn() { return racing_nn_; }
-    std::shared_ptr<NeuralNetwork> attacking_nn() { return attacking_nn_; }
-    std::shared_ptr<NeuralNetwork> priming_nn() { return priming_nn_; }
-    std::shared_ptr<NeuralNetwork> anchoring_nn() { return anchoring_nn_; }
-
-    int evaluate_candidates_equity(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities) const override;
-
-    int batch_evaluate_candidates_equity(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities) const override;
-
-    int batch_evaluate_candidates_equity_probs(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities,
-        std::array<float, NUM_OUTPUTS>* probs_out) const override;
-
-    int batch_evaluate_candidates_best_prob(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities,
-        std::array<float, NUM_OUTPUTS>* best_probs_out) const override;
-
-private:
-    int score_candidate_batch(
-        const std::vector<Board>& candidates, const Board& pre_move_board,
-        double* equities, std::array<float, NUM_OUTPUTS>* per_move_probs,
-        std::array<float, NUM_OUTPUTS>* best_probs) const;
-
-    std::shared_ptr<NeuralNetwork> purerace_nn_;
-    std::shared_ptr<NeuralNetwork> racing_nn_;
-    std::shared_ptr<NeuralNetwork> attacking_nn_;
-    std::shared_ptr<NeuralNetwork> priming_nn_;
-    std::shared_ptr<NeuralNetwork> anchoring_nn_;
-
-    double evaluate_with_nn(const Board& board, GamePlan gp) const;
-    std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, GamePlan gp) const;
-    const NeuralNetwork& select_nn(GamePlan gp) const;
-};
-
 // ---------------------------------------------------------------------------
-// GamePlanPairStrategy: 17-NN strategy using ordered (player, opponent) pairs
+// Backgame / containment / snake / massive classifiers and RoutedStrategy
 // ---------------------------------------------------------------------------
-// 1 PureRace NN + 16 contact NNs, one per (player_plan, opponent_plan) pair.
-// Selection: classify player's plan from board, opponent's plan from flip(board),
-// look up the (player, opponent) pair NN.
-
-class GamePlanPairStrategy : public Strategy {
-public:
-    // Construct from vectors of weight paths and hidden sizes (length 17 each).
-    // Index 0 = PureRace, indices 1-16 = contact pairs.
-    GamePlanPairStrategy(const std::vector<std::string>& weight_paths,
-                         const std::vector<int>& hidden_sizes);
-
-    // Construct from pre-built NNs (used by TD training).
-    explicit GamePlanPairStrategy(
-        std::array<std::shared_ptr<NeuralNetwork>, NUM_PAIR_NNS> nns);
-
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
-
-    std::array<float, NN_OUTPUTS> evaluate_probs(
-        const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NN_OUTPUTS> evaluate_probs(
-        const Board& board, const Board& pre_move_board) const override;
-
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
-
-    int evaluate_candidates_equity(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities) const override;
-
-    int batch_evaluate_candidates_equity(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities) const override;
-
-    int batch_evaluate_candidates_equity_probs(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities,
-        std::array<float, NUM_OUTPUTS>* probs_out) const override;
-
-    int batch_evaluate_candidates_best_prob(
-        const std::vector<Board>& candidates,
-        const Board& pre_move_board,
-        double* equities,
-        std::array<float, NUM_OUTPUTS>* best_probs_out) const override;
-
-    std::shared_ptr<NeuralNetwork> nn(int idx) const { return nns_[idx]; }
-
-    // Public accessor for the per-board NN selection (used by the cubeful
-    // evaluation engine's batched candidate kernel to group candidates by NN).
-    int nn_index_for(const Board& board) const { return select_nn_idx(board); }
-
-    bool cube_candidate_probs(
-        const std::vector<Board>& candidates, const int* indices, int count,
-        const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out,
-        int pinned) const override;
-
-    // Raw-NN probs for a board given an NN index. Public for symmetry with
-    // BackgameAwarePairStrategy so the cubeful engine's templated kernel
-    // compiles against both classes (its blend-sentinel branch is dead here).
-    std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, int nn_idx) const;
-
-private:
-    int score_candidate_batch(
-        const std::vector<Board>& candidates, const Board& pre_move_board,
-        double* equities, std::array<float, NUM_OUTPUTS>* per_move_probs,
-        std::array<float, NUM_OUTPUTS>* best_probs) const;
-
-    std::array<std::shared_ptr<NeuralNetwork>, NUM_PAIR_NNS> nns_;
-
-    // Determine which NN to use for a board position.
-    // Returns 0 for purerace, 1-16 for contact pairs.
-    int select_nn_idx(const Board& board) const;
-
-    double evaluate_with_nn(const Board& board, int nn_idx) const;
-    bool is_purerace_nn(int nn_idx) const { return nn_idx == 0; }
-};
-
-// ---------------------------------------------------------------------------
-// BackgameAwarePairStrategy: 19-NN pair strategy with backgame detection
-// ---------------------------------------------------------------------------
-// Extends the 17-NN pair strategy with 2 additional NNs for back games:
-//   Index 17: player back game (replaces anch_race when backgame detected)
-//   Index 18: opponent back game (replaces race_anch when backgame detected)
-//
-// Backgame detection criteria:
-// - Player BG: pair is (anchoring, racing), player pips > opponent pips,
-//   player has >= 2 anchors in opponent's home board (points 19-24)
-// - Opponent BG: pair is (racing, anchoring), opponent pips > player pips,
-//   opponent has >= 2 anchors in player's home board (points 1-6)
-//
-// Optional gated blended hybrid (21 NNs, e.g. Stage 10): two extra backgame
-// NNs at indices 19 (player) and 20 (opponent), trained on Paskogammon
-// backgame rollouts. When 21 NNs are loaded, a detected backgame is checked
-// against a precision GATE that isolates the deep/massive backgames where the
-// Paskogammon nets are demonstrably stronger:
-//   gate = anchors >= 3
-//          OR (anchors == 2 AND back checkers >= ARM2_BC AND pips >= ARM2_PIPS)
-// (anchors/back checkers/pips are the backgame side's). OUTSIDE the gate the
-// eval is bit-identical to Stage 9 (base 17/18 NN, delta-eval fast paths
-// intact). INSIDE the gate both backgame NNs run and their probs are mixed,
-//   probs = (1-w)*base(17/18) + w*extra(19/20),
-// with a zone weight by anchor depth (W_A4 / W_A3 / W_ARM2) scaled by a pip
-// ramp: w = base_w * (0.5 + 0.5*clip((pips-PIP_LO)/(PIP_HI-PIP_LO), 0, 1)).
-// The committee exploits the two nets' weakly correlated errors; the tight
-// gate keeps standard-game play byte-equal to S9 outside rare deep backgames.
-// select_nn_idx reports gated positions via the BLENDED_* sentinels (>= BLENDED_SENTINEL_BASE).
-// With 19 NNs everything is disabled and behaviour is identical to before.
-
-constexpr int NUM_BACKGAME_PAIR_NNS = 19;
-constexpr int NUM_BACKGAME_PAIR_NNS_HYBRID = 21;  // 19 base + 2 extra backgame NNs
-// Stage 11 experimental: 17 standard pair NNs + 3 backgame NNs selected by the
-// CATEGORY of the backgame (which anchors are held), not by which side holds it.
-constexpr int NUM_BACKGAME_PAIR_NNS_CATEGORIZED = 20;
 
 // Backgame category, named after the anchor pairs of the reference positions
 // ("21 backgame" = anchors on the opponent's 1- and 2-points):
@@ -515,29 +230,12 @@ enum class BackgameCategory : int {
     DOUBLE_ANCHOR = 2,
 };
 
-// Category of the position's backgame, from EITHER side, or NONE. Applies the
-// same detection Stage 9's select_nn_idx uses (plan pair (anchoring, racing),
-// backgame side behind on pips, >= 2 anchors in the opponent's home board —
-// the 6-point counts as an anchor for detection AND category purposes), then
-// classifies the backgame side's anchor depths per the table above. The result
-// is the same whichever perspective the board is in.
+// Category of the position's backgame, from EITHER side, or NONE: plan pair
+// (anchoring, racing), backgame side behind on pips, >= 2 anchors in the
+// opponent's home board (the 6-point counts as an anchor for detection AND
+// category purposes), then classifies the backgame side's anchor depths per
+// the table above. The result is the same whichever perspective the board is in.
 BackgameCategory backgame_category(const Board& board);
-
-// Stage 11 phased routing: 17 standard pair NNs + the deep/middle/double trio
-// + an EARLY-CONTAINMENT NN (index 20) + a CONTAINMENT-GAME NN (index 21).
-// Chosen by the constructor flag (strategy type backgame_pair_phased).
-constexpr int NUM_BACKGAME_PAIR_NNS_PHASED = 22;
-// With a 23rd NN the phased layout adds a SNAKE NN (index 22): a far-side
-// prime containing one straggler while the opponent's other checkers are
-// crunched home (the Lamford ch. 41 / "Snake" shapes). Routed ahead of
-// everything else.
-constexpr int NUM_BACKGAME_PAIR_NNS_PHASED_SNAKE = 23;
-// With a 24th NN the phased layout adds a MASSIVE-BACKGAME NN (index 23):
-// the benchmark's massive family — a holder behind in the race with >= 3
-// anchors in the opponent's home board, or >= 2 anchors and >= 7 checkers
-// back (opponent's home board + bar) — that is neither a containment game
-// nor a snake. Routed after those two and ahead of the category trio.
-constexpr int NUM_BACKGAME_PAIR_NNS_PHASED_MASSIVE = 24;
 
 // A snake: the holder has a run of >= SNAKE_PRIME_MIN_POINTS consecutive
 // points, each held with >= 2 checkers, entirely on the opponent's half of
@@ -585,11 +283,6 @@ bool massive_category(const Board& board);
 //   LATE_CONTAINMENT   stragglers >= 1 and R has >= 3 off
 //   BEAR_IN            no stragglers and R has >= 10 checkers home or >= 1 off
 //   WAITING            everything else; NONE when no side qualifies as holder.
-// Measured 2026-09-02: on the folder benchmarks' out-of-region early
-// containment decisions (plan pair flipped, so Stage 9's gate sends them to
-// the standard nets) an early-containment NN cut 1-ply PR 4.90 -> 3.69 and
-// halved the blunders, while inside the region the category trio stayed
-// better than any phase specialist — hence the narrow routing below.
 enum class BackgamePhase : int {
     NONE = -1,
     WAITING = 0,
@@ -598,30 +291,12 @@ enum class BackgamePhase : int {
     LATE_CONTAINMENT = 3,
 };
 BackgamePhase backgame_phase(const Board& board);
-// Sentinels are far above any real NN index. They used to be 21/22 ("the NN
-// count and above" for the 21-NN hybrid), which silently collided with slot
-// 21 of the 22-NN phased layout: select_nn_idx picked the containment NN and
-// every evaluator then treated the index as "blend NNs 17 and 19" instead —
-// found 2026-09-03 when two different containment nets scored identically.
-constexpr int BLENDED_SENTINEL_BASE = 1000;
-constexpr int BLENDED_PLAYER_BG_IDX = 1000;    // sentinel: gated player backgame
-constexpr int BLENDED_OPPONENT_BG_IDX = 1001;  // sentinel: gated opponent backgame
-constexpr int BACKGAME_GATE_MIN_ANCHORS = 3; // gate arm 1: 3+ anchors
-constexpr int BACKGAME_GATE_ARM2_BC = 7;     // gate arm 2: 2 anchors + big back mass
-constexpr int BACKGAME_GATE_ARM2_PIPS = 200;
-constexpr float BACKGAME_BLEND_W_A4 = 0.80f;   // zone weight: anchors >= 4
-constexpr float BACKGAME_BLEND_W_A3 = 0.70f;   // zone weight: anchors == 3
-constexpr float BACKGAME_BLEND_W_ARM2 = 0.60f; // zone weight: gate arm 2
-constexpr int BACKGAME_BLEND_PIP_LO = 170;
-constexpr int BACKGAME_BLEND_PIP_HI = 230;
 
 // Network 0 always uses the pure-race encoder; contact slots use the
 // extended-contact encoder. A negative specialist slot disables that route.
 struct RoutingManifest {
     std::array<int, 16> contact_pairs{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     std::array<int, 3> backgame_categories{-1, -1, -1};
-    std::array<int, 2> side_backgame{-1, -1};
-    std::array<int, 2> blend_extra{-1, -1};
     int snake = -1;
     int containment = -1;
     int massive = -1;
@@ -629,24 +304,27 @@ struct RoutingManifest {
     std::vector<int> root_pins;
 };
 
+// Canonical 24-NN Stage 11R2 (`stage11r`) routing manifest.
+inline RoutingManifest stage11r_routing() {
+    RoutingManifest routing;
+    routing.backgame_categories = {17, 18, 19};
+    routing.early_containment = 20;
+    routing.containment = 21;
+    routing.snake = 22;
+    routing.massive = 23;
+    routing.root_pins = {22};
+    return routing;
+}
+
 class RoutedStrategy : public Strategy {
 public:
-    // Construct from vectors of weight paths and hidden sizes (length 19, 20
-    // or 21). Index 0 = PureRace, indices 1-16 = contact pairs. With 19 NNs,
-    // index 17 = player backgame, 18 = opponent backgame (Stage 9); with 21,
-    // indices 19/20 add the extra pip-routed backgame NNs (Stage 10). With 20
-    // NNs (Stage 11 experimental), indices 17/18/19 are instead the DEEP /
-    // MIDDLE / DOUBLE_ANCHOR category NNs, selected by backgame_category() —
-    // the same NN whichever side holds the backgame.
-    // phase_containment: the 22-NN Stage 11 PHASED layout (trio at 17/18/19,
-    // early-containment NN at 20, containment-game NN at 21), or 23 NNs with
-    // the snake NN at 22.
-    RoutedStrategy(const std::vector<std::string>& weight_paths,
-                   const std::vector<int>& hidden_sizes,
-                   bool phase_containment = false);
     RoutedStrategy(const std::vector<std::string>& weight_paths,
                    const std::vector<int>& hidden_sizes,
                    RoutingManifest routing);
+
+    // Construct from pre-built networks (used by TD training).
+    RoutedStrategy(std::vector<std::shared_ptr<NeuralNetwork>> nns,
+                   RoutingManifest routing = {});
 
     double evaluate(const Board& board, bool pre_move_is_race) const override;
 
@@ -686,7 +364,6 @@ public:
 
     // Public accessor for the per-board NN selection (used by the cubeful
     // evaluation engine's batched candidate kernel to group candidates by NN).
-    // May return the BLENDED_* sentinels (>= BLENDED_SENTINEL_BASE) on hybrid models.
     int nn_index_for(const Board& board) const { return select_nn_idx(board); }
 
     bool cube_candidate_probs(
@@ -694,21 +371,13 @@ public:
         const CubeSearchNode& node, std::array<float, NUM_OUTPUTS>* out,
         int pinned) const override;
 
-    // Raw-NN probs for a board given an NN index; handles the blend sentinels
-    // (21/22) by evaluating both backgame NNs and mixing by pip-ramped weight.
-    // Public so the cubeful engine's batched kernel can evaluate blended
-    // candidates (which cannot share a delta-eval base).
+    // Raw-NN probs for a board given an NN index.
     std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, int nn_idx) const;
 
     // Root routing. A search tree rooted at a position one of these nets
     // owns is evaluated by that net throughout — every candidate, reply and
     // leaf, races excepted — instead of each node picking its own net.
-    // Measured on the snake folder (2026-09-04): the leaves below a release
-    // move are one half-move outside the region, where the standard nets
-    // are hopeless (RMSE 0.32 on the harvest's exit rows the snake net fits
-    // at 0.047), so per-node routing valued release candidates by the wrong
-    // net and 2-ply scored worse than 1-ply. Default: the snake net on the
-    // 23-NN layout. An empty list disables root routing.
+    // An empty list disables root routing.
     int root_pin_for(const Board& root) const override;
     std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
         const Board& board, bool race, int pinned) const override;
@@ -738,12 +407,8 @@ private:
     int select_nn_idx(const Board& board) const;
 
     double evaluate_with_nn(const Board& board, int nn_idx) const;
-    std::array<float, NN_OUTPUTS> blended_backgame_probs(const Board& board,
-                                                         bool player_bg) const;
     bool is_purerace_nn(int nn_idx) const { return nn_idx == 0; }
 };
-
-using BackgameAwarePairStrategy = RoutedStrategy;
 
 // True when compiled with Apple Accelerate batched BLAS NN evaluation.
 bool accelerate_enabled() noexcept;

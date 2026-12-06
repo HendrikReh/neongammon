@@ -13,9 +13,12 @@ def test_cube_reuses_strategy_with_identical_results(level, binding):
     analyzer = neongammon.BgBotAnalyzer(eval_level=level, parallel_threads=2)
     native = getattr(bgbot_cpp, binding)
     def compare(*args, **kwargs):
+        assert "strategy" in kwargs and kwargs["strategy"] is not None
         result = native(*args, **kwargs)
+        w = neongammon.default_weights()
+        ref_args = (*args, w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
         reference = {key: value for key, value in kwargs.items() if key != "strategy"}
-        assert result == native(*args, **reference)
+        assert result == native(*ref_args, **reference)
         return result
 
     with patch.object(bgbot_cpp, binding, side_effect=compare) as evaluate:

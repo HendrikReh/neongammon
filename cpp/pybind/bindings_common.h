@@ -36,7 +36,6 @@ const std::shared_ptr<T>& require_non_null(const std::shared_ptr<T>& ptr, const 
 void bind_core(py::module_& module);
 void bind_eval(py::module_& module);
 void bind_rollout(py::module_& module);
-void bind_cube_rollout(py::module_& module);
 void bind_training(py::module_& module);
 
 // Convert a Python list of 26 ints to a Board

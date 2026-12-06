@@ -92,8 +92,7 @@ namespace {
 
 std::shared_ptr<RolloutStrategy> make_inner_rollout_strategy(
     const TrialEvalConfig& cfg,
-    const std::shared_ptr<Strategy>& base,
-    const std::shared_ptr<Strategy>& filter_base)
+    const std::shared_ptr<Strategy>& base)
 {
     if (!cfg.is_rollout()) return nullptr;
     RolloutConfig inner;
@@ -103,9 +102,6 @@ std::shared_ptr<RolloutStrategy> make_inner_rollout_strategy(
     inner.n_threads = 1;
     inner.enable_vr = true;
     inner.seed = 42;
-    if (filter_base) {
-        return std::make_shared<RolloutStrategy>(base, filter_base, inner);
-    }
     return std::make_shared<RolloutStrategy>(base, inner);
 }
 
@@ -113,19 +109,14 @@ std::shared_ptr<Strategy> build_eval_strategy(
     const TrialEvalConfig& eval,
     int effective_ply,
     const std::shared_ptr<Strategy>& base,
-    const std::shared_ptr<Strategy>& filter_base,
     const MoveFilter& internal_filter)
 {
     if (eval.is_rollout()) {
-        return make_inner_rollout_strategy(eval, base, filter_base);
+        return make_inner_rollout_strategy(eval, base);
     }
 
     int ply = eval.is_set() ? eval.ply : effective_ply;
     if (ply > 1) {
-        if (filter_base) {
-            return std::make_shared<MultiPlyStrategy>(
-                base, filter_base, ply, internal_filter);
-        }
         return std::make_shared<MultiPlyStrategy>(
             base, ply, internal_filter);
     }
@@ -143,7 +134,6 @@ TrialEvalConfig resolve_cube_eval_config(
 
 void build_rollout_strategies(
     const std::shared_ptr<Strategy>& base,
-    const std::shared_ptr<Strategy>& filter_base,
     const RolloutConfig& config,
     std::shared_ptr<Strategy>& checker_strat,
     std::shared_ptr<Strategy>& checker_late_strat,
@@ -157,7 +147,7 @@ void build_rollout_strategies(
     int checker_late_ply_eff = (config.late_ply >= 1) ? config.late_ply : config.decision_ply;
 
     checker_strat = build_eval_strategy(
-        config.checker, checker_ply, base, filter_base, internal_filter);
+        config.checker, checker_ply, base, internal_filter);
 
     if (!config.checker_late.is_set() && !config.checker.is_set()
         && checker_late_ply_eff == checker_ply) {
@@ -165,22 +155,22 @@ void build_rollout_strategies(
     } else {
         checker_late_strat = build_eval_strategy(
             config.checker_late.is_set() ? config.checker_late : config.checker,
-            checker_late_ply_eff, base, filter_base, internal_filter);
+            checker_late_ply_eff, base, internal_filter);
     }
 
     cube_eval_config = resolve_cube_eval_config(config.cube, checker_ply);
-    cube_inner_rollout = make_inner_rollout_strategy(cube_eval_config, base, filter_base);
+    cube_inner_rollout = make_inner_rollout_strategy(cube_eval_config, base);
 
     truncation_strat = base;
 }
 
 } // namespace
 
-void RolloutStrategy::init_strategy(std::shared_ptr<Strategy> filter_base) {
+void RolloutStrategy::init_strategy() {
     if (!config_.cancel_flag) {
         config_.cancel_flag = &owned_cancel_flag_;
     }
-    build_rollout_strategies(base_, filter_base, config_,
+    build_rollout_strategies(base_, config_,
                              checker_strat_, checker_late_strat_,
                              cube_eval_config_, cube_inner_rollout_,
                              truncation_strat_);
@@ -205,19 +195,7 @@ RolloutStrategy::RolloutStrategy(std::shared_ptr<Strategy> base, RolloutConfig c
                        ? config.truncation_depth + 10
                        : 200)
 {
-    init_strategy(nullptr);
-}
-
-RolloutStrategy::RolloutStrategy(std::shared_ptr<Strategy> base,
-                                 std::shared_ptr<Strategy> filter_base,
-                                 RolloutConfig config)
-    : base_(std::move(base))
-    , config_(config)
-    , cached_max_moves_((config.truncation_depth > 0)
-                       ? config.truncation_depth + 10
-                       : 200)
-{
-    init_strategy(std::move(filter_base));
+    init_strategy();
 }
 
 // ======================== VR Helper ========================

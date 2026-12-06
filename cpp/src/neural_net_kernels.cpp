@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Mark Higgins
 //
-// NeuralNetwork compute kernels (scalar, NEON, Apple Accelerate BLAS, and
+// NeuralNetwork compute kernels (NEON, Apple Accelerate BLAS, and
 // Modal-only x86-64 AVX2), delta evaluation, transposed weights, and TD update.
 #include "bgbot/neural_net.h"
 #include "bgbot/board.h"
@@ -23,9 +23,8 @@
 #endif
 
 // Apple arm64 builds route batched evaluation through Accelerate's BLAS
-// (BGBOT_USE_ACCELERATE, set by cpp/CMakeLists.txt together with
-// ACCELERATE_NEW_LAPACK when the deployment target allows it; see
-// NeuralNetwork::forward_group).
+// (BGBOT_USE_ACCELERATE and ACCELERATE_NEW_LAPACK, set by cpp/CMakeLists.txt;
+// see NeuralNetwork::forward_group).
 #if defined(BGBOT_USE_ACCELERATE)
   #include <Accelerate/Accelerate.h>
 #endif
@@ -451,14 +450,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const 
         }
     }
 #else
-    for (int h = 0; h < nh; ++h) {
-        const float z = hiddens[h];
-        o0 += w0[h] * z;
-        o1 += w1[h] * z;
-        o2 += w2[h] * z;
-        o3 += w3[h] * z;
-        o4 += w4[h] * z;
-    }
+#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
 #endif
 
     outputs[0] = exact_sigmoid(o0);
@@ -710,14 +702,7 @@ void NeuralNetwork::forward_batch(
             }
         }
 #else
-        for (int h = 0; h < nh; ++h) {
-            const float z = hiddens[h];
-            o0 += w0[h] * z;
-            o1 += w1[h] * z;
-            o2 += w2[h] * z;
-            o3 += w3[h] * z;
-            o4 += w4[h] * z;
-        }
+#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
 #endif
         outputs[0] = exact_sigmoid(o0);
         outputs[1] = exact_sigmoid(o1);
@@ -851,14 +836,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
         }
     }
 #else
-    for (int h = 0; h < nh; ++h) {
-        const float z = hiddens[h];
-        o0 += w0[h] * z;
-        o1 += w1[h] * z;
-        o2 += w2[h] * z;
-        o3 += w3[h] * z;
-        o4 += w4[h] * z;
-    }
+#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
 #endif
     outputs[0] = exact_sigmoid(o0);
     outputs[1] = exact_sigmoid(o1);
@@ -919,7 +897,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_board_from_base(
     float values[INPUT_DELTA_LIMIT];
     const int count = board_input_deltas(board, base, saved_inputs, tesauro, indices, values);
     if (count == INPUT_DELTA_LIMIT) {
-        if (tesauro) return forward(compute_tesauro_inputs(board));
+        if (tesauro) return forward(compute_tesauro_inputs(board).data());
         return forward(compute_extended_contact_inputs(board).data());
     }
     return forward_with_deltas(saved_hidden, indices, values, count);
@@ -1139,14 +1117,7 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
         }
     }
 #else
-    for (int h = 0; h < nh; ++h) {
-        const float z = hiddens[h];
-        o0 += w0[h] * z;
-        o1 += w1[h] * z;
-        o2 += w2[h] * z;
-        o3 += w3[h] * z;
-        o4 += w4[h] * z;
-    }
+#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
 #endif
     outputs[0] = exact_sigmoid(o0);
     outputs[1] = exact_sigmoid(o1);

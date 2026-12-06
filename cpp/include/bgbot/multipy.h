@@ -329,13 +329,9 @@ inline std::vector<MoveFilterStep> build_filter_chain(const MoveFilter& base, in
 // N-ply lookahead strategy that wraps any base strategy.
 //
 // At 1-ply: delegates directly to the base strategy (raw NN evaluation).
-// At N-ply (N>=2): for each post-move position, flips the board to the opponent's
-// perspective, iterates over all 21 unique dice rolls, finds the opponent's
-// best response, then recursively evaluates the resulting position at (N-1)-ply.
-//
-// Two modes for opponent move selection:
-//   fast (default):     opponent picks best move at 1-ply, result evaluated at (N-1)-ply
-//   full_depth:         opponent evaluates all candidates at (N-1)-ply, picks the best
+// At N-ply (N>=2): delegates to the cubeful evaluation engine's dead-cube tree
+// (`cubeless_tree_probs` in `cube_eval.cpp`) for cubeless evaluation, and to
+// `cubeful_equity_nply_multi` for cube-aware move selection.
 //
 // Move filtering is applied in best_move_index() only (not in evaluate()):
 // candidates are first scored at 1-ply and pruned, then survivors are scored
@@ -345,17 +341,6 @@ public:
     MultiPlyStrategy(std::shared_ptr<Strategy> base_strategy,
                      int n_plies,
                      MoveFilter filter = MoveFilters::TINY,
-                     bool full_depth_opponent = false,
-                     bool parallel_evaluate = false,
-                     int parallel_threads = 0);
-
-    // Hybrid constructor: uses filter_strategy for 1-ply filtering and opponent
-    // move selection, base_strategy for leaf evaluations (plies=0).
-    MultiPlyStrategy(std::shared_ptr<Strategy> base_strategy,
-                     std::shared_ptr<Strategy> filter_strategy,
-                     int n_plies,
-                     MoveFilter filter = MoveFilters::TINY,
-                     bool full_depth_opponent = false,
                      bool parallel_evaluate = false,
                      int parallel_threads = 0);
 
@@ -399,21 +384,16 @@ public:
 
     int rollout_cubeless_move(const std::vector<Board>& candidates,
                               const Board& pre_move_board) const override;
-    size_t cache_size() const;
-    size_t cache_hits() const;
-    size_t cache_misses() const;
 
-    // Set/get a shared cross-thread cache for parallel rollouts.
-    // When set, evaluate_probs_nply_impl checks the shared cache on miss
-    // and inserts computed results into it.
+    // Set/get a shared cross-thread cache for parallel rollouts (used by
+    // cube_eval.cpp and rollout_runner.cpp).
     static void set_shared_cache(SharedPosCache* cache);
     static SharedPosCache* get_shared_cache();
 
     // Bearoff DB: when set, positions in the DB are evaluated exactly
-    // instead of via NN evaluation / recursion. Also wraps base_ and
-    // filter_strat_ in BearoffStrategy so leaf evaluations short-circuit
-    // through the DB at any depth (including the plies==2 fast path that
-    // calls base_->batch_evaluate_candidates_best_prob directly).
+    // instead of via NN evaluation / recursion. Also wraps base_ in
+    // BearoffStrategy so leaf evaluations short-circuit through the DB at
+    // any depth.
     void set_bearoff_db(const BearoffDB* db) override;
     const BearoffDB* bearoff_db() const { return bearoff_db_; }
     int benchmark_min_chunk() const override { return 8; }
@@ -421,19 +401,6 @@ public:
     // Set a cheap filter strategy (e.g. PubEval) for pre-filtering opponent
     // candidates in N-ply evaluation before full-model scoring.
     void set_move_prefilter(std::shared_ptr<Strategy> filter) override { move_prefilter_ = std::move(filter); }
-
-    // PubEval prefilter parameters for N-ply evaluation. When the number of
-    // opponent candidates exceeds prefilter_threshold, PubEval narrows them to
-    // prefilter_keep before the batch NN evaluation. Lower values save encoding
-    // cost at the risk of dropping the NN-best candidate.
-    void set_prefilter_params(int threshold, int keep) {
-        if (keep < 1) throw std::invalid_argument("prefilter keep must be positive");
-        prefilter_params_.store({threshold, keep}, std::memory_order_relaxed);
-    }
-
-    // Enable/disable position cache (for profiling).
-    void set_cache_enabled(bool enabled) { cache_enabled_ = enabled; }
-    bool cache_enabled() const { return cache_enabled_; }
 
     // Accessors.
     int n_plies() const { return n_plies_; }
@@ -447,162 +414,28 @@ public:
     }
 
 private:
-    static std::atomic<std::uint64_t> next_cache_salt_;
-
     std::shared_ptr<Strategy> raw_base_;
     std::shared_ptr<Strategy> base_;
-    // Optional separate filter strategy (for hybrid mode: fast filter + accurate leaf).
-    // When null, base_ is used for filtering (standard behavior).
-    std::shared_ptr<Strategy> raw_filter_strat_;
-    std::shared_ptr<Strategy> filter_strat_;
     const BearoffDB* bearoff_db_ = nullptr;
     std::shared_ptr<Strategy> move_prefilter_;  // Cheap filter (e.g. PubEval) for opponent candidate pruning
-    struct PrefilterParams { int threshold, keep; };
-    std::atomic<PrefilterParams> prefilter_params_{{20, 15}};
     int n_plies_;
     MoveFilter move_filter_;
     std::vector<MoveFilterStep> filter_chain_;
-    bool full_depth_opponent_;
     bool parallel_evaluate_;
     int parallel_threads_;
-    bool cache_enabled_ = true;
-    mutable std::atomic<std::uint64_t> cache_salt_;
-
-    // The 21 unique dice rolls with probability weights.
-    struct DiceRoll { int d1, d2, weight; };
-    static const std::array<DiceRoll, 21> ALL_ROLLS;
 
     // Core N-ply cubeless evaluation.
     // Board is a post-move position from player 1's perspective.
     // pre_move_board is the board BEFORE the move (for game plan classification).
     // Returns 5 probabilities from player 1's perspective.
     // Delegates to cubeless_tree_probs (the cubeful evaluation engine with a
-    // dead cube); the hybrid evaluator (filter_strat_ set) keeps the
-    // recursion in evaluate_probs_nply_impl.
+    // dead cube).
     std::array<float, NUM_OUTPUTS> evaluate_probs_nply(
         const Board& board, const Board& pre_move_board, int plies) const;
-    std::array<float, NUM_OUTPUTS> evaluate_probs_nply_impl(
-        const Board& board, const Board& pre_move_board, int plies,
-        bool allow_parallel) const {
-        return evaluate_probs_nply_impl(board, pre_move_board, plies, allow_parallel,
-                                        prefilter_params_.load(std::memory_order_relaxed));
-    }
-    std::array<float, NUM_OUTPUTS> evaluate_probs_nply_impl(
-        const Board& board, const Board& pre_move_board, int plies,
-        bool allow_parallel, PrefilterParams prefilter) const;
     std::array<float, NUM_OUTPUTS> cubeless_tree_probs(
         const Board& board, const Board& pre_move_board,
         int plies, int n_threads, bool deep_prefilter) const;
     int parallel_thread_count(int plies = 1) const;
-
-    // Open-addressing position cache with power-of-2 sizing.
-    // Each entry stores: hash (0 = empty), plies, and 5 output probabilities.
-    // Linear probing with a max probe distance. Much faster than std::unordered_map
-    // due to no pointer chasing and better cache locality.
-    struct CacheEntry {
-        std::size_t hash;  // 0 = empty slot
-        int plies;
-        Board board;       // verified on lookup to detect hash collisions
-        std::array<float, NUM_OUTPUTS> probs;
-    };
-
-    struct PosCache {
-        static constexpr std::size_t CAPACITY = 256 * 1024;  // must be power of 2
-        static constexpr std::size_t MASK = CAPACITY - 1;
-        static constexpr int MAX_PROBE = 8;
-
-        std::vector<CacheEntry> entries;
-        std::size_t count = 0;
-        // Per-cache counters (for debugging single-threaded only)
-        mutable std::size_t hits = 0;
-        mutable std::size_t misses = 0;
-        // Global atomic counters (aggregated across all threads)
-        alignas(kCacheLineSize) static std::atomic<std::size_t> global_hits;
-        alignas(kCacheLineSize) static std::atomic<std::size_t> global_misses;
-
-        // The table (CAPACITY entries of 136 bytes, ~36 MB) is allocated on
-        // the first insert, not with the thread: only the legacy recursion
-        // (hybrid evaluator, full-depth opponent) inserts, while every
-        // thread that runs clear_cache() -- each rollout worker, each
-        // analyzer call -- used to allocate and zero it.
-        PosCache() = default;
-
-        // Zeroes the table only when something was inserted since the last
-        // clear: count == 0 means every slot is still empty.
-        void clear() {
-            if (count != 0)
-                std::memset(entries.data(), 0, CAPACITY * sizeof(CacheEntry));
-            count = 0;
-            hits = 0;
-            misses = 0;
-        }
-
-        // Returns pointer to cached probs, or nullptr if not found.
-        // The board parameter is verified against the cached entry's board to
-        // protect against hash collisions (different positions with same hash).
-        const std::array<float, NUM_OUTPUTS>* lookup(std::size_t h, int plies,
-                                                      const Board& board) const {
-            if (entries.empty()) {   // nothing inserted on this thread yet
-                global_misses.fetch_add(1, std::memory_order_relaxed);
-                return nullptr;
-            }
-            // Ensure hash is never 0 (our empty marker)
-            std::size_t key = h | 1;
-            std::size_t idx = key & MASK;
-            for (int probe = 0; probe < MAX_PROBE; ++probe) {
-                const auto& e = entries[idx];
-                if (e.hash == 0) {
-                    global_misses.fetch_add(1, std::memory_order_relaxed);
-                    return nullptr;
-                }
-                if (e.hash == key && e.plies == plies && e.board == board) {
-                    global_hits.fetch_add(1, std::memory_order_relaxed);
-                    return &e.probs;
-                }
-                idx = (idx + 1) & MASK;
-            }
-            global_misses.fetch_add(1, std::memory_order_relaxed);
-            return nullptr;  // max probe exceeded
-        }
-
-        void insert(std::size_t h, int plies, const Board& board,
-                    const std::array<float, NUM_OUTPUTS>& probs) {
-            if (entries.empty()) entries.resize(CAPACITY);   // value-initialised: all empty
-            // Clear if too full (>75% load factor)
-            if (count >= (CAPACITY * 3) / 4) {
-                clear();
-            }
-            std::size_t key = h | 1;
-            std::size_t idx = key & MASK;
-            for (int probe = 0; probe < MAX_PROBE; ++probe) {
-                auto& e = entries[idx];
-                if (e.hash == 0) {
-                    e.hash = key;
-                    e.plies = plies;
-                    e.board = board;
-                    e.probs = probs;
-                    ++count;
-                    return;
-                }
-                if (e.hash == key && e.plies == plies && e.board == board) {
-                    e.probs = probs;  // update existing (same logical position)
-                    return;
-                }
-                idx = (idx + 1) & MASK;
-            }
-            // Max probe exceeded — don't insert (rare at <75% load)
-        }
-
-        std::size_t size() const { return count; }
-    };
-
-public:
-    // Access thread-local cache (function-local thread_local).
-    static PosCache& get_cache();
-private:
-
-    static std::size_t hash_board(const Board& b);
-    std::size_t cache_key_for(const Board& b, int plies, PrefilterParams prefilter) const;
 
     // Helper: filter + re-score candidates. Used by both best_move_index overloads.
     int best_move_index_impl(const std::vector<Board>& candidates,

@@ -83,12 +83,11 @@ def test_nested_wrappers_over_the_same_database():
     assert _tree(bgbot_cpp.BearoffStrategy(wrapped, db), None) == ref
 
 
-def test_legacy_multiply_cache_tells_the_database_apart():
-    # Two full-depth (legacy recursion) N-ply strategies around ONE base,
-    # one with the database attached: their cache keys used to coincide.
-    # The player is home, one opponent checker still outside: the cached
-    # nodes are not bearoff positions, the leaves after the opponent brings
-    # that checker home are.
+def test_multiply_cache_tells_the_database_apart():
+    # Two N-ply strategies around ONE base, one with the database attached:
+    # their cache keys must not coincide. The player is home, one opponent
+    # checker still outside: the root nodes are not bearoff positions, the
+    # leaves after the opponent brings that checker home are.
     db = _db()
     pre = [0] * 26
     pre[6], pre[5], pre[4], pre[3] = 4, 4, 3, 3
@@ -96,8 +95,8 @@ def test_legacy_multiply_cache_tells_the_database_apart():
     post = [list(c) for c in bgbot_cpp.possible_moves(pre, 5, 2)]
 
     def strategies(base):
-        plain = bgbot_cpp.create_multipy_from_base(base, n_plies=2, full_depth_opponent=True)
-        with_db = bgbot_cpp.create_multipy_from_base(base, n_plies=2, full_depth_opponent=True)
+        plain = bgbot_cpp.create_multipy_from_base(base, n_plies=2)
+        with_db = bgbot_cpp.create_multipy_from_base(base, n_plies=2)
         bgbot_cpp.multipy_set_bearoff_db(with_db, db)
         return plain, with_db
 

@@ -45,9 +45,9 @@ Do NOT call low-level `bgbot_cpp` functions directly (e.g.
 specific model type or need parameters not exposed by the public API.
 
 The library provides both **Python** and **C++** interfaces across seven categories
-of functionality, plus a minimal [C-ABI facade](#native-c-abi-neongammon_ch) in source builds.
-All Python functions default to the production model (`stage11r`); pass
-`weights=WeightConfig.from_model("stage9")` to use the other bundled model.
+of functionality.
+All Python functions default to the production model (`stage11r`, Stage 11 R2);
+pass an explicit `WeightConfig` to override the bundled weights or routing.
 
 ### Board, score and cube inputs
 
@@ -81,13 +81,13 @@ result = analyzer.checker_play(STARTING_BOARD, 3, 1, cube_value=1, cube_owner="c
                                 away1=5, away2=3, is_crawford=False)
 ```
 
-**C++** — Compose `possible_boards()` + `GamePlanStrategy::evaluate_probs()` + sort:
+**C++** — Compose `possible_boards()` + `RoutedStrategy::evaluate_probs()` + sort:
 ```cpp
 #include "bgbot/moves.h"
-#include "bgbot/strategy.h"
+#include "bgbot/neural_net.h"
 std::vector<Board> candidates;
 possible_boards(board, die1, die2, candidates);
-GamePlanStrategy strat(pr_w, rc_w, at_w, pm_w, an_w, ...);
+RoutedStrategy strat(weight_paths, hidden_sizes, stage11r_routing());
 for (auto& c : candidates) {
     auto probs = strat.evaluate_probs(c, board);
     double eq = NeuralNetwork::compute_equity(probs);
@@ -126,9 +126,9 @@ for r in results:
     print(f"CL={r.cubeless_equity:+.3f}  CF={r.cubeful_equity:+.3f}")
 ```
 
-**C++** — `GamePlanStrategy::evaluate_probs()` + `cl2cf_money()`:
+**C++** — `RoutedStrategy::evaluate_probs()` + `cl2cf_money()`:
 ```cpp
-GamePlanStrategy strat(...);
+RoutedStrategy strat(weight_paths, hidden_sizes, stage11r_routing());
 bool race = is_race(board);
 auto probs = strat.evaluate_probs(board, race);
 float cl_eq = NeuralNetwork::compute_equity(probs);
@@ -333,7 +333,7 @@ bearoff positions, so batch and analyzer agree there too. The batch functions ta
 `bearoff_db=` when they are given `weights` rather than `models`.
 ```python
 from neongammon import BatchModels, batch_checker_play, batch_evaluate
-models = BatchModels()          # or BatchModels(WeightConfig.from_model("stage9"))
+models = BatchModels()          # or BatchModels(WeightConfig.from_model("stage11r"))
 for chunk in chunks:
     batch_checker_play(chunk, eval_level="2ply", models=models)
     batch_evaluate(chunk, eval_level="1ply", models=models)
@@ -531,21 +531,18 @@ present) return `None` — the caller decides how to record "no luck computed".
 
 ### Model Selection
 
-Wheels and source distributions include weights for the production model (`stage11r`,
-Stage 11 R2) and `stage9`. The shared package manifest lists 24 distinct weight files.
-`stage11r` uses 21 of them; `stage9` also uses its original pure-race network and its
-two backgame networks. Top-level helpers `PRODUCTION_MODEL`, `MODELS`, `default_weights()`,
-`WeightConfig`, and `WeightConfigPair` expose the registry without loading the native
-extension. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
-
-The other registered models (`stage3` through `stage8`, including `stage5small`,
-`stage10`, and `stage11` [S11R1]) require weights from the Git checkout.
+Wheels and source distributions bundle the weights for the production model
+(`stage11r`, Stage 11 R2). The shared package manifest lists 21 distinct weight
+files (24 routed slots with shared contact-pair weights) plus the one-sided
+bearoff database. Top-level helpers `PRODUCTION_MODEL`, `MODELS`,
+`default_weights()`, and `WeightConfig` expose the registry without loading the
+native extension. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
 
 ```python
 from neongammon import BgBotAnalyzer, batch_evaluate, batch_post_move_evaluate
 from neongammon.weights import WeightConfig
 
-weights = WeightConfig.from_model("stage9")
+weights = WeightConfig.from_model("stage11r")
 
 # Single-position
 analyzer = BgBotAnalyzer(weights=weights, eval_level="2ply")
@@ -557,14 +554,14 @@ results = batch_evaluate(positions, eval_level="1ply", weights=weights)
 results = batch_post_move_evaluate(positions, eval_level="1ply", weights=weights)
 ```
 
-Backgame-aware models can supply a `routing` table on `WeightConfigPair`.
+Models can supply a `routing` table on `WeightConfig`.
 The table assigns network slots to contact pairs and optional specialist
 routes. The search checks snake, containment, massive backgames, backgame
 category, early containment, and the side-specific backgame gate in that
 order before choosing the normal contact-pair slot. Slot zero uses the
 pure-race encoder. The other slots use the extended-contact encoder. A
 specialist can pin contact evaluation below the root via `root_pins`.
-The Stage 9–11 registry entries provide concrete examples in
+The `stage11r` registry entry provides a concrete example in
 [`weights.py`](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/weights.py).
 
 ### Return Types
@@ -628,45 +625,6 @@ transcript export (importable without `bgbot_cpp`):
   CR/LF characters and replace double quotes so it cannot break quoted header fields.
 
 
-## Native C-ABI (`neongammon_c.h`)
-
-Source builds expose a minimal versioned C-ABI facade in `bgbot_lib` declared by
-[`cpp/include/bgbot/neongammon_c.h`](https://github.com/HendrikReh/neongammon/blob/main/cpp/include/bgbot/neongammon_c.h)
-(implemented in `cpp/src/neongammon_c.cpp`) for direct C/Rust FFI:
-
-| Symbol | Kind | Purpose |
-|---|---|---|
-| `NEONGAMMON_C_ABI_VERSION` | macro (`1u`) | Compile-time C-ABI version constant |
-| `ng_status_t` | enum | `NG_OK` (0), `NG_ERR_NULL_ARG` (1), `NG_ERR_INVALID_ARG` (2), `NG_ERR_IO` (3), `NG_ERR_INTERNAL` (4) |
-| `ng_cube_owner_t` | enum | `NG_CUBE_CENTERED` (0), `NG_CUBE_PLAYER` (1), `NG_CUBE_OPPONENT` (2) |
-| `ng_engine_t` | opaque struct | Owned engine handle |
-| `ng_cube_info_t` | struct | `cube_value`, `owner`, `away1`, `away2`, `is_crawford`, `jacoby`, `beaver`, `max_cube_value`, `contact_x`, `contact_x_pip_slope` |
-| `ng_eval_result_t` | struct | `probs[5]`, `cubeless_equity`, `cubeful_equity` |
-| `ng_cube_decision_t` | struct | `equity_nd`, `equity_dt`, `equity_dt_unbeavered`, `equity_dp`, `optimal_equity`, `should_double`, `should_take`, `is_beaver` |
-| `neongammon_abi_version()` | function | Returns `NEONGAMMON_C_ABI_VERSION` at runtime |
-| `ng_status_string(status)` | function | Static NUL-terminated status description |
-| `ng_engine_create_pubeval(&out)` | function | Create a lightweight PubEval engine handle (no weight files) |
-| `ng_engine_create_nn(path, n_hidden, n_inputs, &out)` | function | Create a single-NN engine handle from a weights file (`n_hidden > 0`, `n_inputs > 0`) |
-| `ng_engine_destroy(engine)` | function | Destroy an engine handle (safe on `NULL`) |
-| `ng_eval_position(engine, board, cube, plies, &out)` | function | Evaluate a pre-roll 26-int board at `plies >= 1` |
-| `ng_cube_decision(engine, board, cube, plies, &out)` | function | Compute a cube decision for a pre-roll 26-int board at `plies >= 1` |
-
-**Input validation:** Any null required pointer returns `NG_ERR_NULL_ARG`. Invalid
-arguments return `NG_ERR_INVALID_ARG`, including:
-- **Board:** `board[0] < 0` or `board[25] < 0` (negative bar counts), more than 15
-  checkers for either side, or an all-zero board (0 checkers for both sides).
-- **Cube & match context:** `cube_value` not a power of 2 in `[1, 32768]`; `owner`
-  outside `0..2`; `away1`/`away2` neither both `0` (money) nor both in `1..25` (match);
-  `max_cube_value < 0`, or when `> 0`, not a power of 2 or `< cube_value`; `is_crawford != 0`
-  unless match play (`away1 > 0 && away2 > 0`), at least one side is 1-away
-  (`away1 == 1 || away2 == 1`), `cube_value == 1`, and `owner == NG_CUBE_CENTERED`;
-  non-finite (`NaN`/`±Inf`) `contact_x` or `contact_x_pip_slope`.
-- **Search depth / model args:** `plies < 1`; `n_hidden <= 0` or `n_inputs <= 0`.
-
-In match play, `jacoby` and `beaver` are automatically disabled regardless of the
-flags passed in `ng_cube_info_t`.
-
-
 ## Rollout Python Examples
 
 For a fixed truncated search, choose `truncated1`, `truncated2` or `truncated3`. Each preset supplies its own trial count, checker depths and cube policy. To set the number of trials or truncation depth yourself, choose `eval_level="rollout"`. The full rollout defaults to 1,296 trials. [Preset settings](engine.md#rollouts) · [Settings used for XG comparisons](rollout.md#xg-roller-equivalences)
@@ -691,30 +649,29 @@ print(cube.optimal_action, cube.equity_nd, cube.equity_nd_se)
 ### Low-Level `bgbot_cpp` Rollout API (`TrialEvalConfig` & Progress Callback)
 
 > Prefer `BgBotAnalyzer(eval_level="rollout", checker=..., cube=..., target_se=...)`
-> for model-independent rollouts (including the 24-NN `stage11r` production model).
-> The low-level `bgbot_cpp.cube_decision_rollout` and `create_rollout_5nn` helpers
-> below accept a 5-NN `WeightConfig` (10 unpacked args) — use `WeightConfig.from_model("stage5")` from the Git checkout,
-> not `WeightConfig.default()` (which returns a 24-NN `WeightConfigPair`).
+> for model-independent rollouts using the 24-NN `stage11r` production model.
+> For direct native access, build a reusable `RolloutStrategy` around a loaded
+> base strategy with `bgbot_cpp.create_rollout_from_base()`.
 
 ```python
 import bgbot_cpp
-from neongammon.weights import WeightConfig
+from neongammon import BatchModels
 
-w = WeightConfig.from_model("stage5")
+models = BatchModels()
 
 # Full rollout, 3-ply for both checker and cube, no ply reductions
 # IMPORTANT: C++ defaults ultra_late_threshold=2 (drops to 1-ply at move 2+);
 # pass ultra_late_threshold=9999 for accurate full rollouts (BgBotAnalyzer defaults to 9999).
-result = bgbot_cpp.cube_decision_rollout(
-    board,
-    *w.weight_args[:5],   # 5 weight paths
-    **dict(zip(['n_hidden_purerace','n_hidden_racing','n_hidden_attacking',
-                'n_hidden_priming','n_hidden_anchoring'], w.hidden_sizes)),
+rollout = bgbot_cpp.create_rollout_from_base(
+    models._raw_base if models._raw_base is not None else models.base(),
     n_trials=1296, truncation_depth=0, decision_ply=1,
     n_threads=16, enable_vr=True,
     checker=bgbot_cpp.TrialEvalConfig(ply=3),
     cube=bgbot_cpp.TrialEvalConfig(ply=3),
     ultra_late_threshold=9999,
+)
+result = rollout.cube_decision(
+    checkers=board, cube_value=1, owner=bgbot_cpp.CubeOwner.CENTERED,
     progress=lambda done, total: print(f"{done}/{total}"),
 )
 # result: dict with equity_nd, equity_nd_se, equity_dt, equity_dt_se,
@@ -722,30 +679,17 @@ result = bgbot_cpp.cube_decision_rollout(
 #   cubeless_equity, cubeless_se, probs, prob_std_errors, ...
 
 # Full rollout, 3-ply checker, 1T cube (XG Roller-style cube decisions)
-result = bgbot_cpp.cube_decision_rollout(
-    board, *w.weight_args[:5],
-    **dict(zip(['n_hidden_purerace','n_hidden_racing','n_hidden_attacking',
-                'n_hidden_priming','n_hidden_anchoring'], w.hidden_sizes)),
+rollout_1t_cube = bgbot_cpp.create_rollout_from_base(
+    models.base(),
     n_trials=1296, truncation_depth=0, decision_ply=1,
     n_threads=16, enable_vr=True,
     checker=bgbot_cpp.TrialEvalConfig(ply=3),
     cube=bgbot_cpp.TrialEvalConfig(rollout_trials=42, rollout_depth=5, rollout_ply=1),
     ultra_late_threshold=9999,
 )
-
-# Strategy object approach (reusable across positions)
-rollout = bgbot_cpp.create_rollout_5nn(
-    *w.weight_args[:5],
-    **dict(zip(['n_hidden_purerace','n_hidden_racing','n_hidden_attacking',
-                'n_hidden_priming','n_hidden_anchoring'], w.hidden_sizes)),
-    n_trials=1296, truncation_depth=0, decision_ply=1,
-    n_threads=16, enable_vr=True,
-    checker=bgbot_cpp.TrialEvalConfig(ply=3),
-    cube=bgbot_cpp.TrialEvalConfig(ply=3),
-    ultra_late_threshold=9999,
+result = rollout_1t_cube.cube_decision(
+    checkers=board, cube_value=1, owner=bgbot_cpp.CubeOwner.CENTERED,
 )
-result = rollout.cube_decision(checkers=board, cube_value=1,
-    owner=bgbot_cpp.CubeOwner.CENTERED)
 ```
 
 **`ultra_late_threshold` guidance:**
@@ -754,8 +698,8 @@ result = rollout.cube_decision(checkers=board, cube_value=1,
 
 **Adaptive stopping (`target_se` / `max_batches`):** `BgBotAnalyzer(eval_level="rollout", target_se=0.01, max_batches=50)` runs batches until standard error reaches `target_se` (or `max_batches` is hit); `target_se=0.0` (default) runs a fixed `n_trials`.
 
-**Progress callback & cancellation**: Both `cube_decision_rollout()` and `rollout.cube_decision()`
-accept `progress=callable` — called with `(completed, total)` periodically during
+**Progress callback & cancellation**: `rollout.cube_decision()` accepts
+`progress=callable` — called with `(completed, total)` periodically during
 execution. Useful for progress bars in UI. The callback is called from worker threads
 with the GIL automatically acquired. Aborting a rollout via `cancel_flag` raises
 `RolloutCancelled` (importable from `neongammon`).

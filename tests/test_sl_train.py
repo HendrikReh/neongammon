@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 
 from neongammon import sl_train
-from neongammon.weights import WeightConfigPair
+from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
-WEIGHTS = WeightConfigPair.from_model('stage9').weight_paths['race_race']
+WEIGHTS = WeightConfig.from_model(PRODUCTION_MODEL).weight_paths['race_race']
 
 
 @pytest.fixture
@@ -117,18 +117,14 @@ def test_backend_reports_a_trainer():
 
 
 @pytest.mark.mlx
-@pytest.mark.parametrize("use_scenario_set", [False, True])
-def test_mlx_benchmarks_in_memory_and_keeps_file_scoring_parity(monkeypatch, use_scenario_set, require_mlx):
+def test_mlx_benchmarks_in_memory_and_keeps_file_scoring_parity(monkeypatch, require_mlx):
     from neongammon.board import STARTING_BOARD, possible_moves
 
     board = STARTING_BOARD
     endpoints = possible_moves(board, 3, 1)
     errors = [0.01 * idx for idx in range(len(endpoints))]
-    if use_scenario_set:
-        scenarios = bgbot_cpp.ScenarioSet()
-        scenarios.add(board, 3, 1, endpoints, errors)
-    else:
-        scenarios = [bgbot_cpp.make_scenario(board, 3, 1, endpoints, errors)]
+    scenarios = bgbot_cpp.ScenarioSet()
+    scenarios.add(board, 3, 1, endpoints, errors)
 
     def reject_weight_file(*args, **kwargs):
         pytest.fail("benchmarking wrote an intermediate weight file")

@@ -46,7 +46,7 @@ def test_wheel_declares_optional_training_and_dev_extras():
 
 def test_wheel_bundles_exact_weights_for_supported_models():
     required = set()
-    for model in (ng.PRODUCTION_MODEL, "stage9"):
+    for model in (ng.PRODUCTION_MODEL,):
         weights = ng.WeightConfig.from_model(model)
         weights.validate(verify_hashes=True)
         required.update(Path(path).resolve() for path in weights.weight_paths_list)
@@ -61,7 +61,7 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         for entry in dist.files if model_dir in entry.parents
     }
     assert bundled == required
-    assert len(bundled) == 24
+    assert len(bundled) == 21
     for weight_path in sorted(bundled):
         assert weight_path.name in BUNDLED_ASSET_SHA256
         verify_file_sha256(weight_path)
@@ -69,5 +69,5 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         nh, ni = w_h.shape
         net = bgbot_cpp.NeuralNetwork(int(nh), int(ni))
         assert net.load_weights(str(weight_path)), f"Failed to load NN weights: {weight_path}"
-    assert set(available_models()) == {ng.PRODUCTION_MODEL, "stage9"}
-    assert set(ng.runtime_info()["available_models"]) == {ng.PRODUCTION_MODEL, "stage9"}
+    assert set(available_models()) == {ng.PRODUCTION_MODEL}
+    assert set(ng.runtime_info()["available_models"]) == {ng.PRODUCTION_MODEL}

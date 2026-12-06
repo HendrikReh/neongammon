@@ -20,7 +20,7 @@ from neongammon import (
 from neongammon.weights import WeightConfig, available_models, bearoff_db_path
 
 FACTORIES = ("create_strategy", "create_multipy", "create_multipy_from_base",
-             "create_multipy_5nn", "GamePlanStrategy", "BearoffDB")
+             "RoutedStrategy", "BearoffDB")
 SNAKE = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2, 3, 3, 2, 2, 1, -7, -7, 0]
 BEAROFF = [0, 3, 3, 2, 3, 2, 2] + [0] * 12 + [-2, -3, -2, -3, -2, -2] + [0]
 CONTACT = [0, 0, 0, 0, 2, 2, 4, -2, 2, 0, 2, 0, -2, 3, -1, 0, -1, -2, 0, -2, -3, -2, 0, 0, 0, 0]

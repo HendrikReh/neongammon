@@ -99,7 +99,7 @@ def gpu_available() -> bool:
 
 _WEIGHT_MAGIC = b"NGWT"
 _WEIGHT_SCHEMA = 1
-_ENCODERS = {196: 1, 244: 2, 214: 3}
+_ENCODERS = {196: 1, 244: 2}
 
 
 def read_weights(path: str):

@@ -93,10 +93,8 @@ def _normalize_routing(routing: dict | None) -> dict | None:
 
 
 def _build_strategy(bgbot_cpp, w):
-    from neongammon.weights import WeightConfigPair
-
     args = (w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
-    if isinstance(w, WeightConfigPair) and w.routing is not None:
+    if w.routing is not None:
         routing = bgbot_cpp.RoutingManifest()
         for name, value in w.routing.items():
             setattr(routing, name, value)
@@ -190,7 +188,7 @@ if modal is not None:
 
     @app.cls(cpu=8.0, memory=4096, timeout=3 * 3600, retries=1, max_containers=50)
     class Roller:
-        model: str = modal.parameter(default="stage9")
+        model: str = modal.parameter(default="stage11r")
         n_trials: int = modal.parameter(default=1296)
         checker_ply: int = modal.parameter(default=3)
         truncation_depth: int = modal.parameter(default=0)
@@ -403,7 +401,7 @@ def main() -> None:
     ap.add_argument("positions", type=Path, help="position file (26 ints per line)")
     ap.add_argument("--out", type=Path, default=None,
                     help="rollout file to append to (default: <name>-rollout next to the input)")
-    ap.add_argument("--model", default="stage9", help="model that plays the trials (default stage9)")
+    ap.add_argument("--model", default="stage11r", help="model that plays the trials (default stage11r)")
     ap.add_argument("--n-trials", type=int, default=1296)
     ap.add_argument("--checker-ply", type=int, default=3)
     ap.add_argument("--truncation-depth", type=int, default=0, help="0 = play to the end")

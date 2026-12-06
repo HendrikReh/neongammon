@@ -134,7 +134,7 @@ def test_provenance_ignores_untracked_cpp_files(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(mod, "_PROJECT_ROOT", tmp_path)
 
-    cfg = dict(model="stage11", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
+    cfg = dict(model="stage11r", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
     before = mod._provenance(cfg, threads=1, local=False)
 
     untracked = cpp / "_tmp_untracked_provenance_probe.txt"
@@ -148,11 +148,11 @@ def test_provenance_ignores_untracked_cpp_files(tmp_path, monkeypatch):
 def test_provenance_and_strategy_builder_honor_routing(monkeypatch):
     import bgbot_cpp
     from neongammon import STARTING_BOARD
-    from neongammon.weights import WeightConfig, WeightConfigPair
+    from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
     mod = _load_modal_rollout_module()
-    cfg = dict(model="stage11", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
-    base_weights = WeightConfigPair.from_model("stage11")
+    cfg = dict(model=PRODUCTION_MODEL, n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
+    base_weights = WeightConfig.from_model(PRODUCTION_MODEL)
     alt_weights = replace(
         base_weights,
         routing={

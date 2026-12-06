@@ -27,12 +27,12 @@ ContactCubeLife AnalyzerSession::contact_life(int plies, const MatchInfo& match)
 // before 1-ply scoring when a roll has more than 20.
 std::shared_ptr<MultiPlyStrategy> make_multipy(
     std::shared_ptr<Strategy> base, int n_plies,
-    int filter_max_moves, float filter_threshold, bool full_depth_opponent,
+    int filter_max_moves, float filter_threshold,
     bool parallel_evaluate, int parallel_threads)
 {
     MoveFilter filter{filter_max_moves, filter_threshold};
     auto strat = std::make_shared<MultiPlyStrategy>(
-        std::move(base), n_plies, filter, full_depth_opponent,
+        std::move(base), n_plies, filter,
         parallel_evaluate, parallel_threads);
     static auto pubeval = std::make_shared<PubEval>();
     strat->set_move_prefilter(pubeval);

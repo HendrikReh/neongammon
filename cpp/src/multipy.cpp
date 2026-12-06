@@ -21,19 +21,6 @@
 
 namespace bgbot {
 
-// ======================== Static Data ========================
-
-// 21 unique dice rolls: 6 doubles (weight 1) + 15 non-doubles (weight 2).
-// Total weight = 6*1 + 15*2 = 36.
-const std::array<MultiPlyStrategy::DiceRoll, 21> MultiPlyStrategy::ALL_ROLLS = {{
-    {1,1,1}, {2,2,1}, {3,3,1}, {4,4,1}, {5,5,1}, {6,6,1},
-    {1,2,2}, {1,3,2}, {1,4,2}, {1,5,2}, {1,6,2},
-    {2,3,2}, {2,4,2}, {2,5,2}, {2,6,2},
-    {3,4,2}, {3,5,2}, {3,6,2},
-    {4,5,2}, {4,6,2},
-    {5,6,2}
-}};
-
 namespace {
 
 class MultiPlyThreadPool {
@@ -270,12 +257,6 @@ void multipy_cooperative_for(int n_items, int n_workers, std::function<void(int)
     get_multipy_executor().cooperative_for(n_items, n_workers, std::move(fn));
 }
 
-// ======================== Static Members ========================
-
-alignas(kCacheLineSize) std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_hits{0};
-alignas(kCacheLineSize) std::atomic<std::size_t> MultiPlyStrategy::PosCache::global_misses{0};
-std::atomic<std::uint64_t> MultiPlyStrategy::next_cache_salt_{1};
-
 // ======================== Shared Cache ========================
 
 static thread_local SharedPosCache* tl_shared_cache = nullptr;
@@ -288,89 +269,42 @@ SharedPosCache* MultiPlyStrategy::get_shared_cache() {
     return tl_shared_cache;
 }
 
-// ======================== Helpers ========================
-
-MultiPlyStrategy::PosCache& MultiPlyStrategy::get_cache() {
-    thread_local PosCache cache;
-    return cache;
-}
-
-std::size_t MultiPlyStrategy::hash_board(const Board& b) {
-    std::size_t h = 0;
-    for (int i = 0; i < 26; ++i) {
-        h ^= std::hash<int>()(b[i]) + 0x9e3779b9 + (h << 6) + (h >> 2);
-    }
-    return h;
-}
-
 // ======================== Constructor ========================
 
 MultiPlyStrategy::MultiPlyStrategy(std::shared_ptr<Strategy> base_strategy,
                                    int n_plies,
                                    MoveFilter filter,
-                                   bool full_depth_opponent,
                                    bool parallel_evaluate,
                                    int parallel_threads)
     : raw_base_(std::move(base_strategy))
     , base_(raw_base_)
     , n_plies_(std::max(1, n_plies))
     , move_filter_(filter)
-    , full_depth_opponent_(full_depth_opponent)
     , parallel_evaluate_(parallel_evaluate)
     , parallel_threads_(parallel_threads)
-    , cache_salt_(base_ ? static_cast<std::uint64_t>(base_->eval_identity()) : 0)
 {
     if (move_filter_.max_moves < 1) move_filter_.max_moves = 1;
     if (move_filter_.threshold < 0.0f) move_filter_.threshold = 0.0f;
     filter_chain_ = build_filter_chain(move_filter_, n_plies_);
 }
-
-MultiPlyStrategy::MultiPlyStrategy(std::shared_ptr<Strategy> base_strategy,
-                                   std::shared_ptr<Strategy> filter_strategy,
-                                   int n_plies,
-                                   MoveFilter filter,
-                                   bool full_depth_opponent,
-                                   bool parallel_evaluate,
-                                   int parallel_threads)
-    : raw_base_(std::move(base_strategy))
-    , base_(raw_base_)
-    , raw_filter_strat_(std::move(filter_strategy))
-    , filter_strat_(raw_filter_strat_)
-    , n_plies_(std::max(1, n_plies))
-    , move_filter_(filter)
-    , full_depth_opponent_(full_depth_opponent)
-    , parallel_evaluate_(parallel_evaluate)
-    , parallel_threads_(parallel_threads)
-    , cache_salt_(base_ ? static_cast<std::uint64_t>(base_->eval_identity()) : 0)
-{
-    if (move_filter_.max_moves < 1) move_filter_.max_moves = 1;
-    if (move_filter_.threshold < 0.0f) move_filter_.threshold = 0.0f;
-    filter_chain_ = build_filter_chain(move_filter_, n_plies_);
-}
-
-// ======================== Cache Management ========================
 
 // ======================== Bearoff DB ========================
 //
-// Setting the bearoff DB wraps raw_base_ (and raw_filter_strat_, when present)
-// in a BearoffStrategy so that any leaf evaluation through these strategies —
-// including the plies==2 fast path which calls
-// base_->batch_evaluate_candidates_best_prob directly and the 1-ply leaf in
-// evaluate_probs_nply_impl — short-circuits to the exact DB lookup whenever
-// the candidate position is in the bearoff range. Passing nullptr restores
-// the unwrapped raw strategies, and swapping DBs re-wraps from raw_base_.
+// Setting the bearoff DB wraps raw_base_ in a BearoffStrategy so that any leaf
+// evaluation through this strategy short-circuits to the exact DB lookup
+// whenever the candidate position is in the bearoff range. Passing nullptr
+// restores the unwrapped raw strategy, and swapping DBs re-wraps from
+// raw_base_.
 
 void MultiPlyStrategy::set_bearoff_db(const BearoffDB* db) {
     bearoff_db_ = db;
-    auto wrap_strategy = [db](const std::shared_ptr<Strategy>& raw) -> std::shared_ptr<Strategy> {
-        if (!raw || !db) return raw;
-        if (raw->bearoff_layer().db == db) return raw;
-        return std::make_shared<BearoffStrategy>(raw, db);
-    };
-    base_ = wrap_strategy(raw_base_);
-    filter_strat_ = wrap_strategy(raw_filter_strat_);
-    cache_salt_.store(base_ ? static_cast<std::uint64_t>(base_->eval_identity()) : 0,
-                      std::memory_order_relaxed);
+    if (!raw_base_ || !db) {
+        base_ = raw_base_;
+    } else if (raw_base_->bearoff_layer().db == db) {
+        base_ = raw_base_;
+    } else {
+        base_ = std::make_shared<BearoffStrategy>(raw_base_, db);
+    }
 }
 
 int MultiPlyStrategy::rollout_cubeless_move(
@@ -385,56 +319,13 @@ int MultiPlyStrategy::rollout_cubeless_move(
 }
 
 void MultiPlyStrategy::clear_cache() const {
-    get_cache().clear();
     // The cubeful evaluation engine's per-thread cache backs the delegated
-    // cubeless N-ply paths — clear it too so the documented "call
-    // clear_cache() between strategy comparisons" idiom keeps working.
+    // cubeless N-ply paths — clear it so the documented "call clear_cache()
+    // between strategy comparisons" idiom keeps working.
     // (Engine keys also carry a process-unique evaluator id, so this is
     // belt-and-braces for the calling thread; pool threads are protected
     // by the id alone.)
     clear_cubeful_eval_cache();
-    // Salt is derived from base strategy pointer — no need to bump.
-    // Clearing the cache (memset to 0) is sufficient to prevent stale lookups.
-    // Also reset global atomic counters
-    PosCache::global_hits.store(0, std::memory_order_relaxed);
-    PosCache::global_misses.store(0, std::memory_order_relaxed);
-}
-
-size_t MultiPlyStrategy::cache_size() const {
-    return get_cache().size();
-}
-
-size_t MultiPlyStrategy::cache_hits() const {
-    return PosCache::global_hits.load(std::memory_order_relaxed);
-}
-
-size_t MultiPlyStrategy::cache_misses() const {
-    return PosCache::global_misses.load(std::memory_order_relaxed);
-}
-
-std::size_t MultiPlyStrategy::cache_key_for(const Board& b, int plies, PrefilterParams prefilter) const {
-    std::size_t h = hash_board(b);
-    const std::uint64_t cache_salt = cache_salt_.load(std::memory_order_relaxed);
-    h ^= (static_cast<std::size_t>(cache_salt) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
-    h ^= (static_cast<std::size_t>(plies) + 0x9e3779b9 + (h << 6) + (h >> 2));
-    h ^= (full_depth_opponent_ ? 0x85ebca6bU : 0x27d4eb2fU);
-    // The legacy search prunes opponent replies before scoring them. Both
-    // the thread-local and shared worker caches use this key.
-    if (filter_strat_) {
-        h ^= filter_strat_->eval_identity() + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-    }
-    if (move_prefilter_) {
-        for (auto setting : {move_prefilter_->eval_identity(),
-                             static_cast<std::uint64_t>(prefilter.threshold),
-                             static_cast<std::uint64_t>(prefilter.keep)})
-            h ^= setting + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-    }
-    // The bearoff database short-circuits the search, so it is part of what
-    // an entry means (and set_bearoff_db can change it after construction).
-    if (bearoff_db_)
-        h ^= (static_cast<std::size_t>(bearoff_db_->identity()) * 0x9E3779B97F4A7C15ULL
-              + 0x2545F4914F6CDD1DULL + (h << 6) + (h >> 2));
-    return h;
 }
 
 int MultiPlyStrategy::parallel_thread_count(int plies) const {
@@ -481,297 +372,21 @@ int MultiPlyStrategy::parallel_thread_count(int plies) const {
 //   - We do NOT flip the board back — that would change the semantic meaning
 //
 // GAME PLAN CLASSIFICATION:
-//   - The hybrid recursion (evaluate_probs_nply_impl) selects the NN by the
-//     PRE-MOVE board — the `pre_move_board` parameter throughout.
-//   - The cubeful evaluation engine's candidate kernel (the non-hybrid path)
-//     classifies each candidate by its own board instead; on plan-boundary
-//     candidates the two conventions pick different NNs (the per-candidate
-//     convention scores better on the benchmark ER). `pre_move_board` still
-//     drives the 1-ply base case.
+//   - The cubeful evaluation engine's candidate kernel classifies each
+//     candidate by its own board; `pre_move_board` drives the 1-ply base case
+//     and root routing.
 
 std::array<float, NUM_OUTPUTS> MultiPlyStrategy::evaluate_probs_nply(
     const Board& board, const Board& pre_move_board, int plies) const
 {
-    if (!filter_strat_ && !full_depth_opponent_) {
-        // Standalone N-ply evaluation: conservative (no deep prune), like
-        // the standalone cubeful entry points. BMI rescoring below uses the
-        // deep prune (its band-level shifts were validated on the checker
-        // benchmark and the benchmark ER).
-        int n_threads = (parallel_evaluate_ && plies == n_plies_ && plies >= 2)
-            ? parallel_thread_count(plies) : 1;
-        return cubeless_tree_probs(board, pre_move_board, plies, n_threads,
-                                   /*deep_prefilter=*/false);
-    }
-    // Hybrid evaluator (separate filter strategy for opponent picks) and
-    // the full-depth-opponent reference mode: the engine has no hook for
-    // either, so keep the recursion.
-    return evaluate_probs_nply_impl(
-        board, pre_move_board, plies,
-        parallel_evaluate_ && plies == n_plies_ && plies > 2);
-}
-
-std::array<float, NUM_OUTPUTS> MultiPlyStrategy::evaluate_probs_nply_impl(
-    const Board& board, const Board& pre_move_board, int plies,
-    bool allow_parallel, PrefilterParams prefilter) const
-{
-    // Bearoff DB short-circuit at any depth: positions in the DB get exact
-    // cubeless probs without recursion. Mirrors the BearoffStrategy wrapping
-    // used in the cube_action path, but works whether or not base_ has been
-    // wrapped — the caller only sets the DB on the MultiPlyStrategy itself.
-    if (bearoff_db_ && bearoff_db_->is_bearoff(board)) {
-        auto probs = bearoff_db_->lookup_probs(board, /*post_move=*/true);
-        clamp_probs_to_board(probs, board);
-        return probs;
-    }
-
-    // Base case: 1-ply -> delegate to base strategy with proper pre-move context
-    if (plies <= 1) {
-        auto probs = base_->evaluate_probs(board, pre_move_board);
-        clamp_probs_to_board(probs, board);
-        return probs;
-    }
-
-    // Terminal position check
-    GameResult result = check_game_over(board);
-    if (result != GameResult::NOT_OVER) {
-        return terminal_probs(result);
-    }
-
-    // Cache lookup
-    std::size_t bh = cache_enabled_ ? cache_key_for(board, plies, prefilter) : 0;
-    auto& cache = get_cache();
-    if (cache_enabled_) {
-        const auto* cached = cache.lookup(bh, /*plies folded into key*/ 0, board);
-        if (cached) {
-            return *cached;
-        }
-    } else {
-        // Still count misses for profiling even when cache is disabled
-        PosCache::global_misses.fetch_add(1, std::memory_order_relaxed);
-    }
-
-    SharedPosCache::ReservationGuard shared_reservation;
-
-    // Check shared cross-thread cache (active during parallel rollouts)
-    if (cache_enabled_ && tl_shared_cache) {
-        auto shared_result = tl_shared_cache->lookup_or_reserve(bh, 0, board);
-        if (shared_result.probs) {
-            cache.insert(bh, 0, board, *shared_result.probs);  // promote to thread-local
-            return *shared_result.probs;
-        }
-        if (shared_result.reservation) {
-            shared_reservation = SharedPosCache::ReservationGuard(
-                tl_shared_cache, shared_result.reservation);
-        }
-    }
-
-    // Flip to opponent's perspective. The opponent is now "player 1" on this board.
-    // opp_board is the opponent's PRE-MOVE board (before they roll/move).
-    Board opp_board = flip(board);
-
-    // Accumulate weighted probabilities from the CURRENT PLAYER's perspective
-    // (the one who moved to `board`). After the opponent responds, we get the
-    // opponent's probs and invert them back to the current player's perspective.
-    std::array<double, NUM_OUTPUTS> sum_probs = {0, 0, 0, 0, 0};
-
-    auto evaluate_roll = [&](const DiceRoll& roll) -> std::array<float, NUM_OUTPUTS> {
-        thread_local std::vector<Board> opp_candidates;
-        thread_local std::vector<Board> filtered_candidates;
-        thread_local std::vector<double> opp_equities;
-
-        opp_candidates.clear();
-        if (opp_candidates.capacity() < 32) opp_candidates.reserve(32);
-
-        // Generate opponent's legal moves
-        possible_boards(opp_board, roll.d1, roll.d2, opp_candidates);
-
-        // Pre-filter with cheap evaluator (PubEval) if available, otherwise skip.
-        // Replaces old pip-based heuristic with same threshold.
-        if (move_prefilter_ && static_cast<int>(opp_candidates.size()) > prefilter.threshold) {
-            const int n_cand = static_cast<int>(opp_candidates.size());
-            thread_local std::vector<std::pair<double, int>> filter_scores;
-            filter_scores.clear();
-            filter_scores.reserve(n_cand);
-            bool opp_race = is_race(opp_board);
-            for (int ci = 0; ci < n_cand; ++ci) {
-                GameResult gr = check_game_over(opp_candidates[ci]);
-                double eq = (gr != GameResult::NOT_OVER)
-                    ? 1e30  // terminals always survive
-                    : move_prefilter_->evaluate(opp_candidates[ci], opp_race);
-                filter_scores.push_back({-eq, ci});
-            }
-            int keep = std::min(prefilter.keep, n_cand);
-            std::partial_sort(filter_scores.begin(), filter_scores.begin() + keep,
-                              filter_scores.end());
-            filtered_candidates.clear();
-            filtered_candidates.reserve(keep);
-            for (int k = 0; k < keep; ++k) {
-                filtered_candidates.push_back(opp_candidates[filter_scores[k].second]);
-            }
-            opp_candidates.swap(filtered_candidates);
-        }
-
-        // Find opponent's best move and get the current player's probabilities
-        std::array<float, NUM_OUTPUTS> p1_probs;
-
-        if (opp_candidates.size() == 1) {
-            // Only one legal move (or no moves — forced pass)
-            Board opp_best = opp_candidates[0];
-            GameResult opp_result = check_game_over(opp_best);
-            if (opp_result != GameResult::NOT_OVER) {
-                // Terminal from opponent's perspective -> invert for current player
-                p1_probs = invert_probs(terminal_probs(opp_result));
-            } else {
-                // Evaluate from opponent's perspective at (plies-1), invert for current player.
-                // opp_best is opponent's post-move board, opp_board is their pre-move board.
-                auto opp_probs = evaluate_probs_nply_impl(opp_best, opp_board, plies - 1, false, prefilter);
-                p1_probs = invert_probs(opp_probs);
-            }
-        } else if (full_depth_opponent_ && plies > 2) {
-            // Full-depth mode: opponent evaluates all candidates at (plies-1) depth.
-            // Opponent picks the move that maximizes THEIR equity (minimizes current player's).
-            // Snapshot thread_local opp_candidates before recursing: child calls
-            // on this thread overwrite opp_candidates, and parallel workers
-            // would otherwise race on the caller's thread_local vector.
-            const std::vector<Board> local_opp_candidates = opp_candidates;
-            const int n_opp = static_cast<int>(local_opp_candidates.size());
-            int full_depth_threads = std::max(1, parallel_thread_count(plies - 1));
-            std::vector<std::array<float, NUM_OUTPUTS>> opp_full_depth_probs(
-                n_opp);
-            std::vector<double> opp_full_depth_eq(n_opp);
-
-            auto eval_candidate = [&](int i) {
-                GameResult opp_result = check_game_over(local_opp_candidates[i]);
-                std::array<float, NUM_OUTPUTS> candidate_p1_probs;
-
-                if (opp_result != GameResult::NOT_OVER) {
-                    candidate_p1_probs = invert_probs(terminal_probs(opp_result));
-                } else {
-                    auto opp_probs = evaluate_probs_nply_impl(
-                        local_opp_candidates[i], opp_board, plies - 1, false, prefilter);
-                    candidate_p1_probs = invert_probs(opp_probs);
-                }
-                opp_full_depth_probs[i] = candidate_p1_probs;
-                opp_full_depth_eq[i] = compute_equity(candidate_p1_probs);
-            };
-
-            if (n_opp > 1 && full_depth_threads > 1) {
-                full_depth_threads = std::min(full_depth_threads, n_opp);
-                get_multipy_executor().parallel_for(
-                    n_opp, full_depth_threads, eval_candidate);
-            } else {
-                for (int i = 0; i < n_opp; ++i) {
-                    eval_candidate(i);
-                }
-            }
-
-            double worst_p1_eq = 1e30;
-            std::array<float, NUM_OUTPUTS> best_p1_probs_for_opp{};
-            for (int i = 0; i < n_opp; ++i) {
-                if (opp_full_depth_eq[i] < worst_p1_eq) {
-                    worst_p1_eq = opp_full_depth_eq[i];
-                    best_p1_probs_for_opp = opp_full_depth_probs[i];
-                }
-            }
-
-            p1_probs = best_p1_probs_for_opp;
-        } else {
-            // Fast mode (default): opponent picks best move at 1-ply (raw NN).
-            // In hybrid mode, filter_strat_ does the 1-ply scoring (fast model)
-            // while base_ is used for leaf evaluation (accurate model).
-            int best_opp_idx;
-            Strategy* filter_s = filter_strat_ ? filter_strat_.get() : base_.get();
-
-            // Optimization: when plies==2 and NOT in hybrid mode, the recursion
-            // would evaluate the best move at 1-ply (re-encoding + re-evaluating).
-            // Instead, use batch_evaluate_candidates_best_prob to get equity + probs
-            // in one pass. In hybrid mode, we can't reuse filter probs as leaf probs.
-            if (plies == 2 && !filter_strat_) {
-                std::array<float, NUM_OUTPUTS> best_probs{};
-                best_opp_idx = base_->batch_evaluate_candidates_best_prob(
-                    opp_candidates, opp_board, nullptr, &best_probs);
-                // At plies==2, evaluate_probs_nply(best, board, 1) would just
-                // return base_->evaluate_probs(best, board). We already have those
-                // probs from the batch evaluation. Use them directly.
-                // Clamp against the opponent's chosen post-move board so the
-                // sanity invariants are enforced before inversion.
-                if (best_opp_idx >= 0 && best_opp_idx < static_cast<int>(opp_candidates.size())) {
-                    clamp_probs_to_board(best_probs, opp_candidates[best_opp_idx]);
-                }
-                p1_probs = invert_probs(best_probs);
-            } else {
-                // Batch evaluation with filter strategy (or base_ if no filter)
-                opp_equities.resize(opp_candidates.size());
-                best_opp_idx = filter_s->batch_evaluate_candidates_equity(
-                    opp_candidates, opp_board, opp_equities.data());
-
-                Board opp_best = opp_candidates[best_opp_idx];
-                GameResult opp_result = check_game_over(opp_best);
-                if (opp_result != GameResult::NOT_OVER) {
-                    p1_probs = invert_probs(terminal_probs(opp_result));
-                } else {
-                    auto opp_probs = evaluate_probs_nply_impl(opp_best, opp_board, plies - 1, false, prefilter);
-                    p1_probs = invert_probs(opp_probs);
-                }
-            }
-        }
-
-        return p1_probs;
-    };
-
-    if (!allow_parallel) {
-        for (const auto& roll : ALL_ROLLS) {
-            auto p1_probs = evaluate_roll(roll);
-            for (int k = 0; k < NUM_OUTPUTS; ++k) {
-                sum_probs[k] += roll.weight * p1_probs[k];
-            }
-        }
-    } else {
-        std::array<std::array<float, NUM_OUTPUTS>, ALL_ROLLS.size()> roll_results{};
-        int n_threads = std::min(parallel_thread_count(plies),
-                                 static_cast<int>(roll_results.size()));
-
-        get_multipy_executor().parallel_for(
-            static_cast<int>(roll_results.size()), n_threads,
-            [&](int idx) {
-                roll_results[idx] = evaluate_roll(ALL_ROLLS[idx]);
-            });
-
-        for (int i = 0; i < static_cast<int>(roll_results.size()); ++i) {
-            for (int k = 0; k < NUM_OUTPUTS; ++k) {
-                sum_probs[k] += ALL_ROLLS[i].weight * roll_results[i][k];
-            }
-        }
-    }
-
-    // Average over 36 total weight
-    std::array<float, NUM_OUTPUTS> avg;
-    for (int k = 0; k < NUM_OUTPUTS; ++k) {
-        avg[k] = static_cast<float>(sum_probs[k] / 36.0);
-    }
-
-    // Sanity-clamp the averaged result against `board`. Each summand is
-    // already clamped (recursive calls clamp their returns, and the leaf
-    // path clamps too), but float accumulation can leak tiny non-zero
-    // values into impossible-outcome slots. This guarantees the returned
-    // probs satisfy the board-state invariants exactly.
-    clamp_probs_to_board(avg, board);
-
-    // Store in cache (auto-clears at 75% load)
-    if (cache_enabled_) {
-        cache.insert(bh, /*plies folded into key*/ 0, board, avg);
-    }
-
-    // Also insert into shared cross-thread cache if active
-    if (cache_enabled_ && tl_shared_cache) {
-        if (shared_reservation) {
-            shared_reservation.publish(avg);
-        } else {
-            tl_shared_cache->insert(bh, 0, board, avg);
-        }
-    }
-
-    return avg;
+    // Standalone N-ply evaluation: conservative (no deep prune), like
+    // the standalone cubeful entry points. BMI rescoring below uses the
+    // deep prune (its band-level shifts were validated on the checker
+    // benchmark and the benchmark ER).
+    int n_threads = (parallel_evaluate_ && plies == n_plies_ && plies >= 2)
+        ? parallel_thread_count(plies) : 1;
+    return cubeless_tree_probs(board, pre_move_board, plies, n_threads,
+                               /*deep_prefilter=*/false);
 }
 
 
@@ -836,18 +451,14 @@ int MultiPlyStrategy::best_move_index_impl(
         // Score survivors at this step's ply level
         if (step.ply == 1) {
             // Batch 1-ply evaluation via virtual dispatch
-            Strategy* filter_s = filter_strat_ ? filter_strat_.get() : base_.get();
-            filter_s->batch_evaluate_candidates_equity(
+            base_->batch_evaluate_candidates_equity(
                 candidates, pre_move_board, equities.data());
         } else {
             // N-ply evaluation for each survivor
             for (int idx : survivors) {
-                auto probs = (filter_strat_ || full_depth_opponent_)
-                    ? evaluate_probs_nply_impl(
-                          candidates[idx], pre_move_board, step.ply, false)
-                    : cubeless_tree_probs(
-                          candidates[idx], pre_move_board, step.ply, 1,
-                          /*deep_prefilter=*/true);
+                auto probs = cubeless_tree_probs(
+                    candidates[idx], pre_move_board, step.ply, 1,
+                    /*deep_prefilter=*/true);
                 equities[idx] = compute_equity(probs);
             }
         }
@@ -885,12 +496,9 @@ int MultiPlyStrategy::best_move_index_impl(
                 static_cast<int>(survivors.size()), n_threads,
                 [&](int local_i) {
                     int idx = survivors[local_i];
-                    auto probs = (filter_strat_ || full_depth_opponent_)
-                        ? evaluate_probs_nply_impl(
-                              candidates[idx], pre_move_board, n_plies_, false)
-                        : cubeless_tree_probs(
-                              candidates[idx], pre_move_board, n_plies_, 1,
-                              /*deep_prefilter=*/true);
+                    auto probs = cubeless_tree_probs(
+                        candidates[idx], pre_move_board, n_plies_, 1,
+                        /*deep_prefilter=*/true);
                     survivor_eq[local_i] = compute_equity(probs);
                 });
 
@@ -906,11 +514,8 @@ int MultiPlyStrategy::best_move_index_impl(
     }
 
     for (int idx : survivors) {
-        auto probs = (filter_strat_ || full_depth_opponent_)
-            ? evaluate_probs_nply_impl(candidates[idx], pre_move_board,
-                                       n_plies_, false)
-            : cubeless_tree_probs(candidates[idx], pre_move_board,
-                                  n_plies_, 1, /*deep_prefilter=*/true);
+        auto probs = cubeless_tree_probs(candidates[idx], pre_move_board,
+                                         n_plies_, 1, /*deep_prefilter=*/true);
         double eq = compute_equity(probs);
         if (eq > best_nply) {
             best_nply = eq;
@@ -979,13 +584,11 @@ void MultiPlyStrategy::best_move_index_cubeful_multi(
     // survivor set. Each cube's cubeful-1-ply best is guaranteed in the
     // set that reaches the N-ply rescore.
     //
-    Strategy* filter_s = filter_strat_ ? filter_strat_.get() : base_.get();
-
     // First filter step from the chain (always ply=1 in the current default
     // chains). Use its max_moves and threshold for the per-cube cubeful filter.
     const MoveFilterStep& first_step = filter_chain_[0];
     std::vector<int> survivors = filter_candidates_cubeful_1ply(
-        *filter_s, candidates, pre_move_board, cubes, n_cubes, cube_x,
+        *base_, candidates, pre_move_board, cubes, n_cubes, cube_x,
         first_step.max_moves, first_step.threshold);
 
     if (survivors.size() == 1) {
@@ -1197,13 +800,11 @@ int MultiPlyStrategy::best_move_index(const std::vector<Board>& candidates,
     // Bool overload fallback: use the same filter + rescore pattern as the
     // board overload, but with bool-context 1-ply scoring and post-move board
     // proxy for N-ply pre-move context.
-    // In hybrid mode, use filter strategy for 1-ply scoring.
-    Strategy* filter_s = filter_strat_ ? filter_strat_.get() : base_.get();
     std::vector<double> equities(n);
     std::vector<double> ranked_equities(n);
     double best_1ply = -1e30;
     for (int i = 0; i < n; ++i) {
-        equities[i] = filter_s->evaluate(candidates[i], pre_move_is_race);
+        equities[i] = base_->evaluate(candidates[i], pre_move_is_race);
         ranked_equities[i] = equities[i];
         if (ranked_equities[i] > best_1ply) best_1ply = ranked_equities[i];
     }

@@ -108,9 +108,9 @@ def score_level(rows: list[dict], level: str, threads: int,
                 model: str | None = None) -> dict:
     """Play every decision at ``level`` and total the equity errors."""
     from neongammon import BgBotAnalyzer
-    from neongammon.weights import WeightConfigPair
+    from neongammon.weights import WeightConfig
 
-    weights = WeightConfigPair.from_model(model) if model else None
+    weights = WeightConfig.from_model(model) if model else None
     analyzer = BgBotAnalyzer(weights=weights, eval_level=level, cubeful=True,
                              parallel_threads=threads)
 
@@ -219,7 +219,7 @@ def main() -> None:
                         help="Score only the first N reference decisions")
     parser.add_argument("--model", default=None,
                         help="Registry model to score (default: the production "
-                             "model). e.g. stage11")
+                             "model). e.g. stage11r")
     parser.add_argument("--threads", type=int, default=0,
                         help="Engine threads (0 = every CPU)")
     parser.add_argument("--json", type=Path, default=None,

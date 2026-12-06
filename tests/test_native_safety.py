@@ -95,7 +95,7 @@ def test_none_strategy_arguments_raise_value_error_not_segfault():
     with pytest.raises(ValueError, match="None"):
         bgbot_cpp.score_benchmarks_rollout(ss, None)
     with pytest.raises(ValueError, match="None"):
-        bgbot_cpp.play_games_multipy_vs_pubeval(None, 1)
+        bgbot_cpp.score_benchmarks_per_scenario(ss, None)
     with pytest.raises(ValueError, match="None"):
         bgbot_cpp.score_benchmark_pr_strategy([], None)
 
@@ -197,8 +197,6 @@ def test_raw_nply_bindings_reject_non_positive_plies(bad_plies):
             w.strategy_type, w.weight_paths_list, w.hidden_sizes_list,
             strategy=base,
         )
-    with pytest.raises(ValueError, match="n_plies"):
-        bgbot_cpp.cube_decision_nply(board, 1, owner, bad_plies)
 
 
 def test_cube_late_removed_from_rollout_apis():
@@ -218,7 +216,7 @@ def test_cube_late_removed_from_rollout_apis():
         )
 
 
-def test_td_train_releases_gil(tmp_path):
+def test_td_train_gameplan_pair_releases_gil(tmp_path):
     import threading
     import time
 
@@ -234,10 +232,10 @@ def test_td_train_releases_gil(tmp_path):
     t = threading.Thread(target=heartbeat)
     t.start()
     try:
-        res = bgbot_cpp.td_train(
+        res = bgbot_cpp.td_train_gameplan_pair(
             n_games=4,
             alpha=0.1,
-            n_hidden=8,
+            hidden_sizes=[8] * 17,
             eps=0.1,
             seed=42,
             benchmark_interval=100,
@@ -252,30 +250,6 @@ def test_td_train_releases_gil(tmp_path):
     assert ticks >= 1
 
 
-def test_supervised_train_validation_and_gil_safety():
-    empty_boards = np.zeros((0, 26), dtype=np.int32)
-    empty_targets = np.zeros((0, 5), dtype=np.float32)
-    boards = np.asarray([STARTING_BOARD, flip_board(STARTING_BOARD)], dtype=np.int32)
-    targets = np.asarray(
-        [[0.5, 0.1, 0.01, 0.1, 0.01], [0.5, 0.1, 0.01, 0.1, 0.01]], dtype=np.float32
-    )
-
-    with pytest.raises(ValueError, match="at least one position"):
-        bgbot_cpp.supervised_train(empty_boards, empty_targets, n_hidden=4, epochs=1)
-    with pytest.raises(ValueError, match="batch_size"):
-        bgbot_cpp.supervised_train(boards, targets, n_hidden=4, epochs=1, batch_size=0)
-    with pytest.raises(ValueError, match="print_interval"):
-        bgbot_cpp.supervised_train(boards, targets, n_hidden=4, epochs=1, print_interval=0)
-    with pytest.raises(ValueError, match="n_hidden"):
-        bgbot_cpp.supervised_train(boards, targets, n_hidden=0, epochs=1)
-
-    res = bgbot_cpp.supervised_train(
-        boards, targets, n_hidden=4, n_inputs=196, alpha=0.01, epochs=1, batch_size=2, print_interval=1
-    )
-    assert res["epochs"] == 1
-    assert res["total_seconds"] >= 0.0
-
-
 def test_pybind_input_validation_and_max_cube_cap():
     base = _load_base()
     owner = bgbot_cpp.CubeOwner.CENTERED
@@ -285,8 +259,8 @@ def test_pybind_input_validation_and_max_cube_cap():
     with pytest.raises(ValueError, match="n_inputs"):
         bgbot_cpp.NeuralNetwork(8, 0)
 
-    with pytest.raises(RuntimeError, match="Failed to load weights"):
-        bgbot_cpp.play_games_nn_vs_pubeval("/nonexistent/does_not_exist.weights", n_hidden=8, n_games=1)
+    with pytest.raises(RuntimeError, match="Failed to load"):
+        bgbot_cpp.NNStrategy("/nonexistent/does_not_exist.weights", n_hidden=8)
 
     with pytest.raises(ValueError, match="at least 3 elements"):
         bgbot_cpp.batch_evaluate_positions([(list(STARTING_BOARD), 1)], base)
@@ -432,20 +406,16 @@ def test_rollout_config_returns_copy_and_cannot_corrupt_cached_dice():
 
 
 def test_scenario_validation_rejects_mismatched_lengths_and_bad_dice():
-    """Issue #153: ScenarioSet.add and make_scenario validate dice and array sizes."""
+    """Issue #153: ScenarioSet.add validates dice and array sizes."""
     b = list(STARTING_BOARD)
     ss = bgbot_cpp.ScenarioSet()
 
     with pytest.raises(ValueError, match="ranked_boards"):
         ss.add(b, 3, 1, [b, b], [0.0])
-    with pytest.raises(ValueError, match="ranked_boards"):
-        bgbot_cpp.make_scenario(b, 3, 1, [b], [0.0, 0.1])
 
     for d1, d2 in ((0, 1), (1, 0), (7, 2), (2, 7), (-1, 3)):
         with pytest.raises(ValueError, match="dice"):
             ss.add(b, d1, d2, [b], [0.0])
-        with pytest.raises(ValueError, match="dice"):
-            bgbot_cpp.make_scenario(b, d1, d2, [b], [0.0])
 
 
 def test_score_benchmark_pr_rejects_non_positive_max_moves():
@@ -459,10 +429,10 @@ def test_score_benchmark_pr_rejects_non_positive_max_moves():
 
 def test_td_train_zero_benchmark_interval_does_not_divide_by_zero(tmp_path):
     """Issue #153: benchmark_interval=0 must not trigger % 0 UB."""
-    res = bgbot_cpp.td_train(
+    res = bgbot_cpp.td_train_gameplan_pair(
         n_games=1,
         alpha=0.1,
-        n_hidden=4,
+        hidden_sizes=[4] * 17,
         eps=0.1,
         seed=42,
         benchmark_interval=0,

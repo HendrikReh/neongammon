@@ -18,7 +18,7 @@ from statistics import quantiles
 import sys
 
 from neongammon import (
-    BgBotAnalyzer, Difficulty, DifficultyPolicy, WeightConfig,
+    BgBotAnalyzer, Difficulty, DifficultyPolicy, PRODUCTION_MODEL, WeightConfig,
     can_double_match, possible_moves, simulate_match,
 )
 from neongammon.difficulty import _PROFILES, _choice_weights, _cube_error_probability, _cube_gaps
@@ -45,7 +45,7 @@ def _context(turn):
 
 
 def _analyzer(level):
-    return BgBotAnalyzer(weights=WeightConfig.from_model("stage11"), eval_level=level,
+    return BgBotAnalyzer(weights=WeightConfig.from_model(PRODUCTION_MODEL), eval_level=level,
                          parallel_threads=1)
 
 
