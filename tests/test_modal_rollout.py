@@ -271,3 +271,59 @@ def test_remote_failures_exit_nonzero(tmp_path, monkeypatch):
         mod.main()
     assert exc.value.code == 1
     assert len(output.read_text().splitlines()) == 2
+
+
+def test_remote_intermediate_progress_reports_live_failures(tmp_path, monkeypatch, capsys):
+    """Issue #177: intermediate progress() lines must reflect live failures."""
+    mod = _load_modal_rollout_module()
+    positions = tmp_path / "positions"
+    boards = [
+        [0, 0, 1] + [0] * 21 + [-1, 0],
+        [0, 0, 0, 1] + [0] * 20 + [-1, 0],
+        [0, 0, 0, 0, 1] + [0] * 19 + [-1, 0],
+    ]
+    positions.write_text("".join(" ".join(map(str, b)) + "\n" for b in boards))
+    output = tmp_path / "rollout"
+
+    class FakeMethod:
+        def map(self, items, **_kwargs):
+            # First board fails before subsequent boards complete.
+            yield RuntimeError("first board failed")
+            for b in items[1:]:
+                yield {
+                    "board": list(b),
+                    "probs": [0.5, 0.0, 0.0, 0.0, 0.0],
+                    "equity": 0.0,
+                    "se": 0.01,
+                    "prob_se": [0.01] * 5,
+                    "secs": 0.05,
+                }
+
+    class FakeRoller:
+        def __init__(self, **_kwargs):
+            self.rollout = FakeMethod()
+            self.rollout_many = FakeMethod()
+
+        @classmethod
+        def with_options(cls, **_kwargs):
+            return cls
+
+    fake_modal = SimpleNamespace(enable_output=contextlib.nullcontext)
+    fake_app = SimpleNamespace(run=contextlib.nullcontext)
+
+    monkeypatch.setattr(mod, "modal", fake_modal)
+    monkeypatch.setattr(mod, "app", fake_app)
+    monkeypatch.setattr(mod, "Roller", FakeRoller)
+    monkeypatch.setattr(
+        sys, "argv",
+        [str(SCRIPT), str(positions), "--out", str(output),
+         "--chunk", "1", "--threads", "1", "--n-trials", "36", "--checker-ply", "1"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        mod.main()
+    assert exc.value.code == 1
+    progress_lines = [line for line in capsys.readouterr().out.splitlines() if "done," in line]
+    assert len(progress_lines) >= 2
+    # Every progress line emitted after the first failure must report "1 failed", never "0 failed".
+    assert all("1 failed" in line for line in progress_lines), progress_lines

@@ -7,9 +7,9 @@ board per line, 26 space-separated ints, the side that just moved positive
 (what the harvest scripts write, e.g. ``data/s11-bg-containment-data``).
 Output is the matching rollout file: the same 26 ints followed by the five
 cubeless rolled-out probabilities to 4 decimals (W, Gw, Bw, Gl, Bl, from the
-positive side's perspective) — the format ``run_s11_containment_sl.py`` and
-``run_s11_backgame_sl.py`` read. A ``.meta.jsonl`` sidecar keeps equity,
-standard errors and per-board seconds.
+positive side's perspective) — the training-label format ``neongammon.sl_train``
+reads. A ``.meta.jsonl`` sidecar keeps equity, standard errors and per-board
+seconds.
 
 Default rollout convention (the one the S11 piles were rolled out with):
 Stage 9 play, 1,296 trials, no truncation, 3-ply checker play throughout
@@ -355,6 +355,7 @@ def _consume_remote_stream(
     max_usd: float,
     usd_per_sec: float,
     get_counts,
+    on_failure=None,
 ) -> tuple[int, int, bool]:
     """Consume a Modal map() stream, recording results and counting failures.
 
@@ -369,6 +370,8 @@ def _consume_remote_stream(
     for item in stream:
         if isinstance(item, BaseException):
             failed_chunks += 1
+            if on_failure is not None:
+                on_failure(failed_chunks)
             if chunk_size > 1:
                 print(f"chunk failed (up to {chunk_size} board(s)): {item!r}", flush=True)
             else:
@@ -503,6 +506,10 @@ def main() -> None:
             else:
                 stream = roller.rollout.map(pending, order_outputs=False,
                                             return_exceptions=True)
+            def _on_failure(chunks_failed: int) -> None:
+                nonlocal n_fail
+                n_fail = min(chunks_failed * args.chunk, max(0, len(pending) - n_ok))
+
             n_fail, failed_chunks, _ = _consume_remote_stream(
                 stream,
                 len(pending),
@@ -512,6 +519,7 @@ def main() -> None:
                 max_usd=args.max_usd,
                 usd_per_sec=usd_per_sec,
                 get_counts=lambda: (n_ok, busy_secs),
+                on_failure=_on_failure,
             )
         print(progress(), flush=True)
         if n_fail > 0 or failed_chunks > 0:

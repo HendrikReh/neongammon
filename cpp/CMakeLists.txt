@@ -32,8 +32,9 @@ endif()
 if(BGBOT_TARGET_ARCH MATCHES "^(arm64|aarch64)$")
     set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops)
 else()
-    # Modal only (Linux x86-64).
-    set(BGBOT_OPT_FLAGS -O3 -ffast-math -funroll-loops -mavx2 -mfma)
+    # Modal only (Linux x86-64). Match arm64 by avoiding -ffast-math /
+    # -ffinite-math-only so NaN guards in neural_net_kernels.cpp stay intact.
+    set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops -mavx2 -mfma)
 endif()
 
 # Core library (CPU only)

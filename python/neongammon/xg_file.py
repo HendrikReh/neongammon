@@ -101,13 +101,16 @@ class ArchiveEntry:
             )
         if self.compressed and self.blob:
             dobj = zlib.decompressobj()
-            out = dobj.decompress(self.blob, self.osize + 1)
-            if not dobj.eof:
-                if dobj.unconsumed_tail:
-                    raise ValueError(
-                        f"{self.name}: decompressed entry exceeds declared size {self.osize}"
-                    )
-                out += dobj.flush(self.osize + 1 - len(out))
+            try:
+                out = dobj.decompress(self.blob, self.osize + 1)
+                if not dobj.eof:
+                    if dobj.unconsumed_tail:
+                        raise ValueError(
+                            f"{self.name}: decompressed entry exceeds declared size {self.osize}"
+                        )
+                    out += dobj.flush(self.osize + 1 - len(out))
+            except zlib.error as exc:
+                raise ValueError(f"{self.name}: corrupt zlib stream: {exc}") from exc
             if len(out) > self.osize or dobj.unconsumed_tail:
                 raise ValueError(
                     f"{self.name}: decompressed entry exceeds declared size {self.osize}"
@@ -169,15 +172,18 @@ class XgArchive:
         reg_raw = raw_bytes[reg_start:trailer_off]
         if (comp_reg_i & 0xFF) and reg_size > 0:
             dobj = zlib.decompressobj()
-            index = dobj.decompress(reg_raw, MAX_ENTRY_BYTES + 1)
-            if dobj.unconsumed_tail or len(index) > MAX_ENTRY_BYTES:
-                raise ValueError(f"{source}: archive registry exceeds maximum size")
-            if not dobj.eof:
-                index += dobj.flush(MAX_ENTRY_BYTES + 1 - len(index))
-                if len(index) > MAX_ENTRY_BYTES or dobj.unconsumed_tail:
+            try:
+                index = dobj.decompress(reg_raw, MAX_ENTRY_BYTES + 1)
+                if dobj.unconsumed_tail or len(index) > MAX_ENTRY_BYTES:
                     raise ValueError(f"{source}: archive registry exceeds maximum size")
                 if not dobj.eof:
-                    raise ValueError(f"{source}: truncated archive registry stream")
+                    index += dobj.flush(MAX_ENTRY_BYTES + 1 - len(index))
+            except zlib.error as exc:
+                raise ValueError(f"{source}: corrupt archive registry zlib stream: {exc}") from exc
+            if len(index) > MAX_ENTRY_BYTES or dobj.unconsumed_tail:
+                raise ValueError(f"{source}: archive registry exceeds maximum size")
+            if not dobj.eof:
+                raise ValueError(f"{source}: truncated archive registry stream")
         else:
             index = reg_raw
 

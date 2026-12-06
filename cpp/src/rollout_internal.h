@@ -334,6 +334,10 @@ struct RolloutStatsAccumulator {
         return std_error_from_sums(sum_nd, sum_nd_sq, count);
     }
 
+    double current_dt_se() const {
+        return std_error_from_sums(sum_dt, sum_dt_sq, count);
+    }
+
     RolloutResult finalize_cubeless(bool equity_from_mean_probs) const {
         RolloutResult result;
         if (count <= 0) return result;

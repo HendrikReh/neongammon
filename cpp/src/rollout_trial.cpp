@@ -855,7 +855,8 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
     for (int move_num = 0; move_num < truncation && move_num < max_moves; ++move_num) {
         const Move1Cache::Entry* move1_entry = (move_num == 1)
             ? acquire_move1_entry(move0_roll_idx, branches, n_branches,
-                                  use_cubeful_select, move0_cache, move1_cache)
+                                  use_cubeful_select && (1 < cubeful_late_threshold),
+                                  move0_cache, move1_cache)
             : nullptr;
 
         const bool is_sp_turn = (move_num % 2 == sp_parity_offset);

@@ -562,6 +562,29 @@ def test_compute_game_pr_stats_cube_ownership_and_idempotency():
     assert math.isnan(forced["pr"])
 
 
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [
+        ("eval_nd", (0.0, 0.0, 0.5, float("nan"), 0.0, 0.0, 0.0)),
+        ("eval_nd", (0.0, 0.0, 0.5, float("inf"), 0.0, 0.0, 0.0)),
+        ("equity_nd", float("nan")),
+        ("equity_dt", float("-inf")),
+        ("equity_dp", float("nan")),
+    ],
+)
+def test_build_cube_analysis_rejects_non_finite_floats(field, bad_value):
+    """Issue #177: _build_cube_analysis guards unpacked IEEE-754 floats with math.isfinite."""
+    rec = {
+        "eval_nd": (0.01, 0.05, 0.40, 0.60, 0.10, 0.01, 0.25),
+        "flag_double": 1,
+        "equity_nd": 0.25,
+        "equity_dt": 0.40,
+        "equity_dp": 1.0,
+    }
+    rec[field] = bad_value
+    assert xg_compare._build_cube_analysis(rec) is None
+
+
 @pytest.mark.external_data
 def test_real_pilot_xg_file_if_present():
     sample = Path(__file__).resolve().parent.parent / "logs" / "xg_pilot" / "seed_1.xg"

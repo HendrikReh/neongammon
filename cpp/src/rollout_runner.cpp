@@ -356,7 +356,8 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
         }
         batches_done = b + 1;
 
-        if (target_se <= 0.0 || stats.current_nd_se() <= target_se) {
+        if (target_se <= 0.0 ||
+            (stats.current_nd_se() <= target_se && stats.current_dt_se() <= target_se)) {
             converged = true;
             break;
         }
@@ -403,7 +404,7 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
             auto t_probs = terminal_probs(gr_term);
             CubefulPositionResult tr;
             if (cube.is_money()) {
-                tr.cubeful_equity = cube.jacoby_active()
+                tr.cubeful_equity = (!cube_is_dead(cube) && cube.jacoby_active())
                     ? (2.0 * static_cast<double>(t_probs[0]) - 1.0)
                     : static_cast<double>(cubeless_equity(t_probs));
             } else {

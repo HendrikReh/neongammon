@@ -290,6 +290,62 @@ def test_xg_archive_to_bytes_rejects_overlong_entry_name():
         arch.to_bytes()
 
 
+def test_xg_archive_corrupt_zlib_with_valid_crc_raises_value_error():
+    """Issue #177: corrupt zlib inside a valid-CRC archive raises ValueError, not zlib.error."""
+    # 1. Corrupt compressed entry blob with valid outer archive CRC.
+    bad_blob = b"\x78\x9c\xff\xff\xff\xff"
+    raw_bad_entry = _build_raw_xg(
+        [(b"temp.xg", 16, len(bad_blob), 0, 0, True)],
+        bad_blob,
+    )
+    arch = xg_file.XgArchive.from_bytes(raw_bad_entry)
+    with pytest.raises(ValueError, match="corrupt zlib stream"):
+        arch.entries[0].data()
+
+    # 2. Corrupt compressed archive registry with valid outer archive CRC.
+    prefix = bytearray(xg_file.RICH_HEADER_SIZE)
+    struct.pack_into("<I", prefix, 0, xg_file.MAGIC_RGMH)
+    bad_reg = b"\x78\x9c\xff\xff\xff\xff"
+    trailer = struct.pack(
+        "<iiiii",
+        xg_file._crc32_signed(bad_reg),
+        1,
+        1,
+        len(bad_reg),
+        0,
+    )
+    trailer += bytes([1]) + bytes(xg_file.ARCHIVE_TRAILER_SIZE - len(trailer) - 1)
+    raw_bad_reg = bytes(prefix) + bad_reg + trailer
+    with pytest.raises(ValueError, match="corrupt archive registry zlib stream"):
+        xg_file.XgArchive.from_bytes(raw_bad_reg)
+
+
+def test_data_loaders_validate_malformed_bm_and_empty_training_shapes(tmp_path):
+    """Issue #177: validate .bm token counts/dice and empty training array shapes."""
+    from neongammon import data
+
+    bm_short = tmp_path / "short.bm"
+    bm_short.write_text("m 4HPwATDgc/ABMA 3 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Malformed benchmark line"):
+        data.load_benchmark_file(str(bm_short))
+    with pytest.raises(ValueError, match="Malformed benchmark line"):
+        data.load_benchmark_scenarios_by_indices(str(bm_short), [0])
+
+    bm_bad_dice = tmp_path / "bad_dice.bm"
+    valid_pos = "A" * 20
+    bm_bad_dice.write_text(f"m {valid_pos} 7 1 {valid_pos} 0.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid dice"):
+        data.load_benchmark_file(str(bm_bad_dice))
+
+    empty_train = tmp_path / "empty.txt"
+    empty_train.write_text("# comment only\n\n", encoding="utf-8")
+    boards, targets = data.load_gnubg_training_data(str(empty_train))
+    assert boards.shape == (0, 26)
+    assert boards.dtype == np.int32
+    assert targets.shape == (0, 5)
+    assert targets.dtype == np.float32
+
+
 # ---------------------------------------------------------------------------
 # 4. gnubg.py edge cases
 # ---------------------------------------------------------------------------

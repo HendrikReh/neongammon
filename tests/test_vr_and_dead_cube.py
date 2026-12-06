@@ -27,22 +27,6 @@ things, a rolled-out P(backgammon loss) of -45%.
    only the owner can turn it, so the owner's away score alone decides. e.g.
    3-away/2-away with the cube on 2 owned by the trailer is dead -- their win
    at 2 already takes the match -- but looked live.
-
-KNOWN ORDERING HAZARD (open, not caused by these tests). This module passes in
-isolation but four of its match-sensitive cases fail when run after
-tests/test_2ply_details.py:
-
-    pytest tests/test_2ply_details.py                 ->  11 passed
-    pytest tests/test_vr_and_dead_cube.py             ->  28 passed
-    pytest tests/test_2ply_details.py            tests/test_vr_and_dead_cube.py             ->   4 failed
-
-That is an engine-level state leak between top-level evaluations, not a defect
-in these assertions -- some per-thread evaluation cache serves a value across a
-change of scoring context. Fixing (2) above is what made it visible: before it,
-dead-cube branches stored a money equity in BOTH the money and match cases, so
-a leaked entry was consistently wrong and nothing could detect it; now the two
-genuinely differ. Do NOT relax these assertions to make the suite green -- the
-leak is the bug they are reporting.
 """
 
 
@@ -445,3 +429,36 @@ def test_batch_evaluate_and_roll_luck_forward_max_cube_value():
     assert luck_capped is not None and luck_expected is not None
     assert luck_capped.luck == pytest.approx(luck_expected.luck, abs=1e-6)
     assert luck_capped.average_equity == pytest.approx(luck_expected.average_equity, abs=1e-6)
+
+
+def test_terminal_dead_cube_jacoby_rollout_matches_nply():
+    """Issue #177: terminal cubeful_rollout_position must not suppress gammons
+    under Jacoby when the cube is structurally dead (max_cube_value=1)."""
+    # Post-move terminal gammon win for mover (all 15 player checkers off, all
+    # 15 opponent checkers still on board outside player's home board).
+    term_gammon = [0] * 26
+    term_gammon[13] = -15
+
+    analyzer = BgBotAnalyzer(eval_level="1ply", cubeful=True)
+    base = analyzer._models.base()
+    ro = _rollout_1t(n_trials=36, enable_vr=True)
+
+    dead_rollout = ro.cubeful_evaluate_board(
+        term_gammon, term_gammon,
+        cube_value=1, owner=OWNERS["centered"],
+        jacoby=True, beaver=False, max_cube_value=1,
+    )
+    dead_nply = bgbot_cpp.cubeful_equity_nply(
+        bgbot_cpp.flip_board(term_gammon), OWNERS["centered"], base, n_plies=1,
+        cube_value=1, jacoby=True, beaver=False, max_cube_value=1,
+    )
+    assert dead_rollout["cubeful_equity"] == pytest.approx(2.0, abs=1e-6)
+    assert -dead_nply == pytest.approx(2.0, abs=1e-6)
+
+    # With a live centered cube (max_cube_value=0), Jacoby suppresses the gammon to 1.0.
+    live_rollout = ro.cubeful_evaluate_board(
+        term_gammon, term_gammon,
+        cube_value=1, owner=OWNERS["centered"],
+        jacoby=True, beaver=False, max_cube_value=0,
+    )
+    assert live_rollout["cubeful_equity"] == pytest.approx(1.0, abs=1e-6)

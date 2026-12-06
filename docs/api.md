@@ -226,10 +226,14 @@ they own or it's centered); per-roll equities reflect the opponent's optimal cub
 action. The weighted average of `cubeful_equity` across all 21 ND player rolls
 (doubles weight 1, non-doubles weight 2, divided by 36) equals `equity_nd`.
 
-**DT section**: Cube is doubled (2× initial), opponent owns. The opponent may
+**DT section**: Cube is doubled (2× initial), opponent owns (or 4× initial,
+player owns, when the opponent beavers in money play). The opponent may
 redouble; per-roll equities reflect the opponent's optimal cube action at the
 doubled cube level, scaled back to per-initial-cube units. The weighted average
-of `cubeful_equity` across all 21 DT player rolls equals `equity_dt`.
+of `cubeful_equity` across all 21 DT player rolls equals `equity_dt`, except
+when a money beaver is dropped (`is_beaver=True` and `equity_dt` is clamped to
+`-2.0` per initial cube): in that case `dt` still shows the un-dropped 4× take
+continuation for each roll.
 
 Move selection is the engine's at every level, the captured ones included:
 1-ply cubeful equity against the ND scenario's cube state of the side to move

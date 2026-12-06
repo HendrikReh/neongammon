@@ -24,6 +24,7 @@ not call XG and does not require XG or ``bgbot_cpp`` to be loaded.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from typing import Any
 
@@ -165,6 +166,11 @@ def _build_cube_analysis(cube_rec: dict[str, Any] | None) -> dict[str, Any] | No
     if not cube_rec:
         return None
     eval_nd = cube_rec["eval_nd"]
+    nd = cube_rec["equity_nd"]
+    dt = cube_rec["equity_dt"]
+    dp = cube_rec["equity_dp"]
+    if not all(math.isfinite(v) for v in (*eval_nd[:6], nd, dt, dp)):
+        return None
     if all(abs(v) < 1e-10 for v in eval_nd[:6]):
         return None
 
@@ -176,9 +182,6 @@ def _build_cube_analysis(cube_rec: dict[str, Any] | None) -> dict[str, Any] | No
     #   -100 = no analysis (record skipped)
     # Treat only positive values as a recommendation to double.
     should_double = cube_rec["flag_double"] > 0
-    nd = cube_rec["equity_nd"]
-    dt = cube_rec["equity_dt"]
-    dp = cube_rec["equity_dp"]
     probs = xg_eval_to_probs(eval_nd)
     should_take = dt <= dp
     if should_double:

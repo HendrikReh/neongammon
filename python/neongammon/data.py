@@ -101,11 +101,17 @@ def load_benchmark_file(filepath: str, step: int = 1):
 
     for line in move_lines:
         bits = line.split()
+        if len(bits) < 5:
+            raise ValueError(
+                f"Malformed benchmark line (expected >= 5 tokens, got {len(bits)}): {line.strip()!r}"
+            )
 
         # Parse starting position
         start_board = board_from_gnubg_position_string(bits[1])
         die1 = int(bits[2])
         die2 = int(bits[3])
+        if not (1 <= die1 <= 6 and 1 <= die2 <= 6):
+            raise ValueError(f"Invalid dice in benchmark line: ({die1}, {die2})")
 
         # Parse ranked result boards and their errors
         ranked_boards = []
@@ -156,9 +162,15 @@ def load_benchmark_scenarios_by_indices(filepath: str, indices: list):
             continue
 
         bits = line.split()
+        if len(bits) < 5:
+            raise ValueError(
+                f"Malformed benchmark line (expected >= 5 tokens, got {len(bits)}): {line.strip()!r}"
+            )
         start_board = board_from_gnubg_position_string(bits[1])
         die1 = int(bits[2])
         die2 = int(bits[3])
+        if not (1 <= die1 <= 6 and 1 <= die2 <= 6):
+            raise ValueError(f"Invalid dice in benchmark line: ({die1}, {die2})")
 
         ranked_boards = []
         ranked_errors = []
@@ -223,6 +235,9 @@ def load_gnubg_training_data(filepath: str):
             # because the NN evaluates post-move boards from the opponent's perspective.
             boards.append(flip_board(board))
             targets.append(invert_probs(probs))
+
+    if not boards:
+        return np.empty((0, 26), dtype=np.int32), np.empty((0, 5), dtype=np.float32)
 
     boards = np.array(boards, dtype=np.int32)
     targets = np.array(targets, dtype=np.float32)
