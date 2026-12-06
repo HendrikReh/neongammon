@@ -1,1 +1,0 @@
-archive/run_pasko_training.py

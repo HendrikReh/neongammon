@@ -136,7 +136,7 @@ bgbot_cpp.score_benchmarks_5nn(scenarios,
     200, 400, 400, 400, 400)
 ```
 
-Training script: `scripts/run_stage5_training.py`
+Historical training script (in git history): `run_stage5_training.py`
 
 ### Stage 6 (5-NN, 100h purerace / 300h contact, 244 inputs, per-NN gpw)
 
@@ -160,7 +160,7 @@ bgbot_cpp.score_benchmarks_5nn(scenarios,
     100, 300, 300, 300, 300)
 ```
 
-Training script: `scripts/run_stage6_training.py`
+Historical training script (in git history): `run_stage6_training.py`
 
 ## Benchmark PR (Performance Rating)
 
@@ -286,7 +286,7 @@ the lack of opponent-awareness in the single-plan strategy.
 
 Top-100 worst 1-ply scenarios from 207,484 total (contact + crashed).
 Higher ER = harder positions. Lower ER = better strategy.
-Script: `scripts/archive/historical/run_top100_safe.py`
+Historical script (in git history): `run_top100_safe.py`
 
 Settings key: `Nt` = N trials, `trunc=D` = truncation depth (half-moves),
 `dp=P` = decision ply for move selection, `late=P@M` = switch to ply P after
@@ -328,7 +328,7 @@ generating 90+ legal moves — increased to 8MB.
 ## XG Roller-Style Truncated Rollout Benchmark (Stage 6)
 
 Top-100 worst 1-ply scenarios from 207,484 total (contact + crashed).
-Script: `scripts/archive/historical/run_top100_safe.py --model stage6`
+Historical script (in git history): `run_top100_safe.py --model stage6`
 
 Benchmark run: 2026-03-23, 16 threads (RTX 4070S / Windows), Stage 6 model.
 
@@ -420,13 +420,7 @@ Benchmark run: 2026-03-23, RTX 4070S / Windows, Stage 5 production model.
   was that N-ply strategies were only used for the first 2 moves, making "3-ply"
   rollouts essentially 1-ply. Setting `ultra_late_threshold=9999` fixed this entirely.
 
-**Reproducing:**
-
-```bash
-python scripts/archive/historical/rollout_cube_bench.py
-```
-
-Edit the `configs` list in the script to select which configurations to run. Each
+**Reproducing:** historical benchmark script `rollout_cube_bench.py` (in git history). Each
 config specifies `checker` and `cube` `TrialEvalConfig` objects and
 `ultra_late_threshold`.
 
@@ -461,8 +455,8 @@ Loading:
 bgbot_cpp.score_benchmarks_pair(scenarios, weight_paths, hidden_sizes)
 ```
 
-Training scripts: `scripts/run_stage7_training.py`, `scripts/run_s7_sl_training.py`,
-`scripts/run_s7_sl_phase34.py`
+Historical training scripts (in git history): `run_stage7_training.py`, `run_s7_sl_training.py`,
+`run_s7_sl_phase34.py`
 
 ### S7 Pair-Filtered Benchmark Detail
 
@@ -523,7 +517,7 @@ SL: 4-phase schedule (100ep@20 + 200ep@10 + 200ep@3.1 + 500ep@1.0) with per-pair
 optimal GPW values. S5 fallback: any pair NN with worse pair-filtered ER than S5 is
 replaced with the corresponding S5 plan weights, guaranteeing no regressions.
 
-Training script: `scripts/run_s8_training.py`
+Historical training script (in git history): `run_s8_training.py`
 
 ### S8 Standard Benchmarks (1-ply)
 
@@ -620,9 +614,9 @@ positions with the Round-1 model and re-trains with the same schedule. The
 re-rollout step reduces the ~22 ER noise in the S8 targets that becomes the
 limiting factor once the backgame NN's own ER drops below ~20.
 
-Training scripts: `scripts/run_bg_train.py`, `scripts/run_bg_train2.py`,
-`scripts/run_bg_train_round2.py`. Backgame benchmark scorer:
-`scripts/score_backgame_benchmark.py`.
+Historical training scripts (in git history): `run_bg_train.py`, `run_bg_train2.py`,
+`run_bg_train_round2.py`. Historical backgame benchmark scorer (in git history):
+`score_backgame_benchmark.py`.
 
 ### S9 Standard Benchmarks (1-ply)
 

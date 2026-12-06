@@ -16,9 +16,12 @@
 
 ## Training Pipeline
 
-Stage-specific training and benchmark recipes for Stages 4–10 live in
-[`scripts/archive/`](https://github.com/HendrikReh/neongammon/blob/main/scripts/archive/README.md). Their existing script paths
-also work. Archived recipes write their default experiment reports under `logs/`.
+Historical stage-specific training and benchmark recipes for Stages 4–11 were
+removed from `scripts/` in #185 and remain available in git history. The core
+training primitives remain in `bgbot_cpp` (CPU TD self-play) and
+`neongammon.sl_train` (Apple MLX GPU SL), alongside `scripts/modal_rollout.py`
+for cloud rollout target generation and `scripts/split_data_by_gameplan.py` for
+splitting data by game plan.
 
 **CRITICAL: TD pre-training is required before SL.** SL from random init finds
 unnatural minima. TD gives realistic probability distributions that SL refines.
@@ -91,7 +94,7 @@ computed from the step time; the validation run itself took 11 minutes with an
 earlier loop that synced the GPU after every epoch, 1.55x slower, same weights.)
 
 
-> For the unshipped search-distillation experiment (`scripts/archive/diagnostics/rank_distill.py`), see [docs/model-history.md](model-history.md#search-distillation-with-a-ranking-loss-scriptsrank_distillpy-2026-11-20).
+> For the unshipped search-distillation experiment (historical `rank_distill.py` in git history), see [docs/model-history.md](model-history.md#search-distillation-with-a-ranking-loss-scriptsrank_distillpy-2026-11-20).
 
 ### Cloud rollouts on Modal (`scripts/modal_rollout.py`)
 
@@ -153,7 +156,7 @@ The process is long-running (~25-30 hours total for the historical Stage 5 5-NN 
 the current `stage11r` (Stage 11 R2) production model builds on a 17-NN pair model plus specialized
 backgame/containment nets — see the pair-strategy and backgame sections below).
 
-**Step 1: Create a training script** based on `scripts/run_stage5_training.py`.
+**Step 1: Write a training driver** using `bgbot_cpp` TD self-play and `neongammon.sl_train` (refer to the historical `run_stage5_training.py` recipe in git history if reproducing a 5-NN run).
 Key parameters to customize:
 - `N_HIDDEN` / `N_HIDDEN_PURERACE`: hidden layer sizes for contact / purerace NNs
 - `MODEL_PREFIX` / `TD_MODEL_NAME`: file naming prefix (e.g., `sl_s5s` / `td_s5s`)
@@ -172,7 +175,7 @@ Training is long-running and should be detached from your terminal or agent sess
 Run from the neongammon repo root:
 ```bash
 # IMPORTANT: Use python -u for unbuffered output.
-nohup build/venv/bin/python -u scripts/run_stage5small_training.py \
+nohup build/venv/bin/python -u scripts/<your_training_script>.py \
   > logs/training.log 2> logs/training_err.log &
 ```
 
@@ -191,7 +194,7 @@ to ~20 prints per phase, e.g., every 10 epochs for a 200-epoch phase).
 **Step 4: Monitor training progress:**
 ```bash
 # Check if process is alive
-pgrep -fl run_stage5small_training
+pgrep -fl <your_training_script>
 
 # Check weight file timestamps (updated every benchmark_interval)
 stat -f '%m' models/td_s5s_racing.weights && date +%s
@@ -203,9 +206,9 @@ cat models/td_s5s.history.csv
 tail -20 logs/training.log
 ```
 
-**Step 5: After training completes**, run benchmarks:
+**Step 5: After training completes**, run benchmarks (e.g. `scripts/score_benchmark_pr.py --model <name>` or `scripts/benchmark_money.py score`):
 ```bash
-python scripts/run_stage5small_benchmarks.py
+python scripts/score_benchmark_pr.py --model <name>
 ```
 
 **Estimated timing** (Stage 5 Small — 100h/200h hidden, measured upstream on Windows + RTX 4070S; not re-measured on the Mac):
@@ -217,19 +220,16 @@ python scripts/run_stage5small_benchmarks.py
 For reference, Stage 5 (200h/400h) TD training at the larger hidden size is ~2x
 slower per game due to the larger matrix multiplies.
 
-### Key Training Scripts
+### Active Training & Data Scripts
 
-| Script | Purpose |
-|--------|---------|
-| `scripts/run_stage5_training.py` | Stage 5 (5-NN, 200h/400h) full training |
-| `scripts/run_stage5small_training.py` | Stage 5 Small (5-NN, 100h/200h) full training |
-| `scripts/run_s8_training.py` | Stage 8 (17-NN pair strategy, 400h contact) end-to-end training |
-| `scripts/archive/stage11/run_s11_backgame_td.py` | Stage 11 backgame TD pre-training |
-| `scripts/archive/stage11/run_s11_backgame_sl.py` | Stage 11 backgame SL training |
-| `scripts/archive/stage11/run_s11_containment_sl.py` | Stage 11 containment / snake / massive SL training |
+| Script / Module | Purpose |
+|-----------------|---------|
+| `neongammon.sl_train` | GPU SL training via Apple MLX (`supervised_train` / `supervised_train_preencoded`) |
 | `scripts/modal_rollout.py` | Cloud rollout target generation on Modal CPU containers |
-| `scripts/run_td_gameplan_training.py` | TD self-play (standalone, low-level) |
-| `scripts/run_gpu_sl_training.py` | GPU SL training via MLX (standalone, per-NN) |
+| `scripts/split_data_by_gameplan.py` | Split benchmark and training data by game plan classification |
+| `scripts/generate_bearoff_db.py` | Generate the one-sided bearoff database (`data/bearoff_1sided.db`) |
+
+Historical stage drivers (`run_stage5_training.py`, `run_s8_training.py`, `run_s11_backgame_td.py`, `run_s11_backgame_sl.py`, `run_s11_containment_sl.py`, etc.) were removed from `scripts/` and remain in git history.
 
 ### Standard 5-NN TD + SL Schedule (Stage 5 Baseline)
 
@@ -303,7 +303,7 @@ MODELS["stage9"] = {
 
 ### Step 2: Create the Training Script
 
-Copy `scripts/run_s8_training.py` and update these constants:
+Start from the historical `run_s8_training.py` driver in git history (or build directly on `bgbot_cpp` + `neongammon.sl_train`) and update these constants:
 - `N_HIDDEN`: contact NN hidden size (e.g., 400)
 - `MODEL_PREFIX`: e.g., `'sl_s9'`
 - `TD_MODEL_NAME`: e.g., `'td_s9'`
@@ -403,8 +403,8 @@ Each line: `<20-char position string> <P_win> <P_gw> <P_bw> <P_gl> <P_bl>`
 ## Backgame Data Files
 
 Backgame positions and rollout probabilities for training specialized backgame NNs.
-All files in `data/`. Generated by `scripts/archive/stage11/generate_backgame_data.py` (positions)
-and `scripts/modal_rollout.py` (rollout probabilities on Modal; replaced upstream's `rollout_backgame_positions.py` via Parallelizor in this fork).
+All files in `data/`. Positions were generated by the historical Stage 11 `generate_backgame_data.py`
+script (in git history), and rollout probabilities by `scripts/modal_rollout.py` on Modal (replacing upstream's `rollout_backgame_positions.py` via Parallelizor in this fork).
 
 ### Position files (input)
 
