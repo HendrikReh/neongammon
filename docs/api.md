@@ -30,7 +30,7 @@ A lean CLI is exposed as both `python -m neongammon` and the `neongammon` consol
 
 The 4.0.x probes load the model and check for finite checker and cube equities. From 4.1.0, the probe also verifies SHA-256 digests of the default weights and of the bearoff database. From 4.1.1, `neongammon probe` requires the bundled bearoff database (`data/bearoff_1sided.db`) and fails if it is missing; all CLI `--json` outputs serialize strict JSON (`allow_nan=False`, rejecting non-finite numbers) and handle `OSError`/`TypeError` cleanly with exit code 2. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
 
-For game/match simulation (`simulate_game`, `simulate_match`, `PureTDPolicy`, `DifficultyPolicy`), see [docs/simulation.md](simulation.md) and [docs/engine.md](engine.md). For algorithmic details of multi-ply search and rollouts, see [docs/multi-ply.md](multi-ply.md) and [docs/rollout.md](rollout.md).
+For `simulate_game()`, `simulate_match()`, and `DifficultyPolicy`, see [the simulation guide](simulation.md). The optional `PureTDPolicy` and `default_money_policy()` exports supply players for simulation. Use `BgBotAnalyzer` for ranked analysis and rollouts. [PureTD checker policy](simulation.md#puretd-checker-policy) · [Engine behavior](engine.md) · [Multi-ply search](multi-ply.md) · [Rollouts](rollout.md)
 
 ## Interfaces
 

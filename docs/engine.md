@@ -2,8 +2,9 @@
 
 NeonGammon has two entry points for different tasks. Use `simulate_game()` or
 `simulate_match()` to play out games with a policy. Use `BgBotAnalyzer` to rank
-moves, examine equities, or analyze cube decisions. PureTD is an explicit simulation policy. The analyzer defaults to cubeful Stage 11 (`stage11r`, S11R2) at
-1-ply, with optional weights and evaluation levels. [Simulation API](simulation.md)
+moves, examine equities, or analyze cube decisions. The analyzer defaults to
+cubeful Stage 11 (`stage11r`, S11R2) at 1-ply, with optional weights and
+evaluation levels. [Simulation API](simulation.md)
 · [Analyzer configuration](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/facade.py) · [Model registry](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/weights.py)
 
 ## Which engine plays the position?
@@ -14,8 +15,9 @@ paths.
 
 | Situation | Checker play after the roll | Cube decision before the roll |
 | --- | --- | --- |
-| Explicit filtered PureTD policy, Jacoby money game, cube below its cap | PureTD searches one opponent reply with a 0.075 equity filter | Stage 11 at 2-ply |
+| Filtered PureTD policy, Jacoby money game, cap of 64 or higher, cube below its cap | PureTD searches one opponent reply with a 0.075 equity filter | Stage 11 at 2-ply |
 | Same game once the cube reaches its cap | Stage 11 at 2-ply for the remaining moves | No further doubles |
+| Filtered PureTD policy, Jacoby money game with a cap below 64 | Stage 11 at 2-ply | Stage 11 at 2-ply when a double is legal |
 | Jacoby money game, default players | Stage 11 at 1-ply | Stage 11 at 1-ply |
 | Money game without Jacoby | Stage 11 at 1-ply | Stage 11 at 1-ply |
 | Match outside the Crawford game | Stage 11 at 1-ply with the match score | Stage 11 at 1-ply with the match score and match equity table |
@@ -28,10 +30,11 @@ the doubled cube value and ownership by the taker. The first roll from a
 custom pre-roll position follows ordinary turn rules. [Simulation rules](simulation.md)
 
 Explicit `players=(policy1, policy2)` take precedence. An explicit
-`PureTDPolicy` defaults to no lookahead and delegates all Cube decisions to
+`PureTDPolicy` defaults to no lookahead and delegates cube decisions to
 its analyzer, which defaults to Stage 11 at 2-ply. It also delegates checker
-play for match or Crawford contexts, money games without Jacoby, Beaver rules,
-and positions at the cube cap. Simulation itself plays without Beavers.
+play for match or Crawford contexts, money games without Jacoby, beaver rules,
+and positions at the cube cap or with a configured cap below 64. Simulation
+plays without beavers.
 For a forced PureTD move or pass, the single legal successor is returned
 directly. [PureTD policy](simulation.md#puretd-checker-policy)
 
@@ -62,16 +65,6 @@ select. Close best-move comparisons received 2,309 additional batches. PR
 pools checker and cube equity loss. For stochastic presets it uses the
 expected loss under each preset's choice probabilities. The intervals use
 10,000 bootstrap resamples of whole matches. [Match benchmark](xg-comparison.md#match-play)
-
-### When PureTD is available
-
-Set `NEONGAMMON_PURETD_LIBRARY` and `NEONGAMMON_PURETD_MODEL` to the native
-library and the exported cubeful money checkpoint. In a source checkout, when
-both variables are unset, the explicit `default_money_policy()` factory looks for `build/puretd/libpuretd_cblas.so`
-and `build/puretd/cubeful.bin`. The tested filter requires a compatible ABI 7
-library that exports `bgc_set_search`. Missing or unloadable files, incompatible
-libraries and rejected models cause the factory to return `None`. An error
-from PureTD while selecting a move surfaces to the caller. [Loading and fallback](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/puretd.py)
 
 ## How Stage 11 evaluates board positions
 

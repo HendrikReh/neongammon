@@ -115,58 +115,82 @@ for measured PR and match conditions.
 
 ## PureTD checker policy
 
-With default players, simulations use the production 1-ply analyzer for both
-players. To select the filtered PureTD hybrid for a Jacoby money game, call
-`default_money_policy()` explicitly. It reads `NEONGAMMON_PURETD_LIBRARY` and
-`NEONGAMMON_PURETD_MODEL`, or checks `build/puretd/` when both are unset.
-It returns `None` if the optional library or model is unavailable.
+Pass `PureTDPolicy` as a player in `simulate_game()` to use PureTD’s cubeful
+model for checker play in Jacoby money games. By default, the policy uses a
+Stage 11 R2 (`stage11r`) analyzer at 2-ply for doubling and take/pass decisions.
+The analyzer also handles checker play in matches (including Crawford games),
+money games without Jacoby, calls with beavers enabled, and positions where
+the cube has reached its cap or the configured cap is below 64. Simulations
+with omitted `players` use the production 1-ply analyzer on both sides.
+[Engine behavior](engine.md)
+
+### Build and export on Apple Silicon
+
+The NeonGammon wheel bundles Stage 11 R2. To use PureTD, supply an arm64 C
+library with ABI 7 and an exported cubeful money checkpoint. Filtered search
+also requires the `bgc_set_search` symbol. The steps below use the tested
+upstream ABI 7 revision and its published four-layer cubeful checkpoint.
+The `HendrikReh/puretd` v0.1.1 release uses C ABI 6.
+[Pinned upstream C API](https://github.com/alexstrehl/puretd/tree/9c9e5138364a24ab7b907c59262c7255e804e948/c_api) · [PureTD fork C header at v0.1.1](https://github.com/HendrikReh/puretd/blob/b0ea05077f9cdf597ecf9b12189c4d0c56e547fa/c_api/puretd.h)
+
+Run this from the directory where you want to keep the PureTD files. The
+reference backend needs the Xcode Command Line Tools. The export environment
+uses PyTorch and NumPy to convert the published checkpoint into a native
+`BGNV` weights file. The policy loads that file directly at runtime.
+
+```sh
+git clone https://github.com/alexstrehl/puretd.git build/puretd-src
+git -C build/puretd-src checkout --detach 9c9e5138364a24ab7b907c59262c7255e804e948
+puretd_native="$PWD/build/puretd-native"
+PORTABLE=1 OUT="$puretd_native" bash build/puretd-src/c_api/build.sh ref
+
+python3 -m venv build/puretd-export-venv
+build/puretd-export-venv/bin/python -m pip install numpy torch
+build/puretd-export-venv/bin/python build/puretd-src/export_weights.py \
+  build/puretd-src/best_models/cubeful_money_512_512_256_256.pt \
+  "$puretd_native/cubeful.bin"
+
+export NEONGAMMON_PURETD_LIBRARY="$puretd_native/libpuretd_ref.so"
+export NEONGAMMON_PURETD_MODEL="$puretd_native/cubeful.bin"
+```
+
+### Run a simulation
+
+In the Python environment where NeonGammon is installed, call
+`default_money_policy()` to load the filtered policy. It searches one
+opponent reply, called 2-ply in NeonGammon. It searches candidates within
+0.075 equity (75 mEq) of PureTD’s best static score and includes game-ending
+moves. Pass the policy for one side or both.
 
 ```python
-from neongammon import default_money_policy, simulate_game
+from neongammon import BgBotAnalyzer, default_money_policy, simulate_game
 
 policy = default_money_policy()
-if policy is not None:
-    with policy:
-        game = simulate_game(seed=42, players=(policy, policy))
-```
+if policy is None:
+    raise RuntimeError("Set both PureTD environment variables to compatible files")
 
-For explicit `PureTDPolicy` instances, the constructor defaults to choosing
-the move without lookahead. Pass `checker_plies=1`
-to search one opponent reply, equivalent to NeonGammon's 2-ply depth. With one
-reply, `root_filter=0.075` searches moves within 0.075 equity of PureTD's best
-static estimate and includes game-ending moves. The default `root_filter=0.0`
-uses full-width search. A positive filter requires a native library that
-exports `bgc_set_search`.
-
-A cubeful Stage 11 analyzer at 2 ply handles doubling, take/pass, and full
-analysis by default. The same analyzer chooses the move in match play, under
-non-Jacoby or beaver rules, and when the cube is already at its limit.
-
-Supply a local [PureTD C library with ABI 7](https://github.com/alexstrehl/puretd/tree/9c9e5138364a24ab7b907c59262c7255e804e948/c_api)
-and a cubeful model exported with PureTD's `export_weights.py`. The tested
-checkpoint at that commit is `best_models/cubeful_money_512_512_256_256.pt`.
-The policy loads both files directly and can run without importing PyTorch.
-For example, if you built and exported PureTD under
-`logs/puretd_comparison/native`:
-
-```python
-from neongammon import BgBotAnalyzer, GameConfig, PureTDPolicy, simulate_game
-
-with PureTDPolicy(
-    "logs/puretd_comparison/native/libpuretd_cblas.so",
-    "logs/puretd_comparison/native/cubeful.bin",
-    checker_plies=1,
-    root_filter=0.075,
-) as hybrid:
+with policy:
     opponent = BgBotAnalyzer(eval_level="2ply", parallel_threads=1)
-    game = simulate_game(seed=42, config=GameConfig(max_cube_value=128),
-                         players=(hybrid, opponent))
-    opening = game["turns"][0]
-    analysis = hybrid.analysis.checker_play(opening["board"], *opening["dice"],
-                                            beaver=False, max_cube_value=128)
+    game = simulate_game(seed=42, players=(policy, opponent))
 ```
 
-Use `select_checker_move(board, die1, die2, ...)` for a single decision. Use
-`analysis.checker_play` to score and rank all legal moves with Stage 11.
+Set both environment variables to use explicit paths. With both unset in a
+source checkout, the factory looks for `build/puretd/libpuretd_cblas.so` and
+`build/puretd/cubeful.bin`. It returns `None` if the files are missing,
+unloadable, or incompatible. Errors during move selection propagate to the
+caller.
 
-For the PureTD preprint benchmarks (vs. Open Sage Stage 11 and GNUbg) and license summary, see [docs/strength-references.md](strength-references.md#puretd-and-directly-trained-cubeful-play).
+Construct `PureTDPolicy(library_path, model_path, ...)` directly to see load
+errors or customize search and analyzer settings. The constructor defaults
+to `checker_plies=0` (static evaluation). Pass `checker_plies=1` for one
+opponent reply. At that depth, `root_filter=0.0` searches all legal
+candidates. A positive filter uses the native root move filter. Pass
+`analysis=BgBotAnalyzer(...)` to configure the analyzer used for cube
+decisions and fallback checker play.
+
+Use `policy.select_checker_move(board, die1, die2, ...)` for a single
+decision and `policy.analysis.checker_play(...)` to rank all legal moves
+with the configured analyzer. For NeonDojo’s embedded Rust engine and
+its asset setup, see [NeonDojo PureTD settings](https://hendrikreh.github.io/neondojo/reference/settings/#puretd).
+For the standalone engine’s published benchmarks and licensing, see
+[PureTD research results](strength-references.md#puretd-and-directly-trained-cubeful-play).

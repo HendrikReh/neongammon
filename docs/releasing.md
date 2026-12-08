@@ -21,6 +21,17 @@ The script needs `uv` and the Xcode Command Line Tools. It stops at the first fa
 
 `--package` adds two checks. It builds the sdist and checks its manifest and size with `tests/sdist_contents.py`. Then it builds a wheel from that sdist, installs it in a fresh venv, runs the wheel-content, runtime, encoding-golden and native-safety tests, and calls `neongammon info`, `probe` and `eval --level 1ply`.
 
+To verify the optional PureTD integration, [build the library and export the
+checkpoint](simulation.md#build-and-export-on-apple-silicon). Then run the
+targeted tests from the source checkout using the paths exported in that
+guide and the Python environment for your local NeonGammon build.
+
+```sh
+NEONGAMMON_TEST_PURETD_LIBRARY="$NEONGAMMON_PURETD_LIBRARY" \
+NEONGAMMON_TEST_PURETD_MODEL="$NEONGAMMON_PURETD_MODEL" \
+PYTHONPATH="$PWD/build:$PWD/python" python -m pytest -q -rs tests/test_puretd.py
+```
+
 ## Verify and publish the handbook
 
 Run these commands from the repository root with Python 3.11 or newer:

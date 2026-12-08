@@ -50,6 +50,7 @@ The first row should be **8/5 6/5**. Its equity difference is zero. A negative d
 |---|---|
 | [engine.md](engine.md) | Engine behavior by game situation, Stage 11 (24-NN) routing, PureTD hybrid, difficulty presets, move filters, and rollout presets |
 | [simulation.md](simulation.md) | Seeded `simulate_game()` and `simulate_match()`, `GameConfig`, `PureTDPolicy`, and `DifficultyPolicy` |
+| [PureTD setup](simulation.md#puretd-checker-policy) | Install the optional native library and checkpoint, then use PureTD for checker play in Jacoby money simulations |
 | [api.md](api.md) | Full Python and C++ API reference (`BgBotAnalyzer`, `BatchModels`, 2-ply details, `roll_luck`, `matchinfo`, GNUbg path, rollout snippets, glossary) |
 | [bearoff.md](bearoff.md) | One-sided bearoff database format (`data/bearoff_1sided.db`), combinatorial indexing, `BearoffStrategy`, and EPC |
 

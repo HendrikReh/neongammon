@@ -12,6 +12,7 @@
 NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). It pairs a C++17 core with a Python package, a command-line interface, and a C ABI facade for ranking checker plays, evaluating cube decisions, running rollouts, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
 Use NeonGammon directly from Python or the CLI, or inside its companion desktop study app [NeonDojo](https://github.com/HendrikReh/neondojo), which runs an in-process Rust port of NeonGammon using this release’s weights and bearoff database.
+NeonDojo also supports PureTD as an optional Rust engine for analysis and play. [NeonDojo PureTD settings](https://hendrikreh.github.io/neondojo/reference/settings/#puretd)
 
 > **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Mobile platforms are outside the supported scope for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple’s Accelerate framework on the CPU matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream’s Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 container image used by `scripts/modal_rollout.py` for cloud rollouts.
 
@@ -54,7 +55,8 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 
 - **24-NN production evaluator (`stage11r` / S11R2):** 17 game-plan pair networks (with Stage 5’s 200h pure-race network) plus 7 retrained backgame, containment, snake, and massive-backgame specialists, paired with an exact one-sided bearoff database (`data/bearoff_1sided.db`) and pinned SHA-256 integrity checks. See [docs/engine.md](docs/engine.md) and [docs/model-history.md](docs/model-history.md).
 - **Multi-ply search & rollouts:** Parallelized CPU N-ply cubeful search with tree-based cube probabilities at 2–4 ply ([docs/multi-ply.md](docs/multi-ply.md)) and full/truncated Monte Carlo rollouts with stratified dice and variance reduction ([docs/rollout.md](docs/rollout.md)).
-- **Game & match simulation:** Seeded `simulate_game()` and `simulate_match()` with full turn/dice/cube recording, optional PureTD hybrid money play (`PureTDPolicy`), and calibrated opponent presets (`DifficultyPolicy`). See [docs/simulation.md](docs/simulation.md).
+- **Game & match simulation:** Seeded `simulate_game()` and `simulate_match()` record turns, dice, and cube decisions. Choose calibrated opponent presets with `DifficultyPolicy`. See [the simulation guide](docs/simulation.md).
+- **Optional PureTD checker play:** Add Alexander Strehl’s self-play model as a Python player for Jacoby money games. `PureTDPolicy` selects checker moves and delegates cube decisions to NeonGammon’s analyzer. Supply a compatible native library and an exported cubeful checkpoint alongside the NeonGammon installation. [PureTD setup and examples](docs/simulation.md#puretd-checker-policy) · [Research results](docs/strength-references.md#puretd-and-directly-trained-cubeful-play)
 - **CLI & C ABI facade:** `neongammon` command-line tool (`info`, `probe`, `eval`) for diagnostics and scripted evaluation, plus a minimal stable C ABI in [cpp/include/bgbot/neongammon_c.h](cpp/include/bgbot/neongammon_c.h) for direct C/Rust integration.
 - **Training & benchmarking framework:** CPU TD(0) self-play, Apple GPU supervised learning via MLX (`neongammon.sl_train`), Modal cloud rollouts (`scripts/modal_rollout.py`), and benchmark/XG comparison tooling.
 - **Test suite & local verification:** Automated `pytest` coverage (encoding golden fixtures, cubeful/match rules, 2-ply parity, simulation, PureTD, difficulty presets, MLX training) plus ASan/UBSan native C++ unit tests.
@@ -64,6 +66,8 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 Prebuilt macOS arm64 wheels (Python 3.10–3.14) are published on [GitHub Releases](https://github.com/HendrikReh/neongammon/releases). Each wheel bundles the `stage11r` weights and the one-sided bearoff database.
 
 For GPU training, select the `mlx` extra when installing the wheel or running `pip install '.[mlx]'` from a checkout. The `dev` extra adds build and test tools.
+
+To play money games with PureTD, [build the optional library and export the checkpoint](docs/simulation.md#build-and-export-on-apple-silicon).
 
 To build from source, you need Xcode Command Line Tools (`xcode-select --install`) and Python 3.10+. From the repository root:
 
@@ -121,7 +125,8 @@ Prefer the Python public API ([docs/api.md](docs/api.md)) or the `neongammon` CL
 - **Per-roll luck & match info** (`roll_luck`, `luck_from_equities`, `neongammon.matchinfo`): signed dice-fortune equity from cube details, plus MET take points and gammon prices.
 - **Bearoff database & EPC** (`BgBotAnalyzer.epc`, `bgbot_cpp.BearoffDB`): exact home-board bearoff probabilities and Effective Pip Count.
 - **Game plan classification & board utilities** (`classify_game_plans`, `possible_moves`, `flip_board`, `is_race`, `is_crashed`, `check_game_over`).
-- **Simulation & difficulty presets** (`simulate_game`, `simulate_match`, `PureTDPolicy`, `Difficulty`, `DifficultyPolicy`).
+- **Simulation & difficulty presets** (`simulate_game`, `simulate_match`, `Difficulty`, `DifficultyPolicy`).
+- **PureTD simulation policy** (`PureTDPolicy`, `default_money_policy`). Pass a policy in `simulate_game(players=...)` to use PureTD checker play. [PureTD checker policy](docs/simulation.md#puretd-checker-policy)
 - **CLI & runtime diagnostics** (`neongammon info` / `probe` / `eval`, `runtime_info()`, `observe_thread_budgets()`): installation checks, SHA-256 asset verification, thread budgets, and JSON output.
 - **C ABI & C++ core** ([cpp/include/bgbot/neongammon_c.h](cpp/include/bgbot/neongammon_c.h), `bgbot` / `bgbot_cpp`): minimal C ABI facade for pre-roll position evaluation and cube decisions alongside the underlying C++17 engine.
 
