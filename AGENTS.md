@@ -45,6 +45,12 @@ Key regression tests to run when touching sensitive areas:
 
 GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `scripts/verify_local.sh` before merging (add `--package` for packaging changes); it checks the committed `HEAD` in a clean worktree. Run `zensical build --clean --strict` to verify handbook links and anchors, and `scripts/publish_docs.sh` to publish the handbook to GitHub Pages or package a release handbook ZIP. Build, test, and publish release wheels with `scripts/release_local.sh <tag> [--upload]`. See [docs/releasing.md](docs/releasing.md).
 
+### Stage 12 work for NeonDojo
+
+- Keep the standalone analyzer, CLI and wheel on `stage11r`. [Stage 12](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#experimental-stage-12) lives in NeonDojo’s Rust port. Keep the [Python simulation policy](docs/simulation.md#puretd-checker-policy) separate. The NeonDojo model switch has no effect here.
+- Use [PureTD](https://github.com/HendrikReh/puretd) for shared network training on the Mac mini. Focus work here on the Stage 11R reference, specialists and benchmark data. Keep experiments isolated from packaged weights and preserve the Snake specialist used by Stage 12.
+- For [Stage 12 comparisons](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#reproduce-the-stage-12-comparison), keep training and routing decisions separate from held-out games. Compare Stage 11R, Prob5 alone and Stage 12 on identical raw 1-ply checker decisions (PureTD 0-ply). Report the referee, sample, uncertainty and independent Snake results. The 0.6–0.8 PR target excludes search, cube decisions and bearoff lookup.
+
 ### Promoting a New Production Model
 
 1. Register the model in `MODELS`, update `PRODUCTION_MODEL`, and pin every bundled file's SHA-256 in `BUNDLED_ASSET_SHA256` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11r"`, S11R2: the 24-NN backgame-aware phased pair strategy with retrained specialists).
