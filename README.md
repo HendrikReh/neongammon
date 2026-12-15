@@ -11,8 +11,7 @@
 
 NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). It pairs a C++17 core with a Python package, a command-line interface, and a C ABI facade for ranking checker plays, evaluating cube decisions, running rollouts, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
-Use NeonGammon directly from Python or the CLI, or inside its companion desktop study app [NeonDojo](https://github.com/HendrikReh/neondojo), which runs an in-process Rust port of NeonGammon using this release’s weights and bearoff database.
-NeonDojo also supports PureTD as an optional Rust engine for analysis and play. [NeonDojo PureTD settings](https://hendrikreh.github.io/neondojo/reference/settings/#puretd)
+Use NeonGammon from Python or the CLI. The companion desktop app [NeonDojo](https://github.com/HendrikReh/neondojo) runs a Rust port in process. Both default to Stage 11R. NeonDojo also offers [experimental Stage 12](#neongammon-stage-12-in-neondojo).
 
 > **Apple Silicon fork.** NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon), formerly `HendrikReh/bgsage`) targets **macOS on Apple Silicon (arm64) only**. Mobile platforms are outside the supported scope for both NeonGammon and NeonDojo. Batched neural-network evaluation runs through Apple’s Accelerate framework on the CPU matrix unit (SME on M4, AMX on M1–M3), and supervised training runs on the Apple GPU via [MLX](https://github.com/ml-explore/mlx). Upstream’s Windows, Linux, and NVIDIA/CUDA code has been removed; the sole non-macOS target is the Linux x86-64 container image used by `scripts/modal_rollout.py` for cloud rollouts.
 
@@ -60,6 +59,14 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 - **CLI & C ABI facade:** `neongammon` command-line tool (`info`, `probe`, `eval`) for diagnostics and scripted evaluation, plus a minimal stable C ABI in [cpp/include/bgbot/neongammon_c.h](cpp/include/bgbot/neongammon_c.h) for direct C/Rust integration.
 - **Training & benchmarking framework:** CPU TD(0) self-play, Apple GPU supervised learning via MLX (`neongammon.sl_train`), Modal cloud rollouts (`scripts/modal_rollout.py`), and benchmark/XG comparison tooling.
 - **Test suite & local verification:** Automated `pytest` coverage (encoding golden fixtures, cubeful/match rules, 2-ply parity, simulation, PureTD, difficulty presets, MLX training) plus ASan/UBSan native C++ unit tests.
+
+## NeonGammon Stage 12 in NeonDojo
+
+The standalone wheel ships `stage11r` (S11R2). [Python `PureTDPolicy`](docs/simulation.md#puretd-checker-policy) is a simulation option. The `stage12` model name applies only to NeonDojo.
+
+[Stage 12](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#experimental-stage-12) runs in NeonDojo’s Rust engine. It combines the Stage 11R Snake specialist with [PureTD’s](https://github.com/HendrikReh/puretd) Prob5 network, cubeful money network and two-sided bearoff table. NeonGammon supplies checker search through 4-ply, cube rules, rollouts and difficulty presets. To try it, launch a NeonDojo source build with `NEONDOJO_NEONGAMMON_MODEL=stage12` and select **NeonGammon**. Selecting [**PureTD**](https://github.com/HendrikReh/neondojo/blob/main/docs/reference/settings.md#puretd) runs its own engine.
+
+For Stage 12, PureTD trains the shared networks. This repository supplies the Stage 11R baseline, specialist weights and [benchmark data](docs/benchmarking.md). NeonDojo’s [comparison](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#reproduce-the-stage-12-comparison) tracks the 0.6–0.8 PR target for raw 1-ply checker play (PureTD 0-ply), separately from the rollout studies below.
 
 ## Installation & Building on Apple Silicon
 
