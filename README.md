@@ -1,4 +1,4 @@
-<img src="docs/assets/neondojo-logo.svg" alt="NeonDojo logo: a torii gate whose pillars are backgammon points, in front of a checker as the rising sun" width="128" height="128">
+<img src="docs/assets/neongammon-logo.svg" alt="NeonGammon logo with three pink checkers forming an N between two turquoise backgammon points" width="128" height="128">
 
 # NeonGammon
 

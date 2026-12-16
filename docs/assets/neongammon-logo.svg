@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">NeonGammon</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#23204c"/>
+      <stop offset="1" stop-color="#090e1b"/>
+    </linearGradient>
+    <linearGradient id="point" x2=".35" y2="1">
+      <stop stop-color="#81ffef"/>
+      <stop offset="1" stop-color="#1bdbed"/>
+    </linearGradient>
+    <linearGradient id="checker" x2=".3" y2="1">
+      <stop stop-color="#ff83bf"/>
+      <stop offset="1" stop-color="#ff3193"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#tile)"/>
+  <!-- Two opposing points and three checkers form the N. -->
+  <g filter="url(#glow)">
+    <path d="M32 212 63 44 94 212Z M162 44 193 212 224 44Z" fill="url(#point)"/>
+    <g fill="url(#checker)">
+      <circle cx="100" cy="70" r="26"/>
+      <circle cx="128" cy="128" r="26"/>
+      <circle cx="156" cy="186" r="26"/>
+    </g>
+    <g fill="none" stroke="#1b1234" stroke-opacity=".42" stroke-width="4">
+      <circle cx="100" cy="70" r="17"/>
+      <circle cx="128" cy="128" r="17"/>
+      <circle cx="156" cy="186" r="17"/>
+    </g>
+  </g>
+</svg>
