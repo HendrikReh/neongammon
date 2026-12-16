@@ -5,7 +5,7 @@ site_url = "https://hendrikreh.github.io/neongammon/"
 repo_url = "https://github.com/HendrikReh/neongammon"
 repo_name = "HendrikReh/neongammon"
 edit_uri = "edit/main/docs/"
-copyright = "NeonGammon is licensed under MPL-2.0."
+copyright = "The engine is licensed under MPL-2.0. Selected additions are for noncommercial use only."
 
 docs_dir = "docs"
 site_dir = "site"
@@ -14,6 +14,7 @@ use_directory_urls = true
 nav = [
   { "NeonDojo manual" = "https://hendrikreh.github.io/neondojo/" },
   { "NeonGammon manual" = "README.md" },
+  { "Noncommercial additions" = "LICENSE-NONCOMMERCIAL.md" },
   { "Usage & API" = [
     { Engine = "engine.md" },
     { Simulation = "simulation.md" },

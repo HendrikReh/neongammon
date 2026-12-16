@@ -83,6 +83,7 @@ The first row should be **8/5 6/5**. Its equity difference is zero. A negative d
 
 ## Repository Root Docs
 
-- [README.md](https://github.com/HendrikReh/neongammon/blob/main/README.md) — Overview, Quick Start, Apple Silicon build instructions, and MPL-2.0 license summary
+- [README.md](https://github.com/HendrikReh/neongammon/blob/main/README.md) — Overview, Quick Start, Apple Silicon build instructions, and engine licensing
+- [Noncommercial additions](LICENSE-NONCOMMERCIAL.md) — File list and terms for selected scripts, tests, documentation and artwork
 - [CHANGELOG.md](https://github.com/HendrikReh/neongammon/blob/main/CHANGELOG.md) — Release history
 - [CLAUDE.md](https://github.com/HendrikReh/neongammon/blob/main/CLAUDE.md) (mirrored by [AGENTS.md](https://github.com/HendrikReh/neongammon/blob/main/AGENTS.md)) — Coding agent rules, build/test commands, invariants, and gotchas
