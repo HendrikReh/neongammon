@@ -43,6 +43,16 @@ prior SOFA context is relevant, or the work produces reusable guidance.
 - Briefly mention useful SOFA activity or whether the work produced
   knowledge worth contributing.
 
+## NeonGammonSuite training
+
+Before planning training, generating labels, changing routing, comparing engines or qualifying a model, read the [shared roadmap and experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md). Set `SUITE_PURETD` to a current PureTD checkout containing `experiments/suite/README.md` and the queue tool.
+
+1. Run `python3 "$SUITE_PURETD/tools/suite_queue.py" status`. Check previous results and running jobs, including XG and the dashboard. Reuse existing evidence. Record one owner, run ID, frozen splits, baseline hashes, budget and stopping rule before launch.
+2. Use `reserve` with the plan before a heavy job on the shared Mac. Start only after a successful reservation. Run one such job at a time across all three repositories. Reserve latency separately on an idle machine.
+3. Exclude test games from training and model selection, including test roots and all legal successors in both orientations. Report the referee, actual depth, units, denominator and uncertainty. After workers stop, use `finish` with the decision and report, including interrupted or negative results. Record reviewed outcomes in PureTD’s register.
+
+Supply the Stage 11R reference, specialist weights and benchmark manifests. Compare original Snake, v5 and pinned Prob5 on identical fresh roots at raw 1-ply and separately at 2-ply under common cube rules. Classify bar cases from the board and report natural frequency separately from generated stress cases. Keep this coordination tool outside the standalone runtime.
+
 ## Build, Test & Packaging
 
 ### Build the C++ Extension
