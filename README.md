@@ -1,6 +1,6 @@
-<img src="docs/assets/neongammon-logo.svg" alt="NeonGammon logo with three pink checkers forming an N between two turquoise backgammon points" width="128" height="128">
-
-# NeonGammon
+<h1 id="neongammon">
+  <img src="docs/assets/neongammon-banner.svg" alt="NeonGammon — Neural backgammon engine" width="100%">
+</h1>
 
 [![Release](https://img.shields.io/github/v/release/HendrikReh/neongammon)](https://github.com/HendrikReh/neongammon/releases)
 [![NeonDojo manual](https://img.shields.io/badge/NeonDojo%20manual-0969DA)](https://hendrikreh.github.io/neondojo/)
