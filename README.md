@@ -60,13 +60,19 @@ preset_game = simulate_game(players=(DifficultyPolicy(Difficulty.INTERMEDIATE), 
 - **Training & benchmarking framework:** CPU TD(0) self-play, Apple GPU supervised learning via MLX (`neongammon.sl_train`), Modal cloud rollouts (`scripts/modal_rollout.py`), and benchmark/XG comparison tooling.
 - **Test suite & local verification:** Automated `pytest` coverage (encoding golden fixtures, cubeful/match rules, 2-ply parity, simulation, PureTD, difficulty presets, MLX training) plus ASan/UBSan native C++ unit tests.
 
+## NeonGammonSuite training
+
+Use PureTD’s [shared roadmap and experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) to choose work and [reserve the shared Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) before a heavy run. PureTD trains the shared Prob5 and cubeful money networks. NeonGammon supplies the Stage 11R reference, specialists and [benchmark data](docs/benchmarking.md). NeonDojo validates the combined engine, scoring and release readiness.
+
+For Snake, compare the original specialist, v5 and pinned Prob5 on the same fresh positions before fitting another network. Report natural frequency separately from results on deliberately difficult boards. Keep experimental weights outside the wheel.
+
 ## NeonGammon Stage 12 in NeonDojo
 
 The standalone wheel ships `stage11r` (S11R2). [Python `PureTDPolicy`](docs/simulation.md#puretd-checker-policy) is a simulation option. The `stage12` model name applies only to NeonDojo.
 
 [Stage 12](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#experimental-stage-12) runs in NeonDojo’s Rust engine. It combines the Stage 11R Snake specialist with [PureTD’s](https://github.com/HendrikReh/puretd) Prob5 network, cubeful money network and two-sided bearoff table. NeonGammon supplies checker search through 4-ply, cube rules, rollouts and difficulty presets. To try it, launch a NeonDojo source build with `NEONDOJO_NEONGAMMON_MODEL=stage12` and select **NeonGammon**. Selecting [**PureTD**](https://github.com/HendrikReh/neondojo/blob/main/docs/reference/settings.md#puretd) runs its own engine.
 
-For Stage 12, PureTD trains the shared networks. This repository supplies the Stage 11R baseline, specialist weights and [benchmark data](docs/benchmarking.md). NeonDojo’s [comparison](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#reproduce-the-stage-12-comparison) tracks the 0.6–0.8 PR target for raw 1-ply checker play (PureTD 0-ply), separately from the rollout studies below.
+NeonDojo’s [comparison](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#reproduce-the-stage-12-comparison) tracks the 0.6–0.8 PR target for raw 1-ply checker play (PureTD 0-ply), separately from the rollout studies below.
 
 ## Installation & Building on Apple Silicon
 
