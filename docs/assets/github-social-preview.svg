@@ -1,0 +1,240 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="title description">
+  <title id="title">NeonGammon</title>
+  <desc id="description">Neural backgammon engine. Two backgammon points and three pink checkers form an N above the NeonGammon name. A board with pink and turquoise checkers fills the right side.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".3">
+      <stop stop-color="#0f1231"/>
+      <stop offset=".45" stop-color="#080c20"/>
+      <stop offset="1" stop-color="#151234"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#1bdfed" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#1768e6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="berry">
+      <stop stop-color="#ff42b8" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#7213be" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ice" x2=".95" y2=".26">
+      <stop stop-color="#87fff0"/>
+      <stop offset="1" stop-color="#2be7ef"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".8" y2="1">
+      <stop stop-color="#77fff6" stop-opacity=".65"/>
+      <stop offset=".53" stop-color="#956ae1" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#ff52bf" stop-opacity=".55"/>
+    </linearGradient>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#23204c"/>
+      <stop offset="1" stop-color="#090e1b"/>
+    </linearGradient>
+    <linearGradient id="point" x2=".35" y2="1">
+      <stop stop-color="#81ffef"/>
+      <stop offset="1" stop-color="#1bdbed"/>
+    </linearGradient>
+    <linearGradient id="checker" x2=".3" y2="1">
+      <stop stop-color="#ff83bf"/>
+      <stop offset="1" stop-color="#ff3193"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <!-- Custom lettering. The repeated lowercase forms share their outlines. -->
+    <path id="o" fill-rule="evenodd" d="M37 1C15 1 0-14 0-36S15-73 37-73 74-58 74-36 59 1 37 1ZM37-15C48-15 55-23 55-36S48-57 37-57 19-49 19-36 26-15 37-15Z"/>
+    <path id="n" d="M0 0V-71H18V-61C23-69 31-73 42-73 59-73 69-62 69-42V0H50V-39Q50-56 36-56C25-56 19-49 19-37V0Z"/>
+    <path id="m" d="M0 0V-71H18V-61Q25-73 40-73C51-73 58-69 62-60Q70-73 88-73C105-73 114-62 114-43V0H95V-40Q95-56 82-56C72-56 66-49 66-37V0H47V-40Q47-56 34-56C24-56 19-49 19-37V0Z"/>
+    <g id="neon">
+      <path d="M0 0V-96H20L64-34V-96H84V0H65L20-63V0Z"/>
+      <path transform="translate(94)" fill-rule="evenodd" d="M70-13Q59 1 37 1C14 1 0-14 0-36S15-73 36-73Q71-73 71-35V-29H19Q22-14 38-14 52-14 59-23ZM19-42H53Q51-58 36-58 22-58 19-42Z"/>
+      <use xlink:href="#o" x="172"/>
+      <use xlink:href="#n" x="256"/>
+    </g>
+    <g id="gammon">
+      <path d="M95-54V-42C95-16 76 2 49 2 20 2 0-19 0-48S21-98 50-98Q79-98 93-76L77-65Q67-80 50-80C33-80 21-67 21-48S32-16 50-16Q71-16 75-36H48V-54Z"/>
+      <path transform="translate(103)" fill-rule="evenodd" d="M56-71H74V0H56V-10Q48 1 33 1C14 1 0-14 0-36S14-73 33-73Q48-73 56-62ZM37-15C48-15 56-23 56-36S48-57 37-57 19-49 19-36 26-15 37-15Z"/>
+      <use xlink:href="#m" x="190"/>
+      <use xlink:href="#m" x="317"/>
+      <use xlink:href="#o" x="440"/>
+      <use xlink:href="#n" x="524"/>
+    </g>
+    <g id="caption" aria-label="Neural backgammon engine" fill="none" stroke="#c3cfec" stroke-width="3.45" stroke-linejoin="round" stroke-linecap="square">
+      <path transform="translate(0)" d="M0 24V0L18 24V0"/>
+      <path transform="translate(29)" d="M16 0H0V24H16M0 12H13"/>
+      <path transform="translate(56)" d="M0 0V15C0 28 18 28 18 15V0"/>
+      <path transform="translate(85)" d="M0 24V0H10C21 0 21 14 10 14H0M10 14L18 24"/>
+      <path transform="translate(114)" d="M0 24 10 0 20 24M4 16H16"/>
+      <path transform="translate(145)" d="M0 0V24H15"/>
+      <path transform="translate(185)" d="M0 0H10C20 0 20 12 10 12H0V0ZM0 12H11C21 12 21 24 11 24H0V12"/>
+      <path transform="translate(214)" d="M0 24 10 0 20 24M4 16H16"/>
+      <path transform="translate(245)" d="M19 4C13-4 0-1 0 12S13 28 19 20"/>
+      <path transform="translate(275)" d="M0 0V24M17 0 0 17M7 10 18 24"/>
+      <path transform="translate(304)" d="M19 4C13-4 0-1 0 12S13 28 20 21V13H12"/>
+      <path transform="translate(335)" d="M0 24 10 0 20 24M4 16H16"/>
+      <path transform="translate(366)" d="M0 24V0L11 16 22 0V24"/>
+      <path transform="translate(399)" d="M0 24V0L11 16 22 0V24"/>
+      <path transform="translate(432)" d="M11 0C-4 0-4 24 11 24S26 0 11 0Z"/>
+      <path transform="translate(465)" d="M0 24V0L18 24V0"/>
+      <path transform="translate(508)" d="M16 0H0V24H16M0 12H13"/>
+      <path transform="translate(535)" d="M0 24V0L18 24V0"/>
+      <path transform="translate(564)" d="M19 4C13-4 0-1 0 12S13 28 20 21V13H12"/>
+      <path transform="translate(595)" d="M0 0V24"/>
+      <path transform="translate(606)" d="M0 24V0L18 24V0"/>
+      <path transform="translate(635)" d="M16 0H0V24H16M0 12H13"/>
+    </g>
+    <linearGradient id="falloff" gradientUnits="userSpaceOnUse" x1="622" y1="240" x2="728" y2="196">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="1280" height="640">
+      <rect width="1280" height="640" fill="url(#falloff)"/>
+    </mask>
+    <linearGradient id="cyanPoint" x2="0" y2="1">
+      <stop stop-color="#22e0ef" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#22e0ef" stop-opacity=".12"/>
+    </linearGradient>
+    <linearGradient id="rosePoint" x2="0" y2="1">
+      <stop stop-color="#ff45a4" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#ff45a4" stop-opacity=".16"/>
+    </linearGradient>
+    <filter id="railLight" filterUnits="userSpaceOnUse" x="-50" y="-50" width="760" height="100">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <path id="spike" d="M-53 0H53L0 537Z" stroke-width="1.5" stroke-opacity="0.6"/>
+    <radialGradient id="shadow">
+      <stop offset=".46" stop-color="#010215" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#020214" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shine" x2=".28" y2="1">
+      <stop stop-color="#fff" stop-opacity=".78"/>
+      <stop offset=".43" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".67" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".44"/>
+    </linearGradient>
+    <linearGradient id="pinkSide" x1="0" x2="1" y2=".38">
+      <stop stop-color="#b11468"/>
+      <stop offset=".14" stop-color="#ff40a1"/>
+      <stop offset=".28" stop-color="#b11468"/>
+      <stop offset=".68" stop-color="#4e1140"/>
+      <stop offset=".88" stop-color="#b11468"/>
+      <stop offset="1" stop-color="#ff40a1"/>
+    </linearGradient>
+    <linearGradient id="pinkTop" x2=".32" y2="1">
+      <stop stop-color="#ff91c9"/>
+      <stop offset=".69" stop-color="#ff40a1"/>
+      <stop offset="1" stop-color="#ff40a1"/>
+    </linearGradient>
+    <radialGradient id="pinkLight">
+      <stop stop-color="#ff47a7" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#ff47a7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mintLight">
+      <stop stop-color="#1ad3eb" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#1ad3eb" stop-opacity="0"/>
+    </radialGradient>
+    <g id="pink">
+      <circle cx="-7" cy="24" r="72" fill="url(#shadow)"/>
+      <path d="M-44-20A48.4 48.4 0 0 1 44 20L38 33A48.4 48.4 0 0 1-50-7Z" fill="url(#pinkSide)" stroke="#4e1140" stroke-width="1.5"/>
+      <circle r="48" fill="url(#pinkTop)" stroke="#ff91c9" stroke-width="2"/>
+      <circle r="46.5" fill="none" stroke="url(#shine)" stroke-width="3"/>
+      <circle r="36" fill="none" stroke="url(#shine)" stroke-width="3"/>
+      <circle r="33" fill="#b11468" stroke="#b11468" stroke-width="3"/>
+      <circle cy="2.5" r="30" fill="url(#pinkTop)"/>
+      <path d="M-39-21A44 44 0 0 1 11-43" fill="none" stroke="#fff7fd" stroke-width="2.6" stroke-linecap="round"/>
+    </g>
+    <linearGradient id="mintSide" x1="0" x2="1" y2=".38">
+      <stop stop-color="#136099"/>
+      <stop offset=".14" stop-color="#18d9e7"/>
+      <stop offset=".28" stop-color="#136099"/>
+      <stop offset=".68" stop-color="#073756"/>
+      <stop offset=".88" stop-color="#136099"/>
+      <stop offset="1" stop-color="#18d9e7"/>
+    </linearGradient>
+    <linearGradient id="mintTop" x2=".32" y2="1">
+      <stop stop-color="#87fff4"/>
+      <stop offset=".69" stop-color="#18d9e7"/>
+      <stop offset="1" stop-color="#18d9e7"/>
+    </linearGradient>
+    <g id="mint">
+      <circle cx="-7" cy="24" r="72" fill="url(#shadow)"/>
+      <path d="M-44-20A48.4 48.4 0 0 1 44 20L38 33A48.4 48.4 0 0 1-50-7Z" fill="url(#mintSide)" stroke="#073756" stroke-width="1.5"/>
+      <circle r="48" fill="url(#mintTop)" stroke="#87fff4" stroke-width="2"/>
+      <circle r="46.5" fill="none" stroke="url(#shine)" stroke-width="3"/>
+      <circle r="36" fill="none" stroke="url(#shine)" stroke-width="3"/>
+      <circle r="33" fill="#136099" stroke="#136099" stroke-width="3"/>
+      <circle cy="2.5" r="30" fill="url(#mintTop)"/>
+      <path d="M-39-21A44 44 0 0 1 11-43" fill="none" stroke="#edffff" stroke-width="2.6" stroke-linecap="round"/>
+    </g>
+    <g id="mesh">
+      <path d="M-25 34 101 60 196 6 292 69 393 31 505 58 625-20M-15 145 101 60 74-15M-25 225 66 185 101 60 292 69 245-25M393 31 435-15M292 69 505 58 580 88 790-15M505 58 467-30" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".27"/>
+      <g fill="currentColor">
+        <circle cx="101" cy="60" r="5"/>
+        <circle cx="196" cy="6" r="4"/>
+        <circle cx="292" cy="69" r="5"/>
+        <circle cx="393" cy="31" r="3.5"/>
+        <circle cx="505" cy="58" r="4"/>
+        <circle cx="580" cy="88" r="3"/>
+      </g>
+    </g>
+  </defs>
+  <g>
+    <rect width="1280" height="640" fill="url(#base)"/>
+    <ellipse cx="199" cy="152" rx="530" ry="405" fill="url(#halo)"/>
+    <ellipse cx="232" cy="625" rx="472" ry="345" fill="url(#berry)"/>
+    <ellipse cx="1090" cy="26" rx="548" ry="452" fill="url(#berry)"/>
+    <ellipse cx="1178" cy="642" rx="530" ry="305" fill="url(#halo)"/>
+    <use xlink:href="#mesh" transform="translate(-51 2) scale(.93 1.06)" color="#5ae3ff" opacity=".44"/>
+    <use xlink:href="#mesh" transform="translate(1232 -3) scale(-1.13 1.09)" color="#9580fe" opacity=".42"/>
+    <use xlink:href="#mesh" transform="translate(-62 648) scale(1.04 -1.24)" color="#ff6ab8" opacity=".41"/>
+    <use xlink:href="#mesh" transform="translate(1240 646) scale(-.96 -1.21)" color="#5c8cff" opacity=".43"/>
+    <!-- A close-up of one quadrant of the board. -->
+    <g mask="url(#fade)">
+      <g transform="matrix(1.075 -.345 .46 .892 564 268)">
+        <path d="M-300 0H672V810H-300Z" fill="#141638"/>
+        <use xlink:href="#spike" x="56" fill="url(#cyanPoint)" stroke="#22e0ef"/>
+        <use xlink:href="#spike" x="168" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <use xlink:href="#spike" x="280" fill="url(#cyanPoint)" stroke="#22e0ef"/>
+        <use xlink:href="#spike" x="392" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <use xlink:href="#spike" x="504" fill="url(#cyanPoint)" stroke="#22e0ef"/>
+        <use xlink:href="#spike" x="616" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <path d="M-40-34H700V0H-40Z" fill="#141538"/>
+        <path d="M-40-34H700M-40 0H700" stroke="#6984f8" stroke-width="2"/>
+        <path d="M-40-6H700" stroke="#58bbff" stroke-width="6" filter="url(#railLight)"/>
+        <path d="M-40-6H700" stroke="#adfaff" stroke-width="2"/>
+        <ellipse cx="168" cy="144" rx="117" ry="283" fill="url(#pinkLight)"/>
+        <ellipse cx="392" cy="200" rx="117" ry="360" fill="url(#mintLight)"/>
+        <use xlink:href="#mint" x="392" y="51"/>
+        <use xlink:href="#pink" x="168" y="51"/>
+        <use xlink:href="#mint" x="392" y="153"/>
+        <use xlink:href="#pink" x="168" y="153"/>
+        <use xlink:href="#mint" x="392" y="255"/>
+        <use xlink:href="#pink" x="168" y="255"/>
+        <use xlink:href="#mint" x="392" y="357"/>
+      </g>
+    </g>
+    <!-- The standalone mark is embedded so the SVG also works as an image. -->
+    <g transform="translate(267.8 104) scale(0.9)">
+      <rect width="256" height="256" rx="56" fill="url(#tile)"/>
+      <!-- Two opposing points and three checkers form the N. -->
+      <g filter="url(#glow)">
+        <path d="M32 212 63 44 94 212Z M162 44 193 212 224 44Z" fill="url(#point)"/>
+        <g fill="url(#checker)">
+          <circle cx="100" cy="70" r="26"/>
+          <circle cx="128" cy="128" r="26"/>
+          <circle cx="156" cy="186" r="26"/>
+        </g>
+        <g fill="none" stroke="#1b1234" stroke-opacity=".42" stroke-width="4">
+          <circle cx="100" cy="70" r="17"/>
+          <circle cx="128" cy="128" r="17"/>
+          <circle cx="156" cy="186" r="17"/>
+        </g>
+      </g>
+      <rect x="1" y="1" width="254" height="254" rx="55" fill="none" stroke="url(#edge)" stroke-width="2"/>
+    </g>
+    <g transform="translate(67.48 436) scale(0.68)">
+      <use xlink:href="#neon" fill="url(#ice)"/>
+      <use xlink:href="#gammon" x="335" fill="#f6f7ff"/>
+    </g>
+    <use xlink:href="#caption" transform="translate(68.89 478) scale(0.965)"/>
+  </g>
+</svg>
