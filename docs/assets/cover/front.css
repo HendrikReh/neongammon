@@ -24,17 +24,20 @@
 }
 
 .front {
-  --ink: #241f19;
-  --text: #504b44;
-  --paper: #fffcf5;
-  --rule: #e2dbce;
-  --accent: #168778;
-  --soft: #6ad6c2;
-  --link: #075e55;
-  --wash: #edf6ef;
-  background: var(--paper);
+  --ink: #f7f6ff;
+  --text: #cbd2e9;
+  --paper: #0b0d23;
+  --rule: #31355a;
+  --accent: #28dfed;
+  --soft: #ff65b1;
+  --link: #68ecfa;
+  --wash: #151735;
+  background:
+    radial-gradient(ellipse 42% 34rem at 76% 18rem, #33215e, transparent),
+    radial-gradient(ellipse 40% 24rem at 98% 30rem, #123b5e90, transparent),
+    var(--paper);
   color: var(--ink);
-  color-scheme: light;
+  color-scheme: dark;
   font: 17px/1.55 FrontSans, system-ui, sans-serif;
   text-align: left;
   isolation: isolate;
@@ -54,14 +57,15 @@
 .front [hidden] { display: none; }
 .front .frame { width: min(1160px, 88%); margin-inline: auto; }
 .front .glyph { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
-.front .mast { border-bottom: 1px solid var(--rule); }
+.front .mast { background: var(--paper); border-bottom: 1px solid var(--rule); }
 .front .rail, .front .mark, .front .menu, .front .repo, .front .cta, .front .buttons,
 .front .hint, .front .tag, .front .foot { display: flex; align-items: center; }
 .front .rail { min-height: 84px; gap: clamp(22px, 4vw, 64px); font-weight: 600; font-size: 16px; }
-.front .mark { gap: 10px; font: 600 23px/1.08 FrontMono, monospace; letter-spacing: -.05em; }
+.front .mark { gap: 10px; font: 600 26px/1.08 FrontSans, sans-serif; letter-spacing: -.05em; }
+.front .mark b { color: var(--link); font-weight: inherit; }
 .front .mark img { height: 42px; width: 42px; object-fit: contain; }
 .front .menu { gap: clamp(20px, 3vw, 46px); margin-left: auto; }
-.front .repo, .front .cta { gap: 10px; border: 1px solid #b5aea2; border-radius: 9px; font-weight: 600; line-height: 1.4; }
+.front .repo, .front .cta { gap: 10px; border: 1px solid #656991; border-radius: 9px; font-weight: 600; line-height: 1.4; }
 .front .repo { padding: 9px 15px; }
 .front .repo .glyph { width: 15px; }
 .front .rail :is(.repo, .mark):hover, .front .cta:hover { color: var(--ink); text-decoration: none; }
@@ -75,33 +79,33 @@
   font: 500 13px/1.25 FrontMono, monospace;
   color: var(--link);
   background: var(--wash);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, white);
+  border: 1px solid color-mix(in srgb, var(--link) 36%, var(--paper));
   border-radius: 99px;
 }
 .front .tag::before { content: ""; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
-.front .tag span { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--accent) 50%, white); }
+.front .tag span { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--link) 36%, var(--paper)); }
 .front h1 { margin: 24px 0 30px; font-size: clamp(46px, 5.38vw, 74px); letter-spacing: -.046em; line-height: 1.055; }
 .front h1 span { position: relative; display: inline-block; }
 .front h1 svg { position: absolute; width: 103%; height: .22em; bottom: -.115em; left: -1%; color: var(--accent); z-index: -1; }
-.front .pitch p { max-width: 26.4em; font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; }
+.front .pitch p { max-width: min(94%, 26.4em); font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; }
 .front .buttons { flex-wrap: wrap; margin-block: 30px 16px; gap: 14px; }
-.front .cta { padding: 13px 22px; background: #fffefa; justify-content: center; }
-.front .main-action { background: var(--soft); border-color: var(--accent); box-shadow: 0 2px var(--accent); }
-.front .main-action:hover { background: color-mix(in srgb, var(--soft) 72%, white); border-color: var(--accent); }
+.front .cta { padding: 13px 22px; background: var(--wash); justify-content: center; }
+.front .main-action { color: var(--paper); background: var(--soft); border-color: var(--soft); box-shadow: 0 4px 24px #ff65b122; }
+.front .main-action:hover { color: var(--paper); background: color-mix(in srgb, var(--soft) 78%, white); border-color: var(--soft); }
 .front .cta:active { transform: translateY(1px); box-shadow: none; }
-.front .hint { gap: 9px; color: #615a50; font: 500 14px/1.5 FrontMono, monospace; min-height: 36px; }
+.front .hint { gap: 9px; color: var(--text); font: 500 14px/1.5 FrontMono, monospace; min-height: 36px; }
 .front .hint code { font-size: inherit; overflow-wrap: anywhere; }
 .front .hint .glyph { color: var(--link); }
-.front .art { position: relative; margin-inline: -8% -7%; pointer-events: none; }
-.front .art::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -12% 0;
-  background: radial-gradient(color-mix(in srgb, var(--accent) 35%, var(--paper)) 1px, transparent 1.3px) center / 18px 18px;
-  mask-image: radial-gradient(ellipse, black 20%, transparent 72%);
+/* Frame the board at the right of the 4:1 banner. The left contains the wordmark. */
+.front .art {
+  position: relative;
+  margin-inline: -5% -7%;
+  aspect-ratio: 1.39;
+  overflow: hidden;
+  border-radius: 24px;
+  mask-image: linear-gradient(90deg, transparent, black 16%);
 }
-.front .art img { display: block; width: 100%; height: auto; aspect-ratio: 3/2; object-fit: contain; }
+.front .art img { display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; object-position: right; }
 .front .walk { padding-block: 56px 66px; background: var(--wash); border-block: 1px solid var(--rule); text-align: center; }
 .front .walk h2 { display: flex; align-items: center; justify-content: center; gap: 20px; }
 .front .walk h2::before, .front .walk h2::after { content: ""; width: 54px; height: 10px; border-bottom: 3px solid var(--accent); border-radius: 60%; transform: translateY(-4px) rotate(5deg); }
@@ -111,9 +115,11 @@
 .front .walk li + li::before {
   content: "";
   width: 46%; height: 38px; position: absolute; left: -23%; top: 24px;
-  background: url("trail.svg") center / contain no-repeat;
+  mask: url("trail.svg") center / contain no-repeat;
+  background: var(--link);
+  opacity: .7;
 }
-.front .walk img { display: block; width: 100px; height: 84px; margin: 0 auto 20px; }
+.front .walk img { display: block; filter: drop-shadow(0 0 14px #ff65b120); width: 100px; height: 84px; margin: 0 auto 20px; }
 .front .walk p { margin-top: 12px; font-size: 16.5px; }
 .front .split { display: grid; grid-template-columns: 40% 54%; gap: 30px 6%; padding-block: 82px; }
 .front .split p { margin-top: 16px; }
@@ -149,7 +155,7 @@
   .front .buttons { margin-block: 24px 12px; gap: 9px; }
   .front .cta { font-size: clamp(14px, 4.1vw, 16px); padding-inline: 3.6%; gap: 7px; }
   .front .hint { font-size: min(3.55vw, 14px); gap: 5px; }
-  .front .art { margin-inline: -4%; }
+  .front .art { margin-inline: 0; mask-image: linear-gradient(90deg, transparent, black 12%); }
   .front .walk { padding-block: 46px; }
   .front .walk h2 { gap: 10px; }
   .front .walk h2::before, .front .walk h2::after { width: 30px; }
@@ -167,14 +173,14 @@
   .front .cta { padding: 11px 9px; font-size: 13px; gap: 5px; }
 }
 
-.front .demo { min-width: 0; align-self: center; padding: 26px 30px; border-radius: 15px; color: #fffaf1; background: #282520; }
-.front .demo p { color: #eee8dd; }
+.front .demo { min-width: 0; align-self: center; padding: 26px 30px; border-radius: 15px; color: var(--ink); background: #07081a; border: 1px solid var(--rule); }
+.front .demo p { color: var(--text); }
 .front .demo a { color: var(--soft); }
 .front .demo :focus-visible { outline-color: var(--soft); }
 .front .demo h3 { margin-bottom: 12px; }
 .front .demo code { color: var(--soft); }
 .front .demo pre { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.front .demo button { border: 1px solid #817a6e; padding: 6px 12px; font-size: 14px; border-radius: 6px; margin-top: 18px; }
+.front .demo button { border: 1px solid var(--rule); padding: 6px 12px; font-size: 14px; border-radius: 6px; margin-top: 18px; }
 .front .demo button:hover { color: var(--soft); }
 .front .handbook-link { display: block; padding-block: 18px; text-align: center; background: var(--wash); color: var(--link); font-weight: 600; }
 @media (max-width: 600px) {

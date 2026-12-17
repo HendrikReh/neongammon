@@ -10,6 +10,8 @@
 {% block extrahead %}
   {{ super() }}
   {% if page.canonical_url == config.site_url %}
+    <meta name="theme-color" content="#0b0d23">
+    <link rel="apple-touch-icon" href="assets/cover/neongammon-logo-256.png">
     <link rel="stylesheet" href="assets/cover/front.css">
     <script defer src="assets/cover/copy.js"></script>
   {% endif %}
