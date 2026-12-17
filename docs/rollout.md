@@ -146,6 +146,7 @@ die2 = j % 6 + 1
 ```
 
 This composition of hierarchical permutations ensures that:
+
 - At level 0 (first roll): for every 36 consecutive trials, each of the 36 dice
   outcomes appears exactly once. With 1,296 trials (= 36^2), the first two rolls
   are jointly stratified — every pair of (roll0, roll1) appears exactly once.
@@ -384,6 +385,7 @@ TrialResult run_trial_unified(
 ### Starting Convention
 
 **Post-move start** (`start_post_move = true`):
+
 - The input board is a post-move position (the mover just moved, opponent is
   about to roll). The board is flipped at the start so the opponent moves first.
 - SP parity: `is_sp = (move_num % 2 == 1)` — the first mover (move 0) is the
@@ -400,6 +402,7 @@ TrialResult run_trial_unified(
   sync for subsequent half-moves.
 
 **Pre-roll start** (`start_post_move = false`):
+
 - The input board is a pre-roll position (SP is about to roll). No flip at start.
 - SP parity: `is_sp = (move_num % 2 == 0)` — move 0 is SP's turn.
 - No entry cube flip is applied (the input cube perspective already matches
@@ -460,6 +463,7 @@ whenever the evaluator supports it. Three cube evaluation modes are supported:
   branch cube states are identical across every trial, so escalated move-1
   decisions are computed once per first roll and shared through the move-1
   cube-decision cache (see section 10).
+
 - **Truncated rollout:** Per-branch, call inner
   `RolloutStrategy.cubeful_cube_decision(board, branch.cube)` (single-threaded).
   This mode is not batched across branches because each inner rollout has its
@@ -477,6 +481,7 @@ No-Double equity above the +1.0 cash ceiling). The 1-ply screen keeps this
 affordable.
 
 If the mover doubles:
+
 - **Take:** `cube_value *= 2`, opponent now owns
 - **Beaver:** If the doubler drops an unprofitable beaver (`cd.equity_dt <= -2.0`),
   the branch terminates immediately with `-2 * cube_value / basis_cube` (VR-corrected).
@@ -509,6 +514,7 @@ candidates.
 **Phase 3 — VR Mean Computation:**
 
 When VR is active, evaluate the best move for all 21 rolls at 1-ply:
+
 - For each roll, find the best candidate board via `best_move_probs_for_candidates`
   using the base (1-ply) strategy.
 - Compute the weighted mean across all 21 rolls (cubeless and, if cubeful,
@@ -538,6 +544,7 @@ Pick the best move for the actual dice roll:
 **Phase 4b — VR Luck Computation:**
 
 If VR is active:
+
 1. Get the 1-ply probs of the chosen move. When using base for decisions, reuse
    the VR stored probs. When using N-ply, evaluate the chosen board at 1-ply.
 2. Compute cubeful VR luck for each branch (if cubeful).
@@ -546,6 +553,7 @@ If VR is active:
 **Phase 5 — Terminal Check:**
 
 If the chosen move ends the game (`check_game_over`):
+
 - Compute terminal probs and equity.
 - For cubeful branches: compute terminal value in the appropriate space (equity
   for money games accounting for gammons × cube value; MWC for match play).
@@ -560,6 +568,7 @@ cube ownership (PLAYER <-> OPPONENT) and, for match play, swap away scores.
 ### After the Loop: Truncation
 
 If the trial reaches `truncation_depth` without terminating:
+
 1. **Cubeful branches with N-ply truncation (`truncation_ply > 1`):** make a
    single `cubeful_equity_nply_multi` call over all unfinished branches (they
    share the truncation board and differ only in cube state) with the deep
@@ -603,6 +612,7 @@ Both share dice generation, move0/move1 caches, parallelization, and aggregation
 4. Aggregate per-trial VR-corrected results into mean probs and standard errors.
 
 `RolloutStrategy` implements the `Strategy` interface using this entry point:
+
 - `evaluate_probs(board, …)` → `rollout_position(board).mean_probs`
 - `evaluate(board, …)` → `rollout_position(board).equity`
 
@@ -718,6 +728,7 @@ is true. The response determines the branch's fate:
 When `cube_is_dead(branch.cube)` is true for all branches (e.g.,
 `max_cube_value` is reached), the flag `cube_active` is set to false and all
 cubeful overhead is skipped:
+
 - No cube decisions evaluated.
 - No cubeful VR luck tracked.
 - Branch final equities computed from cubeless VR results with simple scaling.
@@ -894,6 +905,7 @@ independently from checker play strategy.
 ### Evaluation Modes
 
 **1-ply Janowski (default):**
+
 - Get pre-roll probs once: `invert(base.evaluate_probs(flip(board), flip(board)))`.
 - For each active branch, call `cube_decision_1ply(probs, branch.cube, cube_x)`.
   The NN evaluation that produced `probs` is shared across branches; only the
@@ -901,6 +913,7 @@ independently from checker play strategy.
 - Fastest mode, using the standard Janowski interpolation.
 
 **N-ply cubeful recursion (screen + escalate, batched across branches):**
+
 - A 1-ply Janowski screen on shared pre-roll probs flags candidate doubles;
   branches the screen clears keep their cube unchanged (no double). The screen
   is evaluated at the position's `cube_x` and, on endgame boards
@@ -925,6 +938,7 @@ independently from checker play strategy.
 - Serial (1 thread) to avoid nested parallelism within trials.
 
 **Truncated rollout (per-branch):**
+
 - For each active branch, call
   `RolloutStrategy.cubeful_cube_decision(board, branch.cube)`.
 - The inner strategy is a lightweight single-threaded rollout.
@@ -1132,6 +1146,7 @@ same cubeless move selections) and differ only in cube state. They are
 therefore evaluated together in a single batched call.
 
 **N-ply cubeful truncation** (`truncation_ply > 1`):
+
 - Collect the cube state of every unfinished branch into an array `cubes[n]`.
 - Call `cubeful_equity_nply_multi(board, cubes[], n, base, truncation_ply,
   out[], …, probs_out, deep_prefilter=true)`.
@@ -1146,6 +1161,7 @@ therefore evaluated together in a single batched call.
 - The `board` is the **next mover's** pre-roll position (after Phase 6 flip).
 
 **1-ply Janowski truncation** (`truncation_ply == 1`):
+
 - Apply Janowski to the cubeless probs from the last mover's perspective.
 - Requires flipping the cube ownership to match the last mover's view:
   `last_cube = flip_cube_perspective(branch.cube)`.
@@ -1432,6 +1448,7 @@ swap(branch.cube.match.away1, branch.cube.match.away2)
 ```
 
 SP-perspective conversion uses MWC complement:
+
 - SP's MWC = `mwc` when it's SP's turn
 - SP's MWC = `1 - mwc` when it's the opponent's turn
 

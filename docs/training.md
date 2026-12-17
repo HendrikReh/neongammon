@@ -3,10 +3,12 @@
 ## Input Encodings
 
 **Tesauro (196 inputs)** — PureRace only:
+
 - 4 thermometer inputs per point per player (24 points x 2 players x 4 = 192)
 - Plus bar and borne-off per player (4 more)
 
 **Extended (244 inputs)** — Racing/Attacking/Priming/Anchoring:
+
 - 122 features per player
 - [0-95]: Point encoding (same as Tesauro)
 - [96]: Bar / 2.0
@@ -34,6 +36,7 @@ unnatural minima. TD gives realistic probability distributions that SL refines.
    trainer (`neongammon.sl_train`)" below.
 
 **Key training rules:**
+
 - All contact NNs train on ALL contact+crashed data, NOT game-plan subsets
 - Narrow subsets cause catastrophic regression
 - Game plan weight (`--gameplan-weight`) specializes each NN during SL
@@ -158,6 +161,7 @@ backgame/containment nets — see the pair-strategy and backgame sections below)
 
 **Step 1: Write a training driver** using `bgbot_cpp` TD self-play and `neongammon.sl_train` (refer to the historical `run_stage5_training.py` recipe in git history if reproducing a 5-NN run).
 Key parameters to customize:
+
 - `N_HIDDEN` / `N_HIDDEN_PURERACE`: hidden layer sizes for contact / purerace NNs
 - `MODEL_PREFIX` / `TD_MODEL_NAME`: file naming prefix (e.g., `sl_s5s` / `td_s5s`)
 - `CONFIGS`: per-NN SL schedule (epochs, learning rates, game plan weights)
@@ -183,6 +187,7 @@ nohup build/venv/bin/python -u scripts/<your_training_script>.py \
 (TD training, SL training) is internally buffered until the C++ function returns.
 The TD benchmark_interval (default 10k games) triggers a benchmark + CSV write.
 To monitor progress during TD training, check:
+
 - `models/<td_model>_<plan>.weights` file timestamps (updated every benchmark_interval)
 - `models/<td_model>.history.csv` (updated every benchmark_interval with game count +
   elapsed time + benchmark score). Note: CSV writes may also be delayed by OS buffering.
@@ -212,6 +217,7 @@ python scripts/score_benchmark_pr.py --model <name>
 ```
 
 **Estimated timing** (Stage 5 Small — 100h/200h hidden, measured upstream on Windows + RTX 4070S; not re-measured on the Mac):
+
 - TD Phase 1 (200k games @ α=0.1): ~3.9 hours
 - TD Phase 2 (1M games @ α=0.02): ~19 hours
 - SL (5 NNs, ~2500 epochs each): ~2-4 hours (GPU)
@@ -236,6 +242,7 @@ Historical stage drivers (`run_stage5_training.py`, `run_s8_training.py`, `run_s
 The standard 5-NN training schedule (used for Stage 5):
 
 **TD (CPU, serial):**
+
 - Phase 1: 200k games @ α=0.1 (high learning rate for initial learning)
 - Phase 2: 1M games @ α=0.02 (low learning rate for refinement)
 
@@ -297,6 +304,7 @@ MODELS["stage9"] = {
 ### Step 2: Create the Training Script
 
 Start from the historical `run_s8_training.py` driver in git history (or build directly on `bgbot_cpp` + `neongammon.sl_train`) and update these constants:
+
 - `N_HIDDEN`: contact NN hidden size (e.g., 400)
 - `MODEL_PREFIX`: e.g., `'sl_s9'`
 - `TD_MODEL_NAME`: e.g., `'td_s9'`
@@ -364,6 +372,7 @@ The script runs these phases automatically:
 ### Step 6: Record Results
 
 After training completes:
+
 1. Update `docs/model-benchmarks.md` with benchmark results
 2. Update `docs/model-history.md` with the new model details (hidden sizes, GPW values,
    pair-filtered ER results, training scripts)
@@ -373,6 +382,7 @@ After training completes:
 ### Recovery / Partial Reruns
 
 The script supports resuming from any point:
+
 - `--sl-only`: Skip TD, use existing TD weights
 - `--phase34-only`: Skip TD and GPW scan, resume from saved optimal GPW
 - `--score-only`: Skip all training, just score existing weights
@@ -444,6 +454,7 @@ re-rolling out training and benchmark data between rounds to improve target
 quality as the model improves.
 
 **Round 1 — Bootstrap from S8 rollouts:**
+
 1. Roll out all player/opponent backgame training and benchmark positions using
    Stage 8 pair model (1,296 trials, 3-ply cubeless decisions throughout, PubEval
    20/15 prefilter, VR enabled). Output: `*-backgame-*-rollout` files.
@@ -453,6 +464,7 @@ quality as the model improves.
    - Starting from S8 fallback weights (anchoring pair NN)
 
 **Round 2 — Re-rollout with improved model:**
+
 1. Re-roll out all training and benchmark positions using the Stage 9 model
    (same rollout settings: 1,296 trials, 3-ply, VR, PubEval prefilter). The
    improved backgame NNs produce more accurate rollout targets.

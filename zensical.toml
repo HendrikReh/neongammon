@@ -1,6 +1,6 @@
 [project]
-site_name = "NeonGammon Documentation"
-site_description = "Neural-network backgammon engine for Apple Silicon — reference guides, specifications, training runbooks, and benchmarks."
+site_name = "NeonGammon"
+site_description = "Analyze backgammon positions and simulate games with the NeonGammon Python API and command line on Apple Silicon."
 site_url = "https://hendrikreh.github.io/neongammon/"
 repo_url = "https://github.com/HendrikReh/neongammon"
 repo_name = "HendrikReh/neongammon"
@@ -11,34 +11,37 @@ docs_dir = "docs"
 site_dir = "site"
 use_directory_urls = true
 
+extra_css = ["assets/handbook.css"]
+
 nav = [
-  { "NeonDojo manual" = "https://hendrikreh.github.io/neondojo/" },
-  { "NeonGammon manual" = "README.md" },
-  { "Noncommercial additions" = "LICENSE-NONCOMMERCIAL.md" },
+  { "Home" = "README.md" },
   { "Usage & API" = [
     { Engine = "engine.md" },
     { Simulation = "simulation.md" },
     { "API reference" = "api.md" },
     { "Bear-off database" = "bearoff.md" },
   ] },
-  { "Algorithms & Architecture" = [
+  { "Algorithms" = [
     { "Multi-ply search" = "multi-ply.md" },
     { Rollouts = "rollout.md" },
   ] },
-  { "Training & Benchmarking" = [
+  { "Training & benchmarks" = [
     { Training = "training.md" },
     { Benchmarking = "benchmarking.md" },
     { "XG comparison" = "xg-comparison.md" },
     { "Model benchmarks" = "model-benchmarks.md" },
     { "Strength references" = "strength-references.md" },
   ] },
-  { "History & Archives" = [
+  { "Project" = [
     { "Model history" = "model-history.md" },
     { "AI-assisted development" = "vibing.md" },
     { "Verification and releases" = "releasing.md" },
     { "Performance handoff 1" = "performance-handoff.md" },
     { "Performance handoff 2" = "performance-handoff-2.md" },
+    { "Noncommercial additions" = "LICENSE-NONCOMMERCIAL.md" },
   ] },
+  { "NeonDojo" = "https://hendrikreh.github.io/neondojo/" },
+  { "PureTD" = "https://hendrikreh.github.io/puretd/" },
 ]
 
 [project.validation]
@@ -48,9 +51,11 @@ invalid_link_anchors = true
 [project.theme]
 variant = "classic"
 custom_dir = "docs-theme"
+font = false
 logo = "assets/neongammon-logo.svg"
 favicon = "assets/neongammon-logo.svg"
 features = [
+  "navigation.tabs",
   "navigation.sections",
   "navigation.top",
   "navigation.footer",
@@ -90,3 +95,6 @@ toc.slugify.kwds.case = "lower"
 "pymdownx.inlinehilite" = {}
 "pymdownx.superfences" = {}
 "pymdownx.details" = {}
+
+[project.extra]
+social_image = "assets/github-social-preview.png"

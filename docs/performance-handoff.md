@@ -17,6 +17,7 @@ Start with the **mixed-batch rule fix** (section 3): it is a few lines of Python
 | 7. Move generator | done in [#35](https://github.com/HendrikReh/neongammon/pull/35) |
 
 Notes on #30:
+
 - It found three more differences between batch and analyzer, besides the filter:
   - the batch took its probs from the cubeless tree;
   - it routed the cube tree per node, not from the root;
