@@ -7,7 +7,8 @@
 [![NeonGammon manual](https://img.shields.io/badge/NeonGammon%20manual-0969DA)](https://hendrikreh.github.io/neongammon/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%28arm64%29-000000?logo=apple&logoColor=white)](#installation--building-on-apple-silicon)
 [![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.14-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![License: MPL-2.0](https://img.shields.io/github/license/HendrikReh/neongammon)](LICENSE)
+[![Engine license: MPL-2.0](https://img.shields.io/badge/engine-MPL--2.0-blue)](LICENSE)
+[![Selected additions: Noncommercial](https://img.shields.io/badge/selected_additions-Noncommercial-6E5494)](docs/LICENSE-NONCOMMERCIAL.md)
 
 NeonGammon is a neural-network backgammon engine for Apple Silicon Macs, forked from [Open Sage](https://github.com/markbgsage/bgsage). It pairs a C++17 core with a Python package, a command-line interface, and a C ABI facade for ranking checker plays, evaluating cube decisions, running rollouts, measuring roll luck, and simulating games and matches with configurable policies and calibrated opponent presets.
 
@@ -183,26 +184,16 @@ Run `zensical build --clean --strict` to verify page links and section anchors b
 
 ## License
 
-NeonGammon is released under the **Mozilla Public License 2.0** — see [LICENSE](LICENSE).
-Files that came from upstream keep their original copyright notices (Mark Higgins).
+The **engine and Python package** remain under the [Mozilla Public License 2.0](LICENSE).
+This includes Open Sage code and modifications to it, the trained weights in
+`models/` and the bearoff database in `data/`. Commercial use of these components
+remains permitted under the MPL. When distributing modified MPL files, make the
+corresponding source available to recipients under the MPL.
 
-Copyright © 2026 Hendrik Reh for his original contributions to NeonGammon, a fork of Open Sage.
+The [NeonGammon Additions Noncommercial License](docs/LICENSE-NONCOMMERCIAL.md)
+covers only the listed independent scripts, tests, documentation and artwork.
+Commercial use of those additions requires separate permission. Earlier grants
+remain in force. Files outside that list retain their existing terms.
 
-The MPL-2.0 license covers everything in this repository, including the **trained model weights** in
-`models/` and the bearoff database in `data/`. Those aren't source code, so to be
-unambiguous: they are licensed on exactly the same terms as the code, and you are free to
-use them in a commercial product.
-
-In plain English:
-
-* **You can use NeonGammon in a commercial, closed-source product.** Import it, link it,
-  bundle the weights, ship it. Your own code stays yours, under whatever license you choose.
-* **If you modify a file that came from NeonGammon and distribute it, publish that file's
-  source** under the MPL, so the improvement comes back to everyone. Files *you* write remain
-  entirely yours, even when they sit right alongside ours.
-* **Private use carries no obligations at all.** Experiment, retrain, tinker — if you aren't
-  distributing it, nothing is asked of you.
-
-The MPL is file-level copyleft, so the obligation is narrow and predictable: it attaches only
-to the files you changed, and never to the code you build around them. If you do improve the
-engine or train better weights, a pull request is very welcome.
+Upstream files retain Mark Higgins’s copyright notices. Copyright © 2026
+Hendrik Reh for his original contributions to this fork of Open Sage.
