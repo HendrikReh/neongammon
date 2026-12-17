@@ -306,6 +306,7 @@ Rollout levels run in separate subprocesses to avoid OOM from cache accumulation
 | XG Roller++ | 360t, trunc=5, dp=3, late=2@2 | 325.14 | 156.4s |
 
 **Key observations:**
+
 - **XG Roller++ (dp=3)** is the strongest level at 325.14, beating 4-ply (333.59)
   by a significant margin.
 - **XG Roller+ (dp=2)** at 327.82 is close to Roller++ at 40% of the cost.
@@ -374,6 +375,7 @@ RTX 4070S / Windows, Stage 5 production model.
 | **2T (XG Roller+)** | **6.77** | **1,028s** | 360t, trunc=7, dp=2, late=1@2 |
 
 **Key observations:**
+
 - **2T (XG Roller+)** at ER=6.77 is the strongest evaluator tested, beating 3-ply
   (7.33 on same subsample) by 8% and even beating the 4-ply subsample (7.80).
 - **1T (XG Roller)** at ER=9.24 is between 1-ply (10.64) and 2-ply (8.72) on the
@@ -407,6 +409,7 @@ Benchmark run: 2026-03-23, RTX 4070S / Windows, Stage 5 production model.
 | **XG ref** | **3-ply** | **1T** | **+0.598** | | **+0.606** | | **+0.449** | **0.014** | **0.6007** | **0.3801** | **0.1156** | |
 
 **Key observations:**
+
 - **VR is essential:** No-VR has CL SE=0.039 vs VR CL SE=0.006 (6.5x reduction).
   Cubeful SEs also dramatically improved. VR adds ~15x runtime (0.4s → 6.2s at 1-ply)
   but the SE improvement is worth it for any serious analysis.

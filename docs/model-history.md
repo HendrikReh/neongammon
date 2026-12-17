@@ -198,6 +198,7 @@ Checker play is unaffected within noise (paired: 1-ply +0.017 +- 0.011, 2-ply
 | massive | 6.97 / 6.46 -> 3.42 / 2.32 | 8.49 / 7.97 -> 4.23 / 3.09 |
 
 Caveats:
+
 - At 1-ply the flat 0.75 cut the cube PR but raised cube blunders (29 -> 39
   on the full set); the pip slope below brings them back down.
 - Match play is excluded because the same values do not help on the 5-point
@@ -274,6 +275,7 @@ the diagonal of the (value, slope) grid at both levels, and 0.00150 vs
 
 Against the previous flat values (same positions as the fit, so in
 sample):
+
 - 1-ply, flat 0.75: XG cube set 2.00 (42) -> 1.62 (33) vs XG and
   2.36 (39) -> 1.89 (34) vs the NeonGammon reference. Full money benchmark: total
   PR 2.43 -> 2.35, cube 2.36 -> 1.89, checker 2.441 -> 2.435 (paired
@@ -326,6 +328,7 @@ fine-tuned the 13 contact pair nets (Adam, lr 1e-4, up to 20 epochs, best
 epoch by held-out pick regret against the teacher). 1-ply checker play routes
 every candidate to the pre-move board's net, so each net trains on its own
 decisions. Two losses:
+
 - `abs`: MSE of the five probs, the loss of every earlier run;
 - `rank`: MSE of the candidates' equities centred on their decision's mean,
   plus `--anchor` x the abs loss.
@@ -345,6 +348,7 @@ rank 0.1 -0.34 +- 0.10). Paired rank 0.1 - abs at 1P: -0.07 +- 0.08 vs XG,
 -0.15 +- 0.09 vs the rollout.
 
 What it shows:
+
 - Distilling 3-ply into the nets improves 1-ply picks, and the ranking loss
   probably more than plain MSE (not significant on its own). So a
   decision-level loss does carry over to decisions where the earlier
@@ -425,6 +429,7 @@ for player, `classify_game_plan(flip(board))` for opponent. PureRace selected wh
 `sl_s7_{pair}.weights.best` in `models/`. Shared pairs use `sl_s7_prim_anch.weights.best`.
 
 **Training:**
+
 - TD: 300k games @ α=0.1 + 1.5M @ α=0.02 (50% more than S5/S6 due to 16 contact NNs)
 - GPW scan: For each NN, test gpw values (1.5, 3, 5, 7, 10) with pair-filtered
   benchmarks. Pick the gpw that minimizes ER on the NN's specific (player, opponent)
@@ -476,6 +481,7 @@ rollout = bgbot_cpp.create_rollout_pair(weight_paths, hidden_sizes,
 ```
 
 **Training scripts:**
+
 - `scripts/run_stage7_training.py` — TD training
 - `scripts/run_s7_sl_training.py` — GPW scan
 - `scripts/run_s7_sl_phase34.py` — Full SL training (phases 3-4)
@@ -499,12 +505,14 @@ are copies of S5 plan weights (due to fallback).
 **Hidden sizes:** 100h PureRace, 400h for all 16 contact pair NNs.
 
 **Training:** Same pipeline as S7 with these differences:
+
 - Contact NNs: 400h hidden (vs S7's 300h)
 - GPW candidates: [2, 5, 7, 10, 12] (vs S7's [1.5, 3, 5, 7, 10])
 - PureRace: copied from S7 (not retrained)
 - S5 fallback applied after SL training
 
 **Training schedule:**
+
 - TD: 300k games @ α=0.1 + 1.5M @ α=0.02 (same as S7)
 - GPW scan: For each of 13 canonical contact NNs, try gpw in [2, 5, 7, 10, 12]
   with phases 1-2 (100ep@α=20 + 200ep@α=10). Pick gpw minimizing pair-filtered ER.
@@ -1136,6 +1144,7 @@ the twin.
 the best level and 2-ply the worst.
 
 How the run worked:
+
 - `scripts/export_folder_benchmark_xg.py` wrote both references' decisions
   as one-decision `.xg` games, which XG Batch-Analyzed.
 - `scripts/score_folder_vs_xg.py` scores the picks (`picks` computes them,
@@ -1160,6 +1169,7 @@ the S9-play row 951:
 | S11-play twin | 33.98 / 37.58 / 31.30 | -6.28 +- 1.73 | -2.68 +- 1.80 | +3.59 +- 1.79 | -4.82 +- 1.31 / -1.34 +- 0.95 / +3.48 +- 1.26 |
 
 What it shows:
+
 - XG agrees with the twin on all three level differences.
 - On the rebuilt S9-play reference, 3-ply is no longer worst: the three
   levels are level within noise. The split of the table above is gone.
@@ -1175,6 +1185,7 @@ What it shows:
 scored every legal move in the cube-aware 2-ply tree. It skipped the 1-ply
 move filter that cubeless N-ply applies. In 103 of
 the 795 snake checker decisions the pick was a move the filter had pruned:
+
 - At 1-ply that move ranked 7th (median), 0.11 behind the filtered pick.
 - 2-ply valued it 0.044 above the filtered pick.
 - XG and both rollouts put it 0.04-0.06 below.
@@ -1191,6 +1202,7 @@ depends on the reference: the rollouts say clearly yes at 2-ply, XG says
 no. Measured 2026-11-20 with the filtered 2-ply, every pick of both
 configurations graded by XG (`score_folder_vs_xg.py complete` for both
 sets of picks, `data/snake_xg_completion_rr`):
+
 - Switching root routing off changes 384 of the 795 snake checker picks at
   2-ply and 330 at 3-ply.
 - XG takes only its leading moves to full depth. In 179 / 176 of the 384
@@ -1210,6 +1222,7 @@ No-pin minus pin, contribution to snake checker PR over all 795 decisions
 | all changed picks | 3 | 330 | +0.7 / +1.6 (+- 2.1) | -0.6 / +2.8 (+- 2.2 / 1.3) |
 
 What it shows:
+
 - At 3-ply root routing is neutral under both references.
 - At 2-ply the references disagree by ~19 PR, on the decisions XG had
   first left shallow. There the rollouts charge the no-pin pick 0.14
@@ -1245,6 +1258,7 @@ snake folder:
 
 That brings 2-ply level with 1-ply in snakes, not ahead of it. Elsewhere at
 2-ply the change is neutral, and it runs 2.2-2.4x faster:
+
 - money benchmark: checker 1.40 -> 1.38, paired -0.016 +- 0.022, blunders
   40 -> 37, 45 s -> 19 s;
 - 5-point match benchmark: checker 1.22 -> 1.22, paired +0.001 +- 0.012,
@@ -1279,6 +1293,7 @@ checker PR rose 0.59 -> 0.64 (paired +0.044 +- 0.011; 124 decisions worse,
 
 Read only the ranking of the levels. In absolute terms XG and the rollouts
 disagree widely here:
+
 - XG's #1 costs 25.9 / 38.8 against the two rollouts (checker play 26.9 /
   46.3).
 - NeonGammon costs 31-39 against XG.
@@ -1286,6 +1301,7 @@ disagree widely here:
 
 *Why XG and the rollouts disagree in snakes (2026-11-19).* XG misjudges
 the positions themselves. The cube and the move ranking are not the cause:
+
 - **Values, same move, cubeless.** XG's offset from either NeonGammon rollout
   has sd 0.39 equity per decision (P(win) sd 0.12). The two NeonGammon rollouts
   (S9 play, S11 play) agree to 0.07 (P(win) 0.022). In ordinary contact

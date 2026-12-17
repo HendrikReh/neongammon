@@ -19,6 +19,7 @@ XG does not include an API to run its bot engine programmatically, so we could n
 However, we did settle on an approach to test NeonGammon against XG at scale using XG's Batch Analysis function.
 
 Our goal was to compare NeonGammon evaluations against XG evaluations at a comparable level. We compared:
+
 * Sage 3T vs XG Roller ++. Both are truncated rollouts that incorporate variance reduction, truncate after 7 turns, and use 3-ply (or better) for decisions along each simulation path.
 * Sage 2T vs XG Roller +. Like 3T/++ except that they make 2-ply decisions internally.
 * Sage 1T vs XG Roller. Truncated rollouts with 72 (Sage 1T)/42 (XG Roller) paths, use variance reduction, truncate after 5 turns, and use 1-ply evaluations internally.

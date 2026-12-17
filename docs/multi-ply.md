@@ -172,6 +172,7 @@ E_cubeful = E_dead * (1 - x) + E_live * x
 ```
 
 Where:
+
 - `E_dead` = cubeless equity (full gammon values)
 - `E_live` = live-cube equity (piecewise linear function of P(win))
 - `x` = cube efficiency
@@ -194,6 +195,7 @@ p ≥ CP:   E_live = +1 + (W - 1) * (p - CP) / (1 - CP) [too good to double]
 ```
 
 Under Jacoby rule (cube centered), the extreme segments are clamped:
+
 - p < TP: E_live = -1.0 (pass, lose 1 point)
 - p ≥ CP: E_live = +1.0 (double/pass, win 1 point)
 
@@ -228,6 +230,7 @@ normalizes back to the original cube value (since `cl2cf_money` returns equity p
 unit, and the doubled cube is worth 2x).
 
 Decision:
+
 - **Should double:** `min(E_DT, E_DP) > E_ND`
 - **Should take:** `E_DT ≤ E_DP`
 - **Optimal equity:** `should_double ? min(E_DT, E_DP) : E_ND`
@@ -265,6 +268,7 @@ output[2i + 1] = DT branch: cube_value doubled, opponent owns
 ```
 
 Parameters:
+
 - **fTop**: If true, skip DT branch creation (the top level already provides separate
   ND and DT states).
 - **fInvert**: If true, flip all output states to the opponent's perspective (swap
@@ -319,6 +323,7 @@ probs-out buffer — `cubeful_probs_nply`, `cubeful_probs_and_equity_nply`, and
 the rollout's truncation evaluation use this).
 
 **Inputs:**
+
 - `board`: pre-roll position from the roller's perspective
 - `aciCubePos[]`: array of cci cube states (all from roller's perspective)
 - `cci`: count of cube states
@@ -705,12 +710,14 @@ perspective** — "how likely is it that the player who just moved to this posit
 will win?"
 
 `evaluate_probs_nply(board, pre_move_board, plies)`:
+
 - `board` is a post-move position from the current player's perspective
 - `pre_move_board` is the board before the current player moved (used for the
   1-ply base case and root routing)
 - Returns probabilities for the current player
 
 When delegating to `cubeful_equity_nply_multi`:
+
 1. Flip `board` to get the opponent's pre-move board (`opp_board = flip(board)`)
 2. Evaluate `opp_board` with a dead cube (`cube_value=1, max_cube_value=1`) at `plies`
 3. **Invert** and clamp the returned probabilities back to the current player's perspective
@@ -853,6 +860,7 @@ The cubeful recursion memoizes internal nodes in a per-thread open-addressing
 hash table.
 
 **Structure:**
+
 - Fixed-size table: 32,768 entries per thread (power of 2)
 - Linear probing with max 4 probe steps
 - Each entry stores: board, plies, cci, fTop, a fingerprint of the cube-state
@@ -902,6 +910,7 @@ evaluations across threads. It is fed by the dead-cube (cubeless) nodes of the
 cubeful evaluation engine — see [docs/rollout.md](rollout.md#12-parallelization).
 
 **Structure:**
+
 - 2M entries, **lazily materialized** via `std::call_once` (`ensure_entries()`)
   on first lookup/insert so live-cube or 1-ply parallel rollouts never allocate
   its backing array.
@@ -972,6 +981,7 @@ Child nodes use parallel evaluation only when `plies - 1 > 2` and
 already saturates the cores).
 
 **Dispatch strategy:**
+
 - **Nested 4-ply checker subtrees (`ctx.checker != nullptr`, `2 <= n_threads <= 21`):**
   uses `multipy_cooperative_for(21, n_threads, fn)`. Because the calling thread
   may already be a pool worker, `cooperative_for` never blocks waiting for an
@@ -1057,6 +1067,7 @@ Where `MWC_dead` is the cubeless MWC and `MWC_live` is computed via piecewise li
 interpolation using cash points derived recursively from the MET.
 
 **Cash point computation** (`get_match_points`):
+
 1. Find the dead-cube level: highest cube value where both players can survive a
    recube
 2. At dead-cube levels: `CP = (DTL - DP) / (DTL - DTW)` using MET values
@@ -1066,6 +1077,7 @@ interpolation using cash points derived recursively from the MET.
    effective cube is 2×cv
 
 Three `cl2cf_match` variants by ownership:
+
 - **Centered:** 3-region piecewise linear (opponent too good | doubling window |
   player too good)
 - **Player owns:** 2-region (below CP | above CP)
@@ -1131,6 +1143,7 @@ single wins/losses only. `jacoby_active()` returns true when:
 `jacoby && is_money() && owner == CENTERED`.
 
 **Effects on evaluation:**
+
 - Terminal equity: `2 * P(win) - 1` (gammons zeroed)
 - Live-cube extreme segments clamped to ±1.0
 - Dead-cube equity still uses full gammon values (Janowski formulation)
@@ -1204,6 +1217,7 @@ headline drifted from the plain call's by up to 0.09.)
 Two sections (ND and DT scenarios), each containing 21 player roll entries:
 
 **PlayerRollDetail:**
+
 - die1, die2: dice values
 - post_move_board: board after player's optimal move (player's perspective)
 - cubeful_equity: per-initial-cube, from player's perspective, incorporates
@@ -1213,6 +1227,7 @@ Two sections (ND and DT scenarios), each containing 21 player roll entries:
 - opponent_rolls: 21 OpponentRollDetail entries (absent if terminal/DP)
 
 **OpponentRollDetail:**
+
 - die1, die2: dice values
 - post_move_board: board after opponent's optimal move (player's perspective)
 - cubeful_equity: per-initial-cube, from player's perspective, incorporates

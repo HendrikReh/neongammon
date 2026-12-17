@@ -1,13 +1,13 @@
 # Python and C++ API Reference
 
-The pure-Python `neongammon.weights`, `neongammon.text_export`, `neongammon.settings`,
-`neongammon.runtime`, and `neongammon.sl_train` weight I/O helpers — as well as top-level
-`neongammon.__version__`, `STARTING_BOARD`, `invert_probs`, `validate_board`, `runtime_info`,
-`observe_thread_budgets`, and `ThreadBudgetEvent` — can be imported without loading the native
-`bgbot_cpp` extension. Engine exports such as `BgBotAnalyzer` load and validate
-`bgbot_cpp.ABI_VERSION` on first use.
+Use [`BgBotAnalyzer`](#interfaces) to [rank checker plays](#1-checker-play-analytics),
+[evaluate a position](#2-post-move-position-analytics) or [analyze the cube](#3-cube-action-analytics).
+To play out a game with a chosen policy, see the [simulation guide](simulation.md).
 
-### Runtime Introspection, Thread-Budget Observer & CLI
+## Runtime Introspection, Thread-Budget Observer & CLI
+
+Check the installed version and runtime capabilities, then observe the thread
+budget for an opening 3–1.
 
 ```python
 import neongammon as ng
@@ -22,7 +22,8 @@ with ng.observe_thread_budgets() as events:
 # Covers cubeful (checker_play_nply, cube_decision_nply, ...) and cubeless (MultiPlyStrategy)
 ```
 
-A lean CLI is exposed as both `python -m neongammon` and the `neongammon` console script:
+Run the same commands with `python -m neongammon` or the `neongammon` console script.
+
 - `neongammon --version` — print the installed NeonGammon version
 - `neongammon info [--json]` — print version, ABI, model, bearoff DB, and Accelerate status
 - `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, bundled bearoff DB, and live evaluation
@@ -34,15 +35,17 @@ For `simulate_game()`, `simulate_match()`, and `DifficultyPolicy`, see [the simu
 
 ## Interfaces
 
-**IMPORTANT: When writing scripts or code that needs checker play or cube action
-analysis without targeting a specific model, always use `BgBotAnalyzer` (or its
-convenience factory `create_analyzer(level="1ply", weights=None, cubeful=True, **kwargs)`)
-from `neongammon`.** This is the standard model-independent Python interface — it
-abstracts away whether the production model is a 5-NN, 17-NN pair, or 24-NN
-backgame-aware phased strategy (`stage11r`, Stage 11 R2).
-Do NOT call low-level `bgbot_cpp` functions directly (e.g.
-`evaluate_cube_decision_unified`, `cube_decision_nply_unified`) unless you need to target a
-specific model type or need parameters not exposed by the public API.
+For Python analysis, use `neongammon.BgBotAnalyzer` or
+`create_analyzer(level="1ply", weights=None, cubeful=True, **kwargs)`.
+The public interface selects the production model (`stage11r`, Stage 11 R2)
+and also supports older models. Use the low-level `bgbot_cpp` bindings only
+when you need a specific model type or a parameter outside the public API.
+
+Engine exports such as `BgBotAnalyzer` load the native extension and check
+`bgbot_cpp.ABI_VERSION` on first use. You can import the following without loading the extension.
+
+- Weight and text helpers in `neongammon.weights`, `neongammon.text_export`, `neongammon.settings`, `neongammon.runtime` and `neongammon.sl_train`
+- Top-level exports `__version__`, `STARTING_BOARD`, `invert_probs`, `validate_board`, `runtime_info`, `observe_thread_budgets` and `ThreadBudgetEvent`
 
 The library provides both **Python** and **C++** interfaces across seven categories
 of functionality.
@@ -195,6 +198,7 @@ from the very tree the plain call walks (`cube_decision_nply_with_details` in
 levels), so `equity_nd` / `equity_dt` / the decision equal the plain call's exactly.
 
 `cube.details` — dict with two keys:
+
 - `"nd"` — list of 21 player roll dicts (No Double scenario)
 - `"dt"` — list of 21 player roll dicts (Double/Take scenario)
 
@@ -698,6 +702,7 @@ result = rollout_1t_cube.cube_decision(
 ```
 
 **`ultra_late_threshold` guidance:**
+
 - `BgBotAnalyzer` defaults to `ultra_late_threshold=9999` (no late 1-ply drop); C++ `RolloutConfig` defaults to `2` (fast for short truncated rollouts).
 - Set `ultra_late_threshold=9999` whenever running full rollouts (`truncation_depth=0`) directly through C++ with N-ply or rollout evaluators.
 
