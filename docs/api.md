@@ -13,7 +13,7 @@ budget for an opening 3–1.
 import neongammon as ng
 
 print(ng.__version__)
-info = ng.runtime_info()  # JSON-serializable capabilities, ABI_VERSION, models, Accelerate
+info = ng.runtime_info()  # JSON-serializable capabilities, ABI_VERSION, DCFN SIMD, models, Accelerate
 
 analyzer = ng.BgBotAnalyzer(eval_level="2ply", parallel_threads=2)
 with ng.observe_thread_budgets() as events:
@@ -25,9 +25,9 @@ with ng.observe_thread_budgets() as events:
 Run the same commands with `python -m neongammon` or the `neongammon` console script.
 
 - `neongammon --version` — print the installed NeonGammon version
-- `neongammon info [--json]` — print version, ABI, model, bearoff DB, and Accelerate status
+- `neongammon info [--json]` — print version, ABI, DCFN SIMD backend, models, bearoff DB, and Accelerate status
 - `neongammon probe [--level 1ply|2ply|3ply|4ply] [--threads N] [--json]` — verify native extension, weights, bundled bearoff DB, and live evaluation
-- `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--json]` — evaluate cube action or checker play
+- `neongammon eval [--board ... | --gnubg-id ...] [--dice D1 D2] [--level 2ply] [--model stage13|stage11r] [--gammonless] [--json]` — evaluate cube action or checker play
 
 The 4.0.x probes load the model and check for finite checker and cube equities. From 4.1.0, the probe also verifies SHA-256 digests of the default weights and of the bearoff database. From 4.1.1, `neongammon probe` requires the bundled bearoff database (`data/bearoff_1sided.db`) and fails if it is missing; all CLI `--json` outputs serialize strict JSON (`allow_nan=False`, rejecting non-finite numbers) and handle `OSError`/`TypeError` cleanly with exit code 2. For a runnable example, see [Install and check the engine](README.md#install-and-check-the-engine).
 
@@ -37,30 +37,33 @@ For `simulate_game()`, `simulate_match()`, and `DifficultyPolicy`, see [the simu
 
 For Python analysis, use `neongammon.BgBotAnalyzer` or
 `create_analyzer(level="1ply", weights=None, cubeful=True, **kwargs)`.
-The public interface selects the production model (`stage11r`, Stage 11 R2)
-and also supports older models. Use the low-level `bgbot_cpp` bindings only
-when you need a specific model type or a parameter outside the public API.
+Starting in v6.0, the public interface defaults to **Stage 13** (`stage13`,
+DCFN v6.3 direct-cubeful engine) and also bundles **Stage 11R** (`stage11r`,
+S11R2) for `cubeful=False`, legacy Janowski comparisons, and NeonGammonSuite
+work. Use the low-level `bgbot_cpp` bindings only when you need a specific model
+type or a parameter outside the public API.
 
 Engine exports such as `BgBotAnalyzer` load the native extension and check
-`bgbot_cpp.ABI_VERSION` on first use. You can import the following without loading the extension.
+`bgbot_cpp.ABI_VERSION` (`4` in v6.0) on first use. You can import the following without loading the extension.
 
 - Weight and text helpers in `neongammon.weights`, `neongammon.text_export`, `neongammon.settings`, `neongammon.runtime` and `neongammon.sl_train`
 - Top-level exports `__version__`, `STARTING_BOARD`, `invert_probs`, `validate_board`, `runtime_info`, `observe_thread_budgets` and `ThreadBudgetEvent`
 
 The library provides both **Python** and **C++** interfaces across seven categories
 of functionality.
-All Python functions default to the production model (`stage11r`, Stage 11 R2);
-pass an explicit `WeightConfig` to override the bundled weights or routing.
+All Python functions default to the production model (`stage13`, DCFN v6.3);
+pass `weights=WeightConfig.from_model("stage11r")` to select the bundled Stage 11R model.
 
 ### Board, score and cube inputs
 
 | Input | Meaning |
 | --- | --- |
 | `board` | 26 integers. On points 1–24 the mover’s checkers are positive and the opponent’s are negative. Index 25 counts the mover’s checkers on the bar and index 0 counts the opponent’s. Both bar counts are nonnegative. |
-| `away1`, `away2` | Points still needed by the player and opponent, respectively. Use `(0, 0)` for money play. In a match both must be in 1–25. Longer matches are supported once both players are within that range. For example, a player leading 5–3 in a seven-point match supplies `(2, 4)`. |
+| `away1`, `away2` | Points still needed by the player and opponent, respectively. Use `(0, 0)` for money play. Standard match tables cover 1–25 away, and `>25-away` scores are supported via the analytic Probit+Geometric match equity tail. For example, a player leading 5–3 in a seven-point match supplies `(2, 4)`. |
 | `cube_value`, `cube_owner` | Current cube value and ownership from the player’s perspective. A fresh game starts at `1` and `"centered"`. Use `"player"` or `"opponent"` for an owned cube. |
 | `is_crawford` | Set to `True` for the Crawford game, with a centered cube at 1. After the Crawford game, pass `False`. A one-away score by itself cannot identify the Crawford game. |
 | `jacoby`, `beaver` | Both default to `True` for money analysis. Set either to `False` to match the rules of the game. Match analysis disables both. |
+| `gammonless` | Stage 13 unlimited play only (`False` by default). When `True`, all wins pay `1 × cube` regardless of gammons/backgammons and Jacoby is disabled. Rejected on match play and on `stage11r`. |
 
 Pass a pre-roll board to `cube_action()` and the board before moving plus both dice to `checker_play()`. Each returned move’s board and probabilities are from the mover’s perspective. Pass that board directly to `post_move_analytics()` to evaluate the play. To analyze the opponent’s next turn, use `flip_board()` and express the cube ownership and away scores from the new player’s perspective.
 
@@ -538,32 +541,53 @@ so luck is expressed in match-equity-derived cubeful units automatically.
 **Degenerate positions** (the actual roll missing from the details, or no details
 present) return `None` — the caller decides how to record "no luck computed".
 
-### Model Selection
+### Model Selection & Stage 13 Direct-Cubeful Analytics
 
-Wheels and source distributions bundle the weights for the production model
-(`stage11r`, Stage 11 R2). The shared package manifest lists 21 distinct weight
-files (24 routed slots with shared contact-pair weights) plus the one-sided
-bearoff database. Top-level helpers `PRODUCTION_MODEL`, `MODELS`,
-`default_weights()`, and `WeightConfig` expose the registry without loading the
-native extension. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
+Wheels and source distributions bundle **both** Stage 13 (`stage13`, DCFN v6.3 —
+the v6.0 `PRODUCTION_MODEL`, single file `models/sl_s13_cubeful.dcfn`) and Stage
+11R (`stage11r`, S11R2 — 21 distinct weight files across 24 routed slots) plus
+the one-sided bearoff database (`data/bearoff_1sided.db`, 23 assets total).
+Top-level helpers `PRODUCTION_MODEL`, `MODELS`, `default_weights()`,
+`is_direct_cubeful_model()`, and `WeightConfig` expose the registry without
+loading the native extension. [Package manifest](https://github.com/HendrikReh/neongammon/blob/main/pyproject.toml)
 
 ```python
-from neongammon import BgBotAnalyzer, batch_evaluate, batch_post_move_evaluate
-from neongammon.weights import WeightConfig
+from neongammon import (
+    BgBotAnalyzer,
+    DirectCubefulAnalyzer,
+    STARTING_BOARD,
+    WeightConfig,
+    batch_evaluate,
+    batch_post_move_evaluate,
+)
 
-weights = WeightConfig.from_model("stage11r")
+# Default production model (Stage 13, DCFN v6.3)
+analyzer = BgBotAnalyzer(eval_level="2ply")
+cube = analyzer.cube_action(STARTING_BOARD)
+print(cube.outcomes_optimal.format_summary())  # 78-way settled cube (1..32+) breakdown
 
-# Single-position
-analyzer = BgBotAnalyzer(weights=weights, eval_level="2ply")
+# Gammonless unlimited play (Stage 13 only)
+cube_gml = analyzer.cube_action(STARTING_BOARD, gammonless=True)
 
-# Batch pre-roll
-results = batch_evaluate(positions, eval_level="1ply", weights=weights)
+# Record full rollout trial paths as flat NumPy arrays (Stage 13 rollout)
+rollout_az = BgBotAnalyzer(eval_level="rollout", n_trials=36, parallel_threads=4)
+paths = rollout_az.record_paths(STARTING_BOARD)
 
-# Batch post-move
-results = batch_post_move_evaluate(positions, eval_level="1ply", weights=weights)
+# Explicit Stage 11R selection (required for cubeful=False or Janowski comparisons)
+s11r = WeightConfig.from_model("stage11r")
+legacy = BgBotAnalyzer(weights=s11r, eval_level="2ply", cubeful=False)
+results = batch_evaluate(positions, eval_level="1ply", weights=s11r)
 ```
 
-Models can supply a `routing` table on `WeightConfig`.
+For `stage13`, `MoveAnalysis.outcomes`, `PostMoveAnalysis.outcomes`, and
+`CubeActionResult.outcomes_nd` / `outcomes_dt` / `outcomes_optimal` return a
+lazy :class:`IntuitiveCubefulAnalytics` view over the 78 mutually exclusive
+settled-cube outcome buckets (`1, 2, 4, 8, 16, 32+`, final cube ownership,
+pass vs. bearoff, and single/gammon/backgammon). Stage 13 rejects
+`cubeful=False` and `cube_vig != "direct"`, and never consults `bearoff_1sided.db`
+for evaluations (while keeping `epc()` available on demand).
+
+Routed Stage 11R models can supply a `routing` table on `WeightConfig`.
 The table assigns network slots to contact pairs and optional specialist
 routes. The search checks snake, containment, massive backgames, backgame
 category, early containment, and the side-specific backgame gate in that
@@ -578,11 +602,12 @@ The `stage11r` registry entry provides a concrete example in
 | Type | Used by | Key fields |
 |------|---------|------------|
 | `CheckerPlayResult` | `checker_play()` | `.moves` (list[MoveAnalysis]), `.board`, `.die1`, `.die2`, `.eval_level` |
-| `MoveAnalysis` | In `CheckerPlayResult` | `.board`, `.equity`, `.cubeless_equity`, `.probs`, `.equity_diff`, `.eval_level`, `.std_error`, `.prob_std_errors` |
-| `PostMoveAnalysis` | `post_move_analytics()`, `batch_post_move_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.eval_level`, `.cubeless_se`, `.cubeful_se` |
+| `MoveAnalysis` | In `CheckerPlayResult` | `.board`, `.equity`, `.cubeless_equity`, `.probs`, `.equity_diff`, `.eval_level`, `.std_error`, `.prob_std_errors`, `.outcomes` (Stage 13 78-way analytics) |
+| `PostMoveAnalysis` | `post_move_analytics()`, `batch_post_move_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.eval_level`, `.cubeless_se`, `.cubeful_se`, `.outcomes` (Stage 13) |
 | `CubeDecisionResult` | `cube_decision()`, `batch_cube_action_nply(..., decision_only=True)` | `.equity_nd/dt/dp`, `.equity_dt_unbeavered`, `.should_double`, `.should_take`, `.optimal_equity`, `.optimal_action`, `.is_beaver`, `.eval_level` |
-| `CubeActionResult` | `cube_action()`, `batch_cube_action()`, `batch_cube_action_nply()` | `.equity_nd/dt/dp`, `.equity_dt_unbeavered`, `.should_double`, `.should_take`, `.optimal_action`, `.is_beaver`, `.probs`, `.cubeless_se`, `.equity_nd_se`, `.equity_dt_se`, `.equity_dt_unbeavered_se`, `.details` (optional dict with `"nd"`/`"dt"` keys, with `incl_2ply_details`) |
-| `PositionEval` | `batch_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.equity_nd/dt/dp`, `.optimal_action` |
+| `CubeActionResult` | `cube_action()`, `batch_cube_action()`, `batch_cube_action_nply()` | `.equity_nd/dt/dp`, `.equity_dt_unbeavered`, `.should_double`, `.should_take`, `.optimal_action`, `.is_beaver`, `.probs`, `.cubeless_se`, `.equity_nd_se`, `.equity_dt_se`, `.equity_dt_unbeavered_se`, `.equity_double_gap_se`, `.details` (with `incl_2ply_details`), `.outcomes_nd/dt/optimal` (Stage 13) |
+| `IntuitiveCubefulAnalytics` | Stage 13 `.outcomes*` / `DirectCubefulAnalyzer` | `.win`, `.loss`, `.win_by_pass`, `.single_win`, `.gammon_win`, `.bg_win`, `.cube_probs`, `.by_cube`, `.expected_final_cube`, `.probs78`, `.format_summary()` |
+| `PositionEval` | `batch_evaluate()` | `.probs`, `.cubeless_equity`, `.cubeful_equity`, `.equity_nd/dt/dp`, `.optimal_action`, `.outcomes_nd/dt/optimal` (Stage 13) |
 | `GamePlanResult` | `classify_game_plans()` | `.player`, `.opponent` |
 | `GameStats` | Simulation summary helper | `.n_games`, `.wins`, `.gammons`, `.backgammons`, `.ppg` |
 | `MatchInfo` | Match state helper | `.away1`, `.away2`, `.is_crawford`, `.is_money`, `.is_post_crawford` |
@@ -658,15 +683,17 @@ print(cube.optimal_action, cube.equity_nd, cube.equity_nd_se)
 ### Low-Level `bgbot_cpp` Rollout API (`TrialEvalConfig` & Progress Callback)
 
 > Prefer `BgBotAnalyzer(eval_level="rollout", checker=..., cube=..., target_se=...)`
-> for model-independent rollouts using the 24-NN `stage11r` production model.
-> For direct native access, build a reusable `RolloutStrategy` around a loaded
-> base strategy with `bgbot_cpp.create_rollout_from_base()`.
+> for model-independent rollouts (works for both the default `stage13` DCFN engine
+> and the bundled 24-NN `stage11r` model).
+> For direct native access to the Stage 11R `RolloutStrategy`, build a reusable
+> rollout object around a loaded `stage11r` base strategy with
+> `bgbot_cpp.create_rollout_from_base()`.
 
 ```python
 import bgbot_cpp
-from neongammon import BatchModels
+from neongammon import BatchModels, WeightConfig
 
-models = BatchModels()
+models = BatchModels(WeightConfig.from_model("stage11r"))
 
 # Full rollout, 3-ply for both checker and cube, no ply reductions
 # IMPORTANT: C++ defaults ultra_late_threshold=2 (drops to 1-ply at move 2+);

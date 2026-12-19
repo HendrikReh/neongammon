@@ -1,8 +1,9 @@
 # Model Benchmarks
 
 Historical benchmark results across trained models. Stages 3–9 timings were measured
-upstream on Windows (RTX 4070S); the [five-point difficulty profiles](#five-point-difficulty-profiles)
-and [Stage 11](#stage-10--stage-11-24-nn-backgame-aware-phased-model--production)
+upstream on Windows (RTX 4070S); the [five-point difficulty profiles](#five-point-difficulty-profiles),
+[Stage 11](#stage-10--stage-11-24-nn-backgame-aware-phased-model--bundled), and
+[Stage 13](#stage-13-dcfn-v63-direct-cubeful-engine--v60-production-default)
 production results were measured on Apple Silicon. When a new model stage is trained,
 append its results to the tables below.
 
@@ -17,7 +18,8 @@ append its results to the tables below.
 - [Stage 7](#stage-7-17-nn-pair-strategy-100h-purerace--300h-contact)
 - [Stage 8](#stage-8-17-nn-pair-strategy-100h-purerace--400h-contact-s5-fallback)
 - [Stage 9](#stage-9-19-nn-backgame-aware-pair-strategy-100h-purerace--400h-contact-2-backgame-nns)
-- [Stage 10 & Stage 11 (Production)](#stage-10--stage-11-24-nn-backgame-aware-phased-model--production)
+- [Stage 10 & Stage 11 (Bundled)](#stage-10--stage-11-24-nn-backgame-aware-phased-model--bundled)
+- [Stage 13 (v6.0 Production Default)](#stage-13-dcfn-v63-direct-cubeful-engine--v60-production-default)
 
 ## Summary Table (1-ply)
 
@@ -725,14 +727,15 @@ TINY 1-ply prefilter occasionally drops the right move from 3/4-ply rescoring;
 XG Roller++ at 249.67 is the strongest evaluator and matches the expected
 ordering.
 
-## Stage 10 & Stage 11 (24-NN Backgame-Aware Phased Model — Production)
+## Stage 10 & Stage 11 (24-NN Backgame-Aware Phased Model — Bundled)
 
-`stage11r` (S11R2) is the current `PRODUCTION_MODEL` in `python/neongammon/weights.py`
-(24 NNs: Stage 9's 17 pair NNs with Stage 5's 200h pure-race net + 7 specialized
-backgame/containment/snake/massive NNs). It is `stage11` (S11R1) with the seven
-specialists retrained upstream on Stage-11-played rollouts and the snake rule
-widened; the standard nets are identical, so ordinary play is unchanged. The
-Stage 11 figures in this file and the linked pages were measured with S11R1.
+`stage11r` (S11R2) was the production model through `v5.0.0` and remains
+registered and bundled in `v6.0.0` wheels (24 NNs: Stage 9's 17 pair NNs with
+Stage 5's 200h pure-race net + 7 specialized backgame/containment/snake/massive
+NNs). It is `stage11` (S11R1) with the seven specialists retrained upstream on
+Stage-11-played rollouts and the snake rule widened; the standard nets are
+identical, so ordinary play is unchanged. The Stage 11 figures in this file and
+the linked pages were measured with S11R1.
 
 | `snake broad` reference (1,573 decisions), PR 1P / 2P / 3P / 1T / 2T | M4 Pro (this fork) | Upstream |
 |---|---|---|

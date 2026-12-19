@@ -33,6 +33,10 @@ plays both dice, and no opening cube offer. It ignores `player_on_roll`.
 Unlimited games default to Jacoby and a maximum cube of 1024. Jacoby suppresses
 gammons/backgammons only while the cube remains centered. Pass awards the cube
 before doubling; taking doubles the cube and gives ownership to the taker.
+Pass `gammonless=True` (Stage 13 unlimited only) to score every win as a single
+at the current cube (disabling Jacoby), and `beaver=True` (unlimited only) to
+allow optional beavers (where the responder immediately redoubles to `4 × cube`
+while retaining cube ownership).
 Only the owner or either player with a centered cube can offer a double.
 Before asking a policy, the simulator checks cube ownership, the cube cap,
 Crawford status and whether the roller can already win the match with a single
@@ -44,15 +48,15 @@ Scores cap at the match target, while each game retains raw `points` separately
 from `points_awarded`. Low-level `GameConfig` can supply a game's match context;
 the complete-match driver currently starts at 0-0.
 
-Beavers/raccoons, resignations and automatic opening doubles are not supported.
+Raccoons, resignations and automatic opening doubles are not supported.
 The default complete-match budget is 10,000 recorded turns across all games;
 `max_total_turns` can change it within a bounded range. This limits transcript
 memory as well as computation. Games also have individual `max_turns` limits.
-Policy calls explicitly receive `beaver=False`; never interpret records as
-simulations with those rules. A turn limit raises `SimulationLimitExceeded`,
-without inventing a winner. Caller cancellation raises `SimulationCancelled`;
-provide a `cancel` callback to check between decisions. A native evaluation
-already in progress must finish before cancellation takes effect.
+Policy calls receive `beaver=cfg.beaver` (default `False`) and, when
+`cfg.gammonless` is `True`, `gammonless=True`. A turn limit raises
+`SimulationLimitExceeded`, without inventing a winner. Caller cancellation raises
+`SimulationCancelled`; provide a `cancel` callback to check between decisions. A
+native evaluation already in progress must finish before cancellation takes effect.
 
 Results are versioned JSON-compatible dictionaries. Game `turns` retain every
 decision's pre-roll board, player, cube and away/Crawford context, cube action,
@@ -110,14 +114,49 @@ A policy can also make decisions for an interactive opponent through
 `select_checker_move` and `cube_decision`. Its cube result's `should_double`
 and `should_take` are the policy choices. The equities and optimal action
 describe the underlying analyzer's recommendation. Use `BgBotAnalyzer` for
-reviewing the player's decisions. See the [five-point difficulty benchmark](model-benchmarks.md#five-point-difficulty-profiles)
+reviewing the player's decisions. Starting in v6.0, the four presets are
+re-calibrated for **Stage 13** (`Beginner` 25.80 PR, `Casual` 15.90 PR,
+`Intermediate` 7.57 PR, `Full Strength` 0.26 PR in five-point matches against
+Stage 13 3-ply). See the
+[Stage 13 five-point difficulty calibration](model-benchmarks.md#stage-13-five-point-difficultypolicy-calibration-m4-pro-2026-12-19)
+and historical [Stage 11 profiles](model-benchmarks.md#five-point-difficulty-profiles)
 for measured PR and match conditions.
+
+## Luck-adjusted head-to-head (`neongammon.h2h`)
+
+For engine-vs-engine comparisons with variance reduction, use
+`run_head_to_head()` (or `python -m neongammon.h2h`). It plays parallel
+unlimited games (`match_length=0`) or one-point matches (`match_length=1`)
+across `sage` (`stage13` or `stage11r`), `gnubg` (`GnuBgPolicy`), and `puretd`
+(`PureTDPolicy`), scoring each roll's luck against a fixed 2-ply No-Double
+reference table and reporting raw, luck, and luck-adjusted PPG with paired
+standard errors and 95% confidence intervals.
+
+```python
+from neongammon import run_head_to_head
+
+report = run_head_to_head(
+    player_a="1ply",
+    model_a="stage13",
+    player_b="1ply",
+    model_b="stage11r",
+    reference_model="stage13",
+    games=100,
+    seed=42,
+)
+print(report["summary"]["adjusted"])
+```
+
+Supports custom `start_board`, `start_board_perspective` (`"on_roll"` /
+`"off_roll"` with alternating openers), fixed `first_roll`, `beaver=True`,
+`gammonless=True`, and per-seat decision overrides (`gammonless_a` /
+`gammonless_b`).
 
 ## PureTD checker policy
 
 Pass `PureTDPolicy` as a player in `simulate_game()` to use PureTD’s cubeful
-model for checker play in Jacoby money games. By default, the policy uses a
-Stage 11 R2 (`stage11r`) analyzer at 2-ply for doubling and take/pass decisions.
+model for checker play in Jacoby money games. By default, the policy uses the
+production analyzer (`stage13` in v6.0; pass `analysis=BgBotAnalyzer(weights=WeightConfig.from_model("stage11r"), eval_level="2ply")` for Stage 11R) at 2-ply for doubling and take/pass decisions.
 The analyzer also handles checker play in matches (including Crawford games),
 money games without Jacoby, calls with beavers enabled, and positions where
 the cube has reached its cap or the configured cap is below 64. Simulations
@@ -126,7 +165,7 @@ with omitted `players` use the production 1-ply analyzer on both sides.
 
 ### Build and export on Apple Silicon
 
-The NeonGammon wheel bundles Stage 11 R2. To use PureTD, supply an arm64 C
+The NeonGammon v6.0 wheel bundles both Stage 13 (`stage13`) and Stage 11 R2 (`stage11r`). To use PureTD, supply an arm64 C
 library with ABI 7 and an exported cubeful money checkpoint. Filtered search
 also requires the `bgc_set_search` symbol. The steps below use the tested
 upstream ABI 7 revision and its published four-layer cubeful checkpoint.

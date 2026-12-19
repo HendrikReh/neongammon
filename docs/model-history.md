@@ -14,6 +14,7 @@ Historical model stages, tuning experiments, Apple Silicon performance measureme
 - [Stage 8 (S8)](#stage-8-s8--17-nn-pair-strategy-400h-contact-s5-fallback)
 - [Stage 5 Small (S5S)](#stage-5-small-s5s--fast-filter-model)
 - [Backgame Stages (S10, S11, S11p, S11s, S11m) and Cube Scoring Investigation](#backgame-stages-s10-s11-s11p-s11s-s11m-and-cube-scoring-investigation)
+- [Stage 13 (DCFN v6.3 Direct-Cubeful Engine & M2+ SIMD Port)](#stage-13-dcfn-v63-direct-cubeful-engine--m2-simd-port)
 
 ## Apple Silicon & Analyzer Performance Measurements
 
@@ -368,11 +369,12 @@ Not shipped. The candidates are in `models/rank_diag/` (untracked).
 ## Stage 5 Scores (historical baseline — NOT the production model)
 
 These are Stage 5's numbers, kept as the baseline the later stages are measured
-against. **The production model is `stage11r`** (`PRODUCTION_MODEL` in
-`python/neongammon/weights.py`); its results live in the Stage 11 sections below and
-in `docs/model-benchmarks.md`. The legacy 1-ply contact/race ER and PubEval figures here have
-not been re-run for Stage 11 (use `scripts/score_benchmark_pr.py` or `scripts/benchmark_money.py`
-for current `stage11r` evaluations).
+against. **The current production model is `stage13`** (`PRODUCTION_MODEL` in
+`python/neongammon/weights.py`, while `stage11r` remains bundled); their results
+live in the Stage 11 and Stage 13 sections below and in `docs/model-benchmarks.md`.
+The legacy 1-ply contact/race ER and PubEval figures here have not been re-run
+for later stages (use `scripts/score_benchmark_pr.py` or `scripts/benchmark_money.py`
+for current evaluations).
 
 | Metric (Stage 5) | 1-ply | Target |
 |--------|-------|--------|
@@ -666,9 +668,10 @@ massive), i.e. what the sections below arrived at. The intermediate names
 those sections use — the 20-NN trio, `stage11p` (22), `stage11s` (23),
 `stage11m` (24) — are the history of how it was built and no longer
 resolve; the C++ strategy still accepts 22 or 23 paths for A/B work.
-`stage11` was the production model until 2026-12-02; it is now S11R1, and
-**`stage11r` (S11R2) is the production model** (`PRODUCTION_MODEL` in
-`weights.py`). See [S11R2](#s11r2-stage11r).
+`stage11` was the production model until 2026-12-02 (now S11R1), and
+**`stage11r` (S11R2)** served as the production model through `v5.0.0` (remaining
+bundled in `v6.0.0` alongside the new default [`stage13`](#stage-13-dcfn-v63-direct-cubeful-engine--m2-simd-port)).
+See [S11R2](#s11r2-stage11r).
 
 #### The categorized backgame trio (the first step)
 
@@ -1584,3 +1587,49 @@ with the cube part alone in the second column:
 
 Cube PR is now monotone in ply on both folders, as it always was on the
 S11-play twins.
+
+## Stage 13 (DCFN v6.3 Direct-Cubeful Engine & M2+ SIMD Port)
+
+Promoted as NeonGammon's default production model (`PRODUCTION_MODEL = "stage13"`)
+in **v6.0.0** (2026-12-19), ported from upstream `markbgsage/bgsage` (`06f4adb`),
+while retaining `stage11r` (S11R2) bundled in wheels for `cubeful=False`, legacy
+Janowski comparisons, and NeonGammonSuite benchmarking.
+
+### Architecture & What Was Ported vs. Skipped
+
+- **Ported:** Clean v6.3-only `DirectCubefulEngine` (`cpp/include/bgbot/direct_cubeful.h`,
+  `dcfn_v6_routed.h`, `dcfn_v6_features.h`) loading the single packed binary
+  `models/sl_s13_cubeful.dcfn` (22.9 MB, SHA-256 pinned). Includes 78-way
+  settled-cube outcome analytics (`1..32+`), cubeless probability head, 1P–4P
+  search, 1T–3T/full rollouts with paired cube gap SE (`equity_double_gap_se`),
+  `record_paths()` rollout simulator, `gammonless=True` unlimited play,
+  `>25-away` analytic Probit+Geometric MET, and the luck-adjusted H2H runner
+  (`neongammon.h2h`).
+- **Skipped:** Superseded upstream intermediates (`S11R3`, `branch_net`/`ridge`
+  cube-vig models, upstream `Stage 12` `HybridNNUE-Funnel`), experimental
+  `Stage 14` (`Swift`), and Windows-only XG GUI automation (`_xg_windows.py`).
+- **NeonGammon invariants preserved:** Retained the optimal dropped-beaver
+  (`-2.0`) floor (and `equity_dt_se=0`, `equity_double_gap_se=nd_se` on dropped
+  beavers) across Stage 13 N-ply and rollouts.
+
+### Native Apple Silicon M2+ (`ARMv8.6-A`) SIMD Implementation
+
+Upstream's DCFN v6.3 kernels were x86-64 AVX2/VNNI/F16C only; building on arm64
+without a native port fell back to scalar C++. NeonGammon v6.0 implements a full
+ARMv8.6-A (`-march=armv8.6-a+fp16+dotprod+i8mm`) backend (`neon_i8mm_fp16`):
+
+- **`SharedStemFp16` & 78-way readout:** Native ARMv8.2 FP16 loads/conversions
+  (`vld1q_f16` + `vcvt_f32_f16`/`vcvt_high_f32_f16`) and vectorized
+  `fast_exp128_neg`.
+- **Unified `i8mm` INT8 linear layers (`PackedLinearInt8`):** Weights pack into
+  `[npan][K/8][8 output-pairs × 16B]` (identical byte footprint to AVX2 VNNI).
+  Batched `MR >= 2` micro-kernels execute **`vusmmlaq_s32`** (32 MACs/instruction,
+  24 accumulators for `MR=6` in 29/32 NEON registers with zero spills), while
+  `MR == 1` / odd rows execute **`vusdotq_s32` + `vpaddq_s32`** on the same
+  packed layout.
+- **Verification & Speedup (M4 Pro, 2026-12-19):** Bit-identical to 7 decimal
+  digits vs. `-DBGBOT_DCFN_FORCE_SCALAR` (`max_batch_vs_1 = 0.0`), `6.4×` faster
+  specialist trunk inference (`8.03 us -> 1.26 us/board`), and `5.8×` faster 1T
+  rollouts (`108.7 ms -> 18.9 ms` at 8 threads; `10.2 ms` on all cores).
+- **M1 limitation:** Because `i8mm` (`vusmmlaq_s32`/`vusdotq_s32`) requires
+  ARMv8.6-A (Apple M2 and later), Apple M1 (`ARMv8.5-A`) is unsupported in v6.0.

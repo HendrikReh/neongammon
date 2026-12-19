@@ -33,9 +33,10 @@ Rank backgammon moves and evaluate cube decisions from Python or the command lin
 **Playing in NeonDojo?** The app includes [its own NeonGammon engine](https://hendrikreh.github.io/neondojo/neongammon-native/).
 You can skip the Python installation.
 
-For standalone use, choose a [5.0.0 release wheel](https://github.com/HendrikReh/neongammon/releases/tag/v5.0.0)
-for macOS 14 or later and native ARM64 CPython 3.10–3.14.
+For standalone use, choose a [6.0.0 release wheel](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0)
+for Apple Silicon **M2 or later (`ARMv8.6-A`)**, macOS 14 or later, and native ARM64 CPython 3.10–3.14.
 Match the wheel tag to your interpreter. The example uses `cp312` for Python 3.12.
+Apple M1 (`ARMv8.5-A`, lacking `i8mm`) is not supported in v6.0; M1 users should stay on `v5.0.0`.
 
 The download requires the GitHub CLI signed in to an account with repository access.
 If you already have the wheel, put it in `wheelhouse/` and skip the `gh release download` command.
@@ -43,8 +44,8 @@ If you already have the wheel, put it in `wheelhouse/` and skip the `gh release 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl
-gh release download v5.0.0 --repo HendrikReh/neongammon \
+wheel=neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl
+gh release download v6.0.0 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2
@@ -91,9 +92,9 @@ The first row should be **8/5 6/5**. Its equity difference is zero. A negative d
 
 ## Usage & API
 
-- [Engine behavior](engine.md) explains how Stage 11R selects a network and filters moves.
-- [Python and C++ reference](api.md) covers the analyzer, batch calls and roll luck.
-- [Simulation](simulation.md) covers difficulty presets and the optional [PureTD checker policy](simulation.md#puretd-checker-policy).
+- [Engine behavior](engine.md) explains Stage 13 (DCFN v6.3), bundled Stage 11R routing, and move filters.
+- [Python and C++ reference](api.md) covers `BgBotAnalyzer`, Stage 13 78-way outcomes, batch calls, `record_paths`, `gammonless`, `run_head_to_head`, and roll luck.
+- [Simulation](simulation.md) covers game/match simulation, difficulty presets, luck-adjusted H2H, and the optional [PureTD checker policy](simulation.md#puretd-checker-policy).
 - [Bearoff database](bearoff.md) explains the one-sided tables and effective pip counts.
 
 ## Algorithms & Architecture
@@ -112,7 +113,7 @@ Read the [XG studies](xg-comparison.md), [model results](model-benchmarks.md) an
 
 ## History, Development & Archives
 
-- [Model history](model-history.md) traces the changes through Stage 11R.
+- [Model history](model-history.md) traces the evolution through Stage 11R and Stage 13 (DCFN v6.3).
 - [Verification and releases](releasing.md) covers local checks, wheels and publication.
 - [AI-assisted development](vibing.md) describes the project workflow.
 - Performance reviews cover [PRs 27–36](performance-handoff.md) and [PRs 41–45](performance-handoff-2.md).

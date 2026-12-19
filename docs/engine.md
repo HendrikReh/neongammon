@@ -10,19 +10,19 @@ legacy Janowski analysis, and NeonGammonSuite comparisons. [Simulation API](simu
 
 ## Which engine plays the position?
 
-The table describes default players and the optional PureTD hybrid. Stage 11 is
-the default analyzer model in both the hybrid and the standalone Stage 11
-paths.
+The table describes default players (`stage13` in v6.0) and the optional PureTD
+hybrid. Pass `WeightConfig.from_model("stage11r")` to select the bundled
+Stage 11R evaluator instead.
 
 | Situation | Checker play after the roll | Cube decision before the roll |
 | --- | --- | --- |
-| Filtered PureTD policy, Jacoby money game, cap of 64 or higher, cube below its cap | PureTD searches one opponent reply with a 0.075 equity filter | Stage 11 at 2-ply |
-| Same game once the cube reaches its cap | Stage 11 at 2-ply for the remaining moves | No further doubles |
-| Filtered PureTD policy, Jacoby money game with a cap below 64 | Stage 11 at 2-ply | Stage 11 at 2-ply when a double is legal |
-| Jacoby money game, default players | Stage 11 at 1-ply | Stage 11 at 1-ply |
-| Money game without Jacoby | Stage 11 at 1-ply | Stage 11 at 1-ply |
-| Match outside the Crawford game | Stage 11 at 1-ply with the match score | Stage 11 at 1-ply with the match score and match equity table |
-| Crawford game | Stage 11 at 1-ply with the match score and Crawford state | No doubles |
+| Filtered PureTD policy, Jacoby money game, cap of 64 or higher, cube below its cap | PureTD searches one opponent reply with a 0.075 equity filter | Default analyzer (`stage13`) at 2-ply |
+| Same game once the cube reaches its cap | Default analyzer (`stage13`) at 2-ply for the remaining moves | No further doubles |
+| Filtered PureTD policy, Jacoby money game with a cap below 64 | Default analyzer (`stage13`) at 2-ply | Default analyzer (`stage13`) at 2-ply when a double is legal |
+| Jacoby or gammonless money game, default players | Stage 13 at 1-ply | Stage 13 at 1-ply |
+| Money game without Jacoby | Stage 13 at 1-ply | Stage 13 at 1-ply |
+| Match outside the Crawford game | Stage 13 at 1-ply with the match score | Stage 13 at 1-ply with the match score and match equity table |
+| Crawford game | Stage 13 at 1-ply with the match score and Crawford state | No doubles |
 
 The simulation calls the Cube policy only when a double is legal. There is no
 Cube decision on the opening contest, while the opponent owns the cube, in a
@@ -40,10 +40,10 @@ For a forced PureTD move or pass, the single legal successor is returned
 directly. [PureTD policy](simulation.md#puretd-checker-policy)
 
 `DifficultyPolicy` configures an explicit opponent preset. Beginner, Casual,
-and Intermediate sample cubeful Stage 11 1-ply checker alternatives within
+and Intermediate sample cubeful Stage 13 1-ply checker alternatives within
 a preset equity-loss limit and sometimes vary close Cube decisions. Full
 Strength uses 3-ply checker play and 2-ply cube decisions by default.
-[Opponent difficulty](simulation.md#opponent-difficulty)
+[Opponent difficulty](simulation.md#opponent-difficulty) · [Stage 13 calibration](model-benchmarks.md#stage-13-five-point-difficultypolicy-calibration-m4-pro-2026-12-19)
 
 ### NeonDojo five-point PR benchmark
 
@@ -67,7 +67,31 @@ pools checker and cube equity loss. For stochastic presets it uses the
 expected loss under each preset's choice probabilities. The intervals use
 10,000 bootstrap resamples of whole matches. [Match benchmark](xg-comparison.md#match-play)
 
-## How Stage 11 evaluates board positions
+## How Stage 13 (`stage13`, v6.0 default) evaluates board positions
+
+Stage 13 (**DCFN v6.3**, `models/sl_s13_cubeful.dcfn`) is a unified
+direct-cubeful neural engine. Rather than predicting five cubeless probabilities
+and applying a post-hoc Janowski formula, Stage 13 encodes the board through
+shared FP16 feature stems into specialist INT8 trunks (covering race, contact,
+backgame, containment, and Snake regimes) and conditions a 78-way readout head
+on the full cube and match context (cube value, ownership, Jacoby, beaver,
+`max_cube_value`, `gammonless`, and match score including `>25-away`).
+
+- **78-way cubeful outcomes:** Directly models settled cube levels
+  `1, 2, 4, 8, 16, 32+`, final cube ownership (`centered`, `player`,
+  `opponent`), pass vs. bearoff settlement, and single/gammon/backgammon
+  multipliers, plus a dedicated cubeless probability head.
+- **No bearoff DB during evaluation:** Stage 13 evaluates bearoffs directly in
+  the network without consulting `data/bearoff_1sided.db` (the bundled bearoff
+  database remains available on demand for `BgBotAnalyzer.epc()` and Stage 11R).
+- **Apple Silicon M2+ SIMD:** Packed INT8 linear layers use ARMv8.6-A `i8mm`
+  (`vusmmlaq_s32` / `vusdotq_s32`) and FP16 stems use native NEON FP16
+  conversion (`vcvt_f32_f16` / `vcvt_high_f32_f16`), delivering `6.4×` faster
+  trunk inference and `5.8×` faster 1T rollouts vs. scalar C++ on M4 Pro.
+- **Dropped-beaver invariant:** In unlimited play with beavers enabled, the
+  doubler retains the option to drop an opponent's beaver for `-2.0` equity.
+
+## How Stage 11R (`stage11r`, bundled) evaluates board positions
 
 Stage 11 is a 24-network evaluator. It predicts win, gammon and backgammon
 probabilities. Cube-aware evaluation also accounts for ownership and
@@ -96,9 +120,9 @@ including Cube decisions in the PureTD hybrid. [Network routing](https://github.
 
 | Mode | What the engine searches |
 | --- | --- |
-| Stage 11 `1ply` | Static evaluation with the current dice for checker play. Cube analysis evaluates the pre-roll position. |
-| Stage 11 `2ply` | One opponent reply after a candidate move, weighted over the opponent's dice. The cubeful checker path starts with up to five candidates within 0.08 equity after 1-ply scoring and can promote moves for deeper evaluation. |
-| Stage 11 `3ply` and `4ply` | Two or three further turns. The current cubeful checker path sends all legal moves through the cube-aware tree at these levels. Cubeless search has its own iterative filters. |
+| `stage13` / `stage11r` `1ply` | Static evaluation with the current dice for checker play. Cube analysis evaluates the pre-roll position. |
+| `stage13` / `stage11r` `2ply` | One opponent reply after a candidate move, weighted over the opponent's dice. Stage 13 uses its direct-cubeful search (`DirectCubefulEngine`); Stage 11R starts with up to five candidates within 0.08 equity after 1-ply scoring and can promote moves for deeper evaluation. |
+| `stage13` / `stage11r` `3ply` and `4ply` | Two or three further turns. Stage 13 searches through its direct-cubeful tree; Stage 11R sends all legal moves through its cube-aware tree at these levels (cubeless search has its own iterative filters). |
 | PureTD `checker_plies=0` | Static cubeful scores for all legal candidates. |
 | PureTD `checker_plies=1` | One opponent reply. `root_filter=0.0` searches full width. With `root_filter=0.075`, candidates within 0.075 equity of the best static score survive, together with game-ending moves. With a single survivor, the native filter can select it immediately. |
 
@@ -127,8 +151,8 @@ and variance reduction, and can report standard errors for the estimates.
 | `rollout` (R) | 1,296 | Full by default | 1-ply by default. Depth, trial count and checker/Cube trial policies are configurable. |
 
 Default game simulation uses the policies in the first table. Rollout analysis
-is an explicit choice. With default weights, the trial policies use Stage 11
-with the configured depths. Checker rollouts filter the move list before
+is an explicit choice. With default weights, the trial policies use Stage 13
+(`stage13`, or whichever model is configured) with the configured depths. Checker rollouts filter the move list before
 spending trials. 1T filters at 1-ply. 2T, 3T and full rollouts by default
 apply a wider 1-ply prefilter followed by a tighter 2-ply filter. When more
 than one legal candidate reaches the final filter, the analyzer aims to roll

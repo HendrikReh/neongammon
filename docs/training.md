@@ -156,7 +156,7 @@ For primary Modal documentation links and rollout policy-dependence references (
 
 To train a new 5-NN model (e.g., with different hidden sizes), follow these steps.
 The process is long-running (~25-30 hours total for the historical Stage 5 5-NN schedule;
-the current `stage11r` (Stage 11 R2) production model builds on a 17-NN pair model plus specialized
+the bundled `stage11r` (Stage 11 R2) model builds on a 17-NN pair model plus specialized
 backgame/containment nets — see the pair-strategy and backgame sections below).
 
 **Step 1: Write a training driver** using `bgbot_cpp` TD self-play and `neongammon.sl_train` (refer to the historical `run_stage5_training.py` recipe in git history if reproducing a 5-NN run).
