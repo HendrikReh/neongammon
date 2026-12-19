@@ -20,7 +20,7 @@
 namespace bgbot::python {
 namespace py = pybind11;
 
-constexpr int kAbiVersion = 3;
+constexpr int kAbiVersion = 4;
 
 template <typename T>
 using CArray = py::array_t<T, py::array::c_style | py::array::forcecast>;
@@ -37,6 +37,7 @@ void bind_core(py::module_& module);
 void bind_eval(py::module_& module);
 void bind_rollout(py::module_& module);
 void bind_training(py::module_& module);
+void bind_direct_cubeful(py::module_& module);
 
 // Convert a Python list of 26 ints to a Board
 inline Board list_to_board(const std::vector<int>& v) {

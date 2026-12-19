@@ -7,6 +7,8 @@ import sys
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, batch_cube_action, batch_cube_action_nply
 from neongammon.weights import bearoff_db_path
 

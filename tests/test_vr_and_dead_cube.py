@@ -32,6 +32,8 @@ things, a rolled-out P(backgammon loss) of -45%.
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import bgbot_cpp
 from neongammon import BgBotAnalyzer
 from neongammon.weights import WeightConfig

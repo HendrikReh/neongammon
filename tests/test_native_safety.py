@@ -9,6 +9,8 @@ import weakref
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import bgbot_cpp
 from neongammon import STARTING_BOARD, flip_board
 from neongammon.weights import bearoff_db_path, default_weights

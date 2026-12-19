@@ -6,6 +6,8 @@ from __future__ import annotations
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, STARTING_BOARD, batch_post_move_evaluate
 from neongammon.weights import default_weights
 

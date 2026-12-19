@@ -7,6 +7,8 @@ from unittest.mock import patch
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import neongammon
 from neongammon.strategies import MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE
 from neongammon.weights import WeightConfig

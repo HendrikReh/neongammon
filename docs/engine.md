@@ -2,9 +2,10 @@
 
 NeonGammon has two entry points for different tasks. Use `simulate_game()` or
 `simulate_match()` to play out games with a policy. Use `BgBotAnalyzer` to rank
-moves, examine equities, or analyze cube decisions. The analyzer defaults to
-cubeful Stage 11 (`stage11r`, S11R2) at 1-ply, with optional weights and
-evaluation levels. [Simulation API](simulation.md)
+moves, examine equities, or analyze cube decisions. Starting in v6.0, the
+analyzer defaults to **Stage 13** (`stage13`, DCFN v6.3 direct-cubeful engine)
+at 1-ply, with **Stage 11R** (`stage11r`, S11R2) also bundled for `cubeful=False`,
+legacy Janowski analysis, and NeonGammonSuite comparisons. [Simulation API](simulation.md)
 · [Analyzer configuration](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/facade.py) · [Model registry](https://github.com/HendrikReh/neongammon/blob/main/python/neongammon/weights.py)
 
 ## Which engine plays the position?

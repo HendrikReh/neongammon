@@ -4,6 +4,8 @@
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, STARTING_BOARD, batch_checker_play
 from neongammon.cube_points import cube_action_points
 from neongammon.matchinfo import take_points_dead_cube

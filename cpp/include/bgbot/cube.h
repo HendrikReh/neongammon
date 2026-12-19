@@ -36,6 +36,9 @@ inline void validate_internal_cube_value(int cube_value) {
 // OPPONENT: the opponent owns the cube.
 enum class CubeOwner { CENTERED, PLAYER, OPPONENT };
 
+// Stage 13 unlimited variants. The last two are experimental comparison policies.
+enum class Gammonless : uint8_t { Off, Fitted, Janowski, ZeroPrice };
+
 // Current state of the doubling cube (money game or match play).
 struct CubeInfo {
     int cube_value = 1;                      // 1, 2, 4, 8, ...
@@ -56,13 +59,15 @@ struct CubeInfo {
     // contact_cube_x()). 0 keeps contact_x flat. The average makes it the
     // same from either side, as the race formula in cube_efficiency() does.
     float contact_x_pip_slope = 0.0f;
+    Gammonless gammonless = Gammonless::Off;
 
+    bool singles_only() const { return gammonless != Gammonless::Off; }
     bool is_money() const { return match.is_money(); }
 
     // Is Jacoby rule currently active? Only when: money game + Jacoby enabled +
     // cube has never been turned (centered). Once the cube is turned, gammons count.
     bool jacoby_active() const {
-        return jacoby && is_money() && owner == CubeOwner::CENTERED;
+        return !singles_only() && jacoby && is_money() && owner == CubeOwner::CENTERED;
     }
 };
 
@@ -87,6 +92,7 @@ inline CubeInfo flip_cube_perspective(const CubeInfo& cube) {
     opp.max_cube_value = cube.max_cube_value;
     opp.contact_x = cube.contact_x;
     opp.contact_x_pip_slope = cube.contact_x_pip_slope;
+    opp.gammonless = cube.gammonless;
     return opp;
 }
 
@@ -109,6 +115,11 @@ inline bool can_beaver_after_double(const CubeInfo& ci) {
     return ci.is_money() && ci.beaver
         && ci.cube_value >= 1 && ci.cube_value <= (1 << 26)
         && (ci.max_cube_value == 0 || ci.cube_value <= ci.max_cube_value / 4);
+}
+
+// Upstream alias used by Stage 13 direct cubeful engine.
+inline bool can_beaver(const CubeInfo& ci) {
+    return can_beaver_after_double(ci);
 }
 
 // True when a beaver is legal (4*cv <= max_cube_value) AND the resulting 4*cv
@@ -282,6 +293,9 @@ float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
 // (W=1, L=1, dead-cube equity = 2*P(win)-1).
 float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
                   CubeOwner owner, float cube_x, bool jacoby_active);
+
+// Gammonless unlimited cubeful no-double value from dead-cube DMP equity.
+float gammonless_no_double(float dead, const CubeInfo& ci);
 
 // Cube efficiency (Janowski cube life index x) for a position.
 // Single canonical entry point for all cube life index calculations.

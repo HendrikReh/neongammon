@@ -11,9 +11,13 @@ import time
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import bgbot_cpp
 from neongammon import BgBotAnalyzer, STARTING_BOARD, possible_moves
-from neongammon.weights import PRODUCTION_MODEL, WeightConfig, bearoff_db_path
+from neongammon.weights import WeightConfig, bearoff_db_path
+
+PRODUCTION_MODEL = "stage11r"
 
 
 # Standard contact opening (non-bearoff)

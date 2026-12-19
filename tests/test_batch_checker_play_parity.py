@@ -20,6 +20,8 @@ from unittest.mock import patch
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import (
     BgBotAnalyzer, STARTING_BOARD, batch_checker_play, batch_evaluate,
     batch_post_move_evaluate, flip_board, possible_moves,

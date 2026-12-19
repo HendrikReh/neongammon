@@ -20,13 +20,17 @@ from unittest.mock import patch
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import (
     BatchModels, batch_checker_play, batch_cube_action,
     batch_evaluate, batch_post_move_evaluate, flip_board,
 )
 from neongammon.cubeful import CUBEFUL_FILTERED_PLIES
 from neongammon.strategies import contact_cube_life, contact_cube_slope
-from neongammon.weights import PRODUCTION_MODEL, WeightConfig, default_weights
+from neongammon.weights import WeightConfig
+
+PRODUCTION_MODEL = "stage11r"
 
 from .batch_positions import random_positions
 
@@ -40,7 +44,7 @@ CUBES = [
 POSITIONS = random_positions(12, seed=5, contexts=CUBES)
 PRE_ROLL = [{k: v for k, v in p.items() if k not in ("die1", "die2")} for p in POSITIONS]
 
-MODELS = {PRODUCTION_MODEL: default_weights()}
+MODELS = {PRODUCTION_MODEL: WeightConfig.from_model(PRODUCTION_MODEL)}
 
 
 def _rows(results):

@@ -4,6 +4,8 @@ from importlib.util import find_spec
 from pathlib import Path
 import sys
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parent.parent
 
 # In installed-wheel environments (such as cibuildwheel's `python -I -m pytest`),
@@ -17,3 +19,15 @@ for _mod, _subdir in (("neongammon", "python"), ("bgbot_cpp", "build")):
             _path_str = str(_candidate)
             if _path_str not in sys.path:
                 sys.path.insert(0, _path_str)
+
+
+@pytest.fixture(scope="module")
+def stage11r_default():
+    """Temporarily set PRODUCTION_MODEL to 'stage11r' for Stage 11R-specific regression tests."""
+    import neongammon as ng
+    from neongammon import weights
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(weights, "PRODUCTION_MODEL", "stage11r")
+        mp.setattr(ng, "PRODUCTION_MODEL", "stage11r")
+        yield

@@ -2,7 +2,7 @@
   <img src="docs/assets/neongammon-banner.svg" alt="NeonGammon — Neural backgammon engine" width="100%">
 </h1>
 
-**[Download NeonGammon 5.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v5.0.0)** ·
+**[Download NeonGammon 6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0)** ·
 [Engine handbook](https://hendrikreh.github.io/neongammon/) ·
 [Python API](https://hendrikreh.github.io/neongammon/api/) ·
 [Build from source](#installation--building-on-apple-silicon) ·
@@ -14,7 +14,7 @@ simulate complete matches. This Apple Silicon fork of
 [Open Sage](https://github.com/markbgsage/bgsage) pairs a C++17 engine with
 [Python bindings](cpp/pybind/).
 
-**Apple Silicon · macOS 14 or later · CPython 3.10–3.14**
+**Apple Silicon M2 or later (`ARMv8.6-A`) · macOS 14 or later · CPython 3.10–3.14**
 
 Looking for a board to play on? [NeonDojo](https://hendrikreh.github.io/neondojo/)
 includes its own Rust port of NeonGammon. You can skip the Python installation.
@@ -31,8 +31,8 @@ and skip the `gh release download` command.
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl
-gh release download v5.0.0 --repo HendrikReh/neongammon \
+wheel=neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl
+gh release download v6.0.0 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2
@@ -52,14 +52,13 @@ python -m neongammon eval --dice 3 1 --level 2ply --top 3
 
 | Play | Equity | Difference from best | Win chance |
 | --- | ---: | ---: | ---: |
-| **`8/5 6/5`** | **+0.2339** | **0.0000** | **55.4%** |
-| `24/23 13/10` | −0.0160 | −0.2499 | 49.5% |
-| `13/10 6/5` | −0.0186 | −0.2525 | 49.8% |
+| **`8/5 6/5`** | **+0.2366** | **0.0000** | **55.4%** |
+| `13/10 6/5` | −0.0185 | −0.2551 | 49.9% |
+| `24/23 13/10` | −0.0234 | −0.2601 | 49.6% |
 
-The best move makes the 5-point. Notice that the third play wins slightly
-more often than the second. **Equity** also accounts for the value of the
-outcomes, so the two rankings can differ. These figures use the 5.0.0 wheel
-at 2-ply with the default money-game rules.
+The best move makes the 5-point. **Equity** accounts for the full cubeful value
+of the position, including gammons, backgammons, and future cube turns. These
+figures use the 6.0.0 wheel (`stage13`) at 2-ply with the default money-game rules.
 
 ### Should the opponent double?
 
@@ -108,7 +107,7 @@ NeonGammon uses the **XG convention**. A raw network evaluation counts as
 
 | `eval_level` | What it does |
 | --- | --- |
-| `1ply` | Evaluates the board directly and uses the Janowski model for cubeful equity. |
+| `1ply` | Evaluates the board directly with Stage 13's 78-way direct cubeful network (`stage11r` uses Janowski at 1-ply). |
 | `2ply`, `3ply`, `4ply` | Searches future rolls and replies. Start with `2ply` for interactive analysis. |
 | `truncated1` | Plays 72 trials to a depth of five half-moves using 1-ply play. |
 | `truncated2` | Plays 360 trials to seven half-moves with a 2-ply first move. |
@@ -130,11 +129,39 @@ NeonGammon uses the **XG convention**. A raw network evaluation counts as
 
 ## What it contains
 
-The production evaluator, **Stage 11R** (`stage11r`, S11R2), selects among
-17 game-plan networks and seven specialists for backgames, containment and
-Snake positions. It also uses an exact one-sided bearoff database.
-Apple’s Accelerate framework handles batched evaluations.
+The default production evaluator in v6.0 is **Stage 13** (`stage13`, DCFN v6.3),
+a unified direct-cubeful neural engine (`models/sl_s13_cubeful.dcfn`) that
+predicts 78 mutually exclusive settled-cube outcome buckets (cubes `1` through
+`32+`, final cube ownership, pass vs. bearoff, single/gammon/backgammon) plus
+cubeless probabilities without consulting a bearoff database during evaluation.
+It supports unlimited play (Jacoby, beavers, capped cubes, and `gammonless=True`),
+arbitrary match scores (including `>25-away` via the analytic Probit+Geometric
+match equity tail), recorded rollout path inspection (`record_paths()`), and
+luck-adjusted head-to-head evaluation (`neongammon.h2h`).
+
+**Stage 11R** (`stage11r`, S11R2 — 17 game-plan networks, seven backgame /
+containment / Snake specialists, and the one-sided bearoff database) remains
+registered and bundled in v6.0 wheels for `cubeful=False`, standalone EPC
+lookups, legacy Janowski comparisons, and NeonGammonSuite benchmarking.
+Select it explicitly with `WeightConfig.from_model("stage11r")` or
+`--model stage11r`.
 [Engine behavior](docs/engine.md) · [Model history](docs/model-history.md)
+
+### Apple Silicon M2+ requirement (why M1 is not supported)
+
+NeonGammon v6.0 compiles Stage 13's quantized INT8 + FP16 inference kernels for
+**Apple Silicon M2 and later (`-march=armv8.6-a+fp16+dotprod+i8mm`)**, using:
+
+- **`i8mm` unsigned×signed INT8 matrix multiply (`vusmmlaq_s32`) and mixed-sign dot products (`vusdotq_s32`)** for Stage 13's packed INT8 linear layers (6.4× faster trunk inference and 5.8× faster 1T rollouts vs. scalar C++ on M4 Pro).
+- **Native ARMv8.2 FP16 vector conversion (`vcvt_f32_f16` / `vcvt_high_f32_f16`)** for Stage 13's FP16 feature stems and 78-way readout heads.
+
+**Apple M1 (M1 / M1 Pro / M1 Max / M1 Ultra) is not supported.** The M1
+microarchitecture implements **ARMv8.5-A** and lacks the **ARMv8.6-A `i8mm`**
+extension (`vusmmlaq_s32` / `vusdotq_s32`). Running v6.0 release wheels or
+default source builds on an M1 Mac will terminate with `SIGILL` (illegal
+instruction). M1 users should stay on NeonGammon `v5.0.0`, or if building from
+source for experiments, override `-march` and define `-DBGBOT_DCFN_FORCE_SCALAR`
+to fall back to scalar C++ (unsupported and ~6× slower for Stage 13).
 
 ### How does it compare to XG?
 
@@ -183,9 +210,11 @@ verify the source distribution, installed wheel and CLI.
 
 ## NeonGammon Stage 12 in NeonDojo
 
-The standalone wheel uses **Stage 11R**. The optional Python
-[`PureTDPolicy`](docs/simulation.md#puretd-checker-policy) delegates checker
-play in Jacoby money games to PureTD and keeps cube decisions in NeonGammon.
+The standalone v6.0 wheel defaults to **Stage 13** (`stage13`) while keeping
+**Stage 11R** (`stage11r`, including its Snake specialist) bundled. The optional
+Python [`PureTDPolicy`](docs/simulation.md#puretd-checker-policy) delegates
+checker play in Jacoby money games to PureTD and keeps cube decisions in
+NeonGammon.
 
 [Experimental Stage 12](https://github.com/HendrikReh/neondojo/blob/main/docs/neongammon-native.md#experimental-stage-12)
 runs only in NeonDojo’s Rust engine. It combines PureTD networks and a

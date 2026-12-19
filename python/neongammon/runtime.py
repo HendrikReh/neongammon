@@ -124,6 +124,7 @@ def runtime_info() -> dict[str, Any]:
             "native_path": None,
             "abi_version": None,
             "accelerate_enabled": None,
+            "dcfn_simd_backend": None,
             "cubeful_filtered_plies": None,
             "money_contact_cube_life": None,
             "money_contact_cube_life_pip_slope": None,
@@ -136,6 +137,7 @@ def runtime_info() -> dict[str, Any]:
         "native_path": getattr(native, "__file__", None),
         "abi_version": int(native.ABI_VERSION),
         "accelerate_enabled": bool(native.ACCELERATE_ENABLED),
+        "dcfn_simd_backend": str(native.DCFN_SIMD_BACKEND),
         "cubeful_filtered_plies": sorted(int(p) for p in native.CUBEFUL_FILTERED_PLIES),
         "money_contact_cube_life": {
             int(k): float(v) for k, v in dict(native.MONEY_CONTACT_CUBE_LIFE).items()

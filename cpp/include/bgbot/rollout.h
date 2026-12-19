@@ -299,6 +299,60 @@ public:
         const CubeInfo& cube,
         RolloutProgressCallback progress = nullptr) const;
 
+    // ---- Recorded rollouts (Rollout Simulator / Stage 13 path recording) ----
+    static constexpr int RECORD_TOP_K = 5;
+    static constexpr uint8_t RECORD_PLY_EXACT = 255;
+
+    struct RecordedCandidate {
+        Board board{};                               // post-move, mover perspective
+        float equity = 0.0f;
+        std::array<float, NUM_OUTPUTS> probs{};      // post-move, mover perspective
+        uint8_t ply = 1;                             // 1, N, or RECORD_PLY_EXACT
+    };
+
+    struct RecordedStep {
+        Board board_after{};          // mover perspective; pre-roll board on a pass
+        uint8_t die1 = 0, die2 = 0;   // as rolled; 0, 0 on a pass
+        uint8_t cube_action = 0;      // 0 none, 1 no double, 2 double/take, 3 double/beaver, 4 double/pass
+        int32_t cube_value_before = 1;
+        int8_t cube_owner_before = 0; // mover-relative: 0 centered, 1 mover, 2 opponent
+        int32_t cube_value_after = 1;
+        int8_t cube_owner_after = 0;
+        bool can_double = false;
+        std::array<float, 3> cd_values{};            // ND, DT, DP (NaN when no decision)
+        std::array<float, NUM_OUTPUTS> cd_probs{};   // mover's pre-roll probs (NaN when none)
+        uint8_t cd_ply = 0;                          // 1, N, RECORD_PLY_EXACT; 0 = none
+        std::array<float, NUM_OUTPUTS> probs_after{};// 1-ply post-move, mover view (NaN on a pass)
+        float value_after = 0.0f;                    // 1-ply cubeful value, SP view (NaN on a pass)
+        double luck = 0.0;                           // cubeful roll luck, SP view
+        std::array<double, NUM_OUTPUTS> luck_cl{};   // cubeless roll luck, SP view
+        bool luck_valid = false;                     // false at step 0 and on a pass
+        uint8_t cand_count = 0;
+        uint16_t n_legal = 0;
+    };
+
+    struct RecordedTrial {
+        std::vector<RecordedStep> steps;
+        std::vector<RecordedCandidate> cands;
+        uint8_t end_kind = 0;      // 1 bear-off, 2 pass, 3 move cap
+        int8_t winner = 0;         // +1 SP, -1 other side, 0 cap
+        uint8_t multiplier = 0;    // 1/2/3 at bear-off, 1 for pass, 0 at cap
+        bool jacoby_single = false;
+        int32_t final_cube = 0;
+        int8_t final_owner = 0;    // 0 centered, +1 SP, -1 other side
+        int32_t offered_cube = 0;
+        double raw = 0.0;
+        std::array<double, NUM_OUTPUTS> cl_raw{};
+        std::array<double, NUM_OUTPUTS> cl_cont_luck{};
+    };
+
+    struct RecordedPaths {
+        int n_trials = 0;
+        uint32_t seed = 0;
+        int basis_cube = 1;
+        std::vector<RecordedTrial> trials;
+    };
+
     const RolloutConfig& config() const { return config_; }
 
     // Reseed the rollout RNG (changes the stratified dice). Used to run

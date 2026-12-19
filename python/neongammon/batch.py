@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass
+from typing import Any
 
 from ._native import load_native
 from ._primitives import (
@@ -54,6 +55,14 @@ from ._primitives import (
     _validate_dice,
 )
 from .cubeful import CUBEFUL_FILTERED_PLIES
+from .direct_cubeful import (
+    IntuitiveCubefulAnalytics,
+    _ArrayLazyIntuitiveCubefulAnalytics,
+    _eval_ply_to_label,
+    _flip_owner_str,
+    _gammonless_mode,
+    resolve_direct_weights,
+)
 from .facade import BgBotAnalyzer, _optimal_action
 from .runtime import _notify_thread_budget
 from .strategies import (
@@ -67,6 +76,21 @@ from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, Move
 from .weights import WeightConfig, bearoff_db_path, default_weights
 
 _LEVELS = ("1ply", "2ply", "3ply", "4ply")
+_PLY_LABEL_TABLE: tuple[str, ...] = ("Rollout", "1-ply", "2-ply", "3-ply", "4-ply")
+
+_DIRECT_ENGINE_CACHE: dict[tuple[str, ...], Any] = {}
+_DIRECT_ENGINE_LOCK = threading.Lock()
+
+
+def _get_cached_direct_engine(weights: WeightConfig) -> Any:
+    key = resolve_direct_weights(weights=weights)
+    with _DIRECT_ENGINE_LOCK:
+        eng = _DIRECT_ENGINE_CACHE.get(key)
+        if eng is None:
+            eng = bgbot_cpp.DirectCubefulEngine(*key)
+            eng.set_bifurcation_policy(1, 0.005)
+            _DIRECT_ENGINE_CACHE[key] = eng
+        return eng
 
 #: Cube life of the pre-roll and post-move batch paths: at every depth they
 #: apply Janowski once, at the root, to cubeless probs (N-ply probs from
@@ -178,6 +202,7 @@ class BatchModels:
         self._raw_base = None
         self._base = None
         self._multipy: dict[tuple, object] = {}
+        self._direct_engine = None
 
     @classmethod
     def from_analyzer(cls, analyzer: BgBotAnalyzer) -> BatchModels:
@@ -189,6 +214,17 @@ class BatchModels:
         """The bearoff database, loaded on first use (shared per process), or
         None when off or missing."""
         return load_bearoff_db(self._db_path) if self._db_path else None
+
+    def direct_engine(self):
+        """The Stage 13 :class:`DirectCubefulEngine`, loaded lazily and cached."""
+        if self.weights.strategy_type != "direct_cubeful":
+            raise ValueError(
+                f"direct_engine() requires a direct_cubeful model, got {self.weights.strategy_type!r}"
+            )
+        with self._lock:
+            if self._direct_engine is None:
+                self._direct_engine = _get_cached_direct_engine(self.weights)
+            return self._direct_engine
 
     def base(self):
         """The 1-ply strategy, loaded on first use (bearoff-aware when the
@@ -247,8 +283,8 @@ def _resolve_models(weights, models, bearoff_db) -> BatchModels:
 class PositionEval:
     """Result of evaluating a single pre-roll position."""
 
-    probs: Probabilities
-    cubeless_equity: float
+    probs: Probabilities | None
+    cubeless_equity: float | None
     cubeful_equity: float
     equity_nd: float
     equity_dt: float
@@ -258,6 +294,9 @@ class PositionEval:
     optimal_action: str
     is_beaver: bool = False
     equity_dt_unbeavered: float | None = None
+    outcomes_nd: Any | None = None
+    outcomes_dt: Any | None = None
+    outcomes_optimal: Any | None = None
 
 
 def batch_evaluate(
@@ -269,6 +308,7 @@ def batch_evaluate(
     filter_max_moves: int = 5,
     filter_threshold: float = 0.08,
     jacoby: bool = True,
+    gammonless: bool | str = False,
     beaver: bool = True,
     models: BatchModels | None = None,
     bearoff_db: bool | str | None = None,
@@ -311,8 +351,79 @@ def batch_evaluate(
     jacoby = _validate_bool_flag(jacoby, "jacoby")
     beaver = _validate_bool_flag(beaver, "beaver")
     models = _resolve_models(weights, models, bearoff_db)
+    if models.weights.strategy_type != "direct_cubeful" and (
+        gammonless or any(p.get("gammonless") for p in positions)
+    ):
+        raise ValueError("gammonless requires Stage 13 unlimited play")
     if not positions:
         return []
+
+    if models.weights.strategy_type == "direct_cubeful":
+        eng = models.direct_engine()
+        direct_reqs = []
+        for p in positions:
+            board = _validate_analysis_board(p["board"])
+            cube_value = p.get("cube_value", 1)
+            cube_owner = resolve_owner(p.get("cube_owner", "centered"))
+            away1 = p.get("away1", 0)
+            away2 = p.get("away2", 0)
+            is_crawford = p.get("is_crawford", False)
+            max_cube_value = p.get("max_cube_value", 0)
+            _validate_away_scores(away1, away2)
+            _validate_cube_limit(cube_value, max_cube_value)
+            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
+            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
+            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
+            if row_gml and (away1 > 0 or away2 > 0):
+                raise ValueError("gammonless requires unlimited play")
+            direct_reqs.append({
+                "board": board,
+                "cube_value": cube_value,
+                "cube_owner": cube_owner,
+                "away1": away1,
+                "away2": away2,
+                "is_crawford": is_crawford,
+                "max_cube_value": max_cube_value,
+                "jacoby": False if row_gml else row_jacoby,
+                "beaver": row_beaver,
+                "gammonless": row_gml,
+            })
+        threads = _auto_threads(n_threads, len(direct_reqs), n_plies)
+        _notify_thread_budget(
+            "batch_evaluate",
+            _resolved_thread_budget(threads),
+            plies=n_plies, cubeful=True,
+        )
+        raw_cds = eng.batch_cube_action(
+            direct_reqs,
+            n_plies=n_plies,
+            n_threads=threads,
+            jacoby=jacoby,
+            beaver=beaver,
+            max_cube_value=0,
+        )
+        return [
+            PositionEval(
+                probs=(Probabilities.from_list(list(cd.probs)) if getattr(cd, "has_cubeless", False) else None),
+                cubeless_equity=(float(cd.cubeless_equity) if getattr(cd, "has_cubeless", False) else None),
+                cubeful_equity=float(cd.equity_nd),
+                equity_nd=float(cd.equity_nd),
+                equity_dt=float(cd.equity_dt),
+                equity_dp=float(cd.equity_dp),
+                should_double=bool(cd.should_double),
+                should_take=bool(cd.should_take),
+                optimal_action=_optimal_action(
+                    bool(cd.should_double), bool(cd.should_take), bool(cd.is_beaver)
+                ),
+                is_beaver=bool(cd.is_beaver),
+                equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
+                outcomes_nd=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_nd),
+                outcomes_dt=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_dt),
+                outcomes_optimal=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal),
+            )
+            for cd in raw_cds
+        ]
 
     # Build (board, cube_value, CubeOwner[, away1, away2, is_crawford[, max_cube_value]]) tuples for C++
     cpp_positions = []
@@ -401,6 +512,8 @@ def batch_post_move_evaluate(
     filter_max_moves: int = 5,
     filter_threshold: float = 0.08,
     jacoby: bool = True,
+    gammonless: bool | str = False,
+    beaver: bool = True,
     models: BatchModels | None = None,
     bearoff_db: bool | str | None = None,
 ) -> list[PostMoveAnalysis]:
@@ -442,9 +555,80 @@ def batch_post_move_evaluate(
     n_plies = _check_level(eval_level)
     n_threads = _validate_thread_count(n_threads, "n_threads")
     jacoby = _validate_bool_flag(jacoby, "jacoby")
+    beaver = _validate_bool_flag(beaver, "beaver")
     models = _resolve_models(weights, models, bearoff_db)
+    if models.weights.strategy_type != "direct_cubeful" and (
+        gammonless or any(p.get("gammonless") for p in positions)
+    ):
+        raise ValueError("gammonless requires Stage 13 unlimited play")
     if not positions:
         return []
+
+    if models.weights.strategy_type == "direct_cubeful":
+        level_label = f"{n_plies}-ply"
+        eng = models.direct_engine()
+        direct_reqs = []
+        for p in positions:
+            board = _validate_analysis_board(p["board"])
+            ow_raw = p.get("cube_owner", "centered")
+            cube_owner = resolve_owner(ow_raw)
+            away1 = p.get("away1", 0)
+            away2 = p.get("away2", 0)
+            is_crawford = p.get("is_crawford", False)
+            cube_value = p.get("cube_value", 1)
+            max_cube_value = p.get("max_cube_value", 0)
+            _validate_away_scores(away1, away2)
+            _validate_cube_limit(cube_value, max_cube_value)
+            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
+            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
+            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
+            if row_gml and (away1 > 0 or away2 > 0):
+                raise ValueError("gammonless requires unlimited play")
+            direct_reqs.append({
+                "board": list(bgbot_cpp.flip_board(board)),
+                "cube_value": cube_value,
+                "cube_owner": _flip_owner_str(ow_raw),
+                "away1": away2,
+                "away2": away1,
+                "is_crawford": is_crawford,
+                "max_cube_value": max_cube_value,
+                "jacoby": False if row_gml else row_jacoby,
+                "beaver": row_beaver,
+                "gammonless": row_gml,
+            })
+        threads = _auto_threads(n_threads, len(direct_reqs), n_plies)
+        _notify_thread_budget(
+            "batch_post_move_evaluate",
+            _resolved_thread_budget(threads),
+            plies=n_plies, cubeful=True,
+        )
+        raw_cds = eng.batch_cube_action(
+            direct_reqs,
+            n_plies=n_plies,
+            n_threads=threads,
+            jacoby=jacoby,
+            beaver=beaver,
+            max_cube_value=0,
+        )
+        out_pm: list[PostMoveAnalysis] = []
+        for cd in raw_cds:
+            pm_p: Probabilities | None = None
+            pm_cl: float | None = None
+            if getattr(cd, "has_cubeless", False):
+                cp = list(cd.probs)
+                pm_p = Probabilities.from_list([1.0 - cp[0], cp[3], cp[4], cp[1], cp[2]])
+                pm_cl = -float(cd.cubeless_equity)
+            out_pm.append(
+                PostMoveAnalysis(
+                    probs=pm_p,
+                    cubeless_equity=pm_cl,
+                    cubeful_equity=-float(cd.optimal_equity),
+                    eval_level=level_label,
+                    outcomes=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal).flip_perspective(),
+                )
+            )
+        return out_pm
 
     # Build (board, CubeOwner, cube_value[, away1, away2, is_crawford[, max_cube_value]]) tuples
     cpp_positions = []
@@ -525,6 +709,7 @@ def batch_cube_action(
     filter_max_moves: int = 5,
     filter_threshold: float = 0.08,
     jacoby: bool = True,
+    gammonless: bool | str = False,
     beaver: bool = True,
     models: BatchModels | None = None,
     bearoff_db: bool | str | None = None,
@@ -578,6 +763,7 @@ def batch_cube_action(
         filter_max_moves=filter_max_moves,
         filter_threshold=filter_threshold,
         jacoby=jacoby,
+        gammonless=gammonless,
         beaver=beaver,
         models=models,
         bearoff_db=bearoff_db,
@@ -602,7 +788,13 @@ def batch_cube_action(
             optimal_action=e.optimal_action,
             eval_level=level_label,
             is_beaver=e.is_beaver,
-            equity_dt_unbeavered=e.equity_dt_unbeavered if e.equity_dt_unbeavered is not None else e.equity_dt,
+            equity_dt_unbeavered=(
+                None if e.is_beaver and e.equity_dt_unbeavered is None
+                else (e.equity_dt_unbeavered if e.equity_dt_unbeavered is not None else e.equity_dt)
+            ),
+            outcomes_nd=e.outcomes_nd,
+            outcomes_dt=e.outcomes_dt,
+            outcomes_optimal=e.outcomes_optimal,
         )
         for e in evals
     ]
@@ -617,6 +809,7 @@ def batch_cube_action_nply(
     filter_max_moves: int = 5,
     filter_threshold: float = 0.08,
     jacoby: bool = True,
+    gammonless: bool | str = False,
     beaver: bool = True,
     decision_only: bool = False,
     models: BatchModels | None = None,
@@ -636,10 +829,90 @@ def batch_cube_action_nply(
     n_threads = _validate_thread_count(n_threads, "n_threads")
     jacoby = _validate_bool_flag(jacoby, "jacoby")
     beaver = _validate_bool_flag(beaver, "beaver")
-    bgbot_cpp._validate_batch_move_filter(ply, filter_max_moves, filter_threshold, False)
     models = _resolve_models(weights, models, bearoff_db)
+    if models.weights.strategy_type != "direct_cubeful":
+        if gammonless or any(p.get("gammonless") for p in positions):
+            raise ValueError("gammonless requires Stage 13 unlimited play")
+        bgbot_cpp._validate_batch_move_filter(ply, filter_max_moves, filter_threshold, False)
     if not positions:
         return []
+    if models.weights.strategy_type == "direct_cubeful":
+        eng = models.direct_engine()
+        direct_reqs = []
+        for p in positions:
+            board = _validate_analysis_board(p["board"])
+            value, cap = p.get("cube_value", 1), p.get("max_cube_value", 0)
+            a1, a2 = p.get("away1", 0), p.get("away2", 0)
+            row_jacoby, row_beaver = _normalize_cube_context(
+                value, a1, a2, p.get("jacoby", jacoby), p.get("beaver", beaver), cap,
+                cube_owner=p.get("cube_owner", "centered"),
+                is_crawford=p.get("is_crawford", False),
+            )
+            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
+            if row_gml and (a1 > 0 or a2 > 0):
+                raise ValueError("gammonless requires unlimited play")
+            direct_reqs.append({
+                "board": board,
+                "cube_value": value,
+                "cube_owner": resolve_owner(p.get("cube_owner", "centered")),
+                "away1": a1,
+                "away2": a2,
+                "is_crawford": p.get("is_crawford", False),
+                "max_cube_value": cap,
+                "jacoby": False if row_gml else row_jacoby,
+                "beaver": row_beaver,
+                "gammonless": row_gml,
+            })
+        _notify_thread_budget(
+            "batch_cube_action_nply",
+            _resolved_thread_budget(n_threads),
+            plies=ply, cubeful=True,
+        )
+        raw_cds = eng.batch_cube_action(
+            direct_reqs,
+            n_plies=ply,
+            n_threads=n_threads,
+            jacoby=jacoby,
+            beaver=beaver,
+            max_cube_value=0,
+            with_outcomes=not decision_only,
+        )
+        level_label = f"{ply}-ply"
+        results = []
+        for cd in raw_cds:
+            action = _optimal_action(bool(cd.should_double), bool(cd.should_take), bool(cd.is_beaver))
+            if decision_only:
+                results.append(CubeDecisionResult(
+                    equity_nd=float(cd.equity_nd),
+                    equity_dt=float(cd.equity_dt),
+                    equity_dp=float(cd.equity_dp),
+                    should_double=bool(cd.should_double),
+                    should_take=bool(cd.should_take),
+                    optimal_equity=float(cd.optimal_equity),
+                    optimal_action=action,
+                    eval_level=level_label,
+                    is_beaver=bool(cd.is_beaver),
+                    equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
+                ))
+            else:
+                results.append(CubeActionResult(
+                    probs=(Probabilities.from_list(list(cd.probs)) if getattr(cd, "has_cubeless", False) else None),
+                    cubeless_equity=(float(cd.cubeless_equity) if getattr(cd, "has_cubeless", False) else None),
+                    equity_nd=float(cd.equity_nd),
+                    equity_dt=float(cd.equity_dt),
+                    equity_dp=float(cd.equity_dp),
+                    should_double=bool(cd.should_double),
+                    should_take=bool(cd.should_take),
+                    optimal_equity=float(cd.optimal_equity),
+                    optimal_action=action,
+                    eval_level=level_label,
+                    is_beaver=bool(cd.is_beaver),
+                    equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
+                    outcomes_nd=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_nd),
+                    outcomes_dt=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_dt),
+                    outcomes_optimal=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal),
+                ))
+        return results
     inputs = []
     for p in positions:
         board = _validate_analysis_board(p["board"])
@@ -689,6 +962,7 @@ def batch_checker_play(
     filter_max_moves: int = 5,
     filter_threshold: float = 0.08,
     jacoby: bool = True,
+    gammonless: bool | str = False,
     beaver: bool = True,
     models: BatchModels | None = None,
     bearoff_db: bool | str | None = None,
@@ -748,11 +1022,136 @@ def batch_checker_play(
     n_threads = _validate_thread_count(n_threads, "n_threads")
     jacoby = _validate_bool_flag(jacoby, "jacoby")
     beaver = _validate_bool_flag(beaver, "beaver")
-    bgbot_cpp._validate_batch_move_filter(n_plies, filter_max_moves, filter_threshold,
-                                         n_plies in CUBEFUL_FILTERED_PLIES)
     models = _resolve_models(weights, models, bearoff_db)
+    if models.weights.strategy_type != "direct_cubeful":
+        if gammonless or any(p.get("gammonless") for p in positions):
+            raise ValueError("gammonless requires Stage 13 unlimited play")
+        bgbot_cpp._validate_batch_move_filter(n_plies, filter_max_moves, filter_threshold,
+                                             n_plies in CUBEFUL_FILTERED_PLIES)
     if not positions:
         return []
+
+    if models.weights.strategy_type == "direct_cubeful":
+        level_label = f"{n_plies}-ply"
+        eng = models.direct_engine()
+        direct_reqs = []
+        for p in positions:
+            board = _validate_analysis_board(p["board"])
+            die1, die2 = _validate_dice(p["die1"], p["die2"])
+            cube_value = p.get("cube_value", 1)
+            cube_owner = resolve_owner(p.get("cube_owner", "centered"))
+            max_cube_value = p.get("max_cube_value", 0)
+            away1 = p.get("away1", 0)
+            away2 = p.get("away2", 0)
+            is_crawford = p.get("is_crawford", False)
+            _validate_away_scores(away1, away2)
+            _validate_cube_limit(cube_value, max_cube_value)
+            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
+            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
+            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
+            if row_gml and (away1 > 0 or away2 > 0):
+                raise ValueError("gammonless requires unlimited play")
+            direct_reqs.append({
+                "board": board,
+                "die1": die1,
+                "die2": die2,
+                "cube_value": cube_value,
+                "cube_owner": cube_owner,
+                "away1": away1,
+                "away2": away2,
+                "is_crawford": is_crawford,
+                "max_cube_value": max_cube_value,
+                "jacoby": False if row_gml else row_jacoby,
+                "beaver": row_beaver,
+                "gammonless": row_gml,
+            })
+        _notify_thread_budget(
+            "batch_checker_play",
+            _resolved_thread_budget(n_threads),
+            plies=n_plies, cubeful=True,
+        )
+        (
+            offs_arr,
+            boards_arr,
+            eq_arr,
+            diff_arr,
+            ply_arr,
+            has_cl,
+            cl_eq_arr,
+            probs_arr,
+            p78_arr,
+            sc_arr,
+            so_arr,
+        ) = eng.batch_checker_play_arrays(
+            direct_reqs,
+            n_plies=n_plies,
+            n_threads=n_threads,
+            jacoby=jacoby,
+            beaver=beaver,
+            max_cube_value=0,
+            filter_max_moves=filter_max_moves,
+            filter_threshold=filter_threshold,
+        )
+        offs_list = offs_arr.tolist()
+        boards_list = boards_arr.tolist()
+        eq_list = eq_arr.tolist()
+        diff_list = diff_arr.tolist()
+        ply_list = ply_arr.tolist()
+        sc_list = sc_arr.tolist()
+        so_list = so_arr.tolist()
+        ply_tbl = _PLY_LABEL_TABLE
+        new_prob = object.__new__
+        if has_cl:
+            cl_list = cl_eq_arr.tolist()
+            pr_list = probs_arr.tolist()
+            all_moves = []
+            for k in range(len(eq_list)):
+                pr_k = pr_list[k]
+                p_obj = new_prob(Probabilities)
+                p_obj.win, p_obj.gammon_win, p_obj.backgammon_win, p_obj.gammon_loss, p_obj.backgammon_loss = pr_k
+                pl_code = ply_list[k]
+                lbl = ply_tbl[pl_code] if 0 <= pl_code < 5 else _eval_ply_to_label(pl_code)
+                all_moves.append(
+                    MoveAnalysis(
+                        board=boards_list[k],
+                        equity=eq_list[k],
+                        cubeless_equity=cl_list[k],
+                        probs=p_obj,
+                        equity_diff=diff_list[k],
+                        eval_level=lbl,
+                        outcomes=_ArrayLazyIntuitiveCubefulAnalytics(p78_arr, k, sc_list[k], so_list[k]),
+                    )
+                )
+        else:
+            all_moves = [
+                MoveAnalysis(
+                    board=boards_list[k],
+                    equity=eq_list[k],
+                    cubeless_equity=None,
+                    probs=None,
+                    equity_diff=diff_list[k],
+                    eval_level=(ply_tbl[ply_list[k]] if 0 <= ply_list[k] < 5 else _eval_ply_to_label(ply_list[k])),
+                    outcomes=_ArrayLazyIntuitiveCubefulAnalytics(p78_arr, k, sc_list[k], so_list[k]),
+                )
+                for k in range(len(eq_list))
+            ]
+
+        results = []
+        for i, req in enumerate(direct_reqs):
+            s0 = offs_list[i]
+            s1 = offs_list[i + 1]
+            mvs_i = all_moves[s0:s1]
+            results.append(
+                CheckerPlayResult(
+                    moves=mvs_i,
+                    board=req["board"],
+                    die1=req["die1"],
+                    die2=req["die2"],
+                    eval_level=mvs_i[0].eval_level if mvs_i else level_label,
+                )
+            )
+        return results
 
     # Build input dicts with CubeOwner enum for C++
     cpp_inputs = []

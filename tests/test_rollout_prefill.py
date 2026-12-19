@@ -5,8 +5,11 @@ and nested trial rollouts must preserve parent move-candidate buffers."""
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, TrialEvalConfig, WeightConfig
-from neongammon.weights import PRODUCTION_MODEL
+
+PRODUCTION_MODEL = "stage11r"
 
 # Contact positions with live cubes that exercise move-0 / move-1 prefill and VR.
 _CONTACT_CUBE = [1, -2, 0, 0, 2, 2, 3, 0, 3, 0, 0, 2, -3, 2, -1, 0, 0, 0,

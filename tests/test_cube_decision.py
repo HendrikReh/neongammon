@@ -12,6 +12,8 @@ from dataclasses import asdict
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, STARTING_BOARD, batch_cube_action_nply
 from neongammon.simulation import GameConfig, simulate_game
 

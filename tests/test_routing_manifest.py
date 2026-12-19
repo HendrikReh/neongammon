@@ -4,8 +4,12 @@ from dataclasses import replace
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import STARTING_BOARD, BatchModels
-from neongammon.weights import PRODUCTION_MODEL, WeightConfig
+from neongammon.weights import WeightConfig
+
+PRODUCTION_MODEL = "stage11r"
 
 SNAKE = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2, 3, 3, 2, 2, 1, -7, -7, 0]
 

@@ -11,9 +11,13 @@
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import bgbot_cpp
 from neongammon import BgBotAnalyzer, TrialEvalConfig, flip_board
-from neongammon.weights import PRODUCTION_MODEL, WeightConfig
+from neongammon.weights import WeightConfig
+
+PRODUCTION_MODEL = "stage11r"
 
 
 # Short racing position where the player on roll (SP) leads slightly, so the

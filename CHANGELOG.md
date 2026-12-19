@@ -19,6 +19,28 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-19
+
+### Upgrade notes
+
+- **Apple Silicon M2+ (`ARMv8.6-A`) required; M1 is not supported:** Native Stage 13 (`DCFN v6.3`) kernels require `ARMv8.6-A` `i8mm` (`vusmmlaq_s32` / `vusdotq_s32`) and FP16 NEON instructions. Running v6.0 wheels on Apple M1 (`ARMv8.5-A`) triggers `SIGILL`; M1 users should stay on `v5.0.0`.
+- **Rebuild `bgbot_cpp` in source checkouts:** This release raises the native extension ABI to `4` (`bgbot_cpp.ABI_VERSION == 4`) and adds `DCFN_SIMD_BACKEND`, `CubefulOutcomes`, and `DirectCubefulEngine`.
+- **Default model promoted to `stage13` (DCFN v6.3):** `PRODUCTION_MODEL` is now `"stage13"`. Stage 13 models cubeful equity directly (78-way settled-cube outcomes out to `32+` plus cubeless probabilities) and rejects `cubeful=False`. **`stage11r` remains registered and bundled in v6.0 wheels** (22 model files + `bearoff_1sided.db` = 23 bundled assets) for `cubeful=False`, legacy Janowski comparisons, and NeonGammonSuite work (`WeightConfig.from_model("stage11r")` / `--model stage11r`).
+
+### Added
+
+- **Stage 13 (`DCFN v6.3`) direct-cubeful engine with native M2+ ARMv8.6-A SIMD:** Ported `DirectCubefulEngine`, `CubefulOutcomes` (78-way outcomes across cubes `1..32+`), `DirectCubefulAnalyzer`, `IntuitiveCubefulAnalytics`, lazy pack wrappers, `record_paths()` rollout simulator, and `models/sl_s13_cubeful.dcfn` (SHA-256 verified). Wrote native Apple Silicon M2+ NEON FP16 + `i8mm` INT8 (`vusmmlaq_s32` / `vusdotq_s32`) kernels with exact parity against scalar C++ (`6.4×` faster trunk inference, `5.8×` faster 1T rollouts; on M4 Pro: 1T `10.2 ms`, 2T `76.8 ms`, 3T `139.5 ms` per position).
+- **Gammonless unlimited play (`gammonless=True`):** Supported on Stage 13 across `BgBotAnalyzer`, `batch_*`, `record_paths()`, `GameConfig` / `simulate_game()`, `neongammon eval --gammonless`, and `neongammon.h2h` (including per-seat decision overrides `--gammonless-a` / `--gammonless-b` and optional `beaver=True` in `GameConfig`).
+- **Luck-adjusted head-to-head core runner (`neongammon.h2h` / `run_head_to_head`):** Parallel luck-adjusted unlimited games and 1-point matches across `sage` (`stage13` / `stage11r`), `gnubg` (`GnuBgPolicy`), and `puretd` (`PureTDPolicy`), with custom start boards, fixed first rolls, alternating openers, and paired variance-reduction statistics (omitting upstream's Windows-only XG GUI automation).
+- **Paired cube rollout gap SE (`equity_double_gap_se`):** Exposed paired standard error of `equity_dt - equity_nd` across shared trials on both Stage 11R and Stage 13 cube rollouts.
+- **Analytic `>25-away` long-match MET:** Extended `match_equity.cpp` / `get_met_after` past 25-away using the analytic Probit+Geometric tail (matching GNUbg's `mwc` extension while keeping `1..25` identical).
+- **Folder XG scoring & 1P/2P XG levels:** Added `tally_pick`, 1-ply/2-ply XG level mappings, and updated `scripts/score_folder_vs_xg.py`.
+- **CLI & runtime enhancements:** Added `dcfn_simd_backend` to `runtime_info()` / `neongammon info`, and `--model` / `--gammonless` flags to `neongammon eval`.
+
+### Changed
+
+- **Re-calibrated `DifficultyPolicy` for Stage 13:** Re-fit and validated on 240 five-point matches against Stage 13 3-ply (`Beginner` `25.80 PR` [CI 23.45–28.12], `Casual` `15.90 PR` [14.46–17.29], `Intermediate` `7.57 PR` [6.66–8.57], `Full Strength` `0.26 PR` [0.04–0.62]).
+
 ## [5.0.0] - 2026-12-06
 
 ### Upgrade notes

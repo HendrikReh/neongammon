@@ -21,6 +21,9 @@ Run with:
     python -m pytest neongammon/tests/test_backgame_category.py -v
 """
 
+import pytest
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import os
 import sys
 import unittest

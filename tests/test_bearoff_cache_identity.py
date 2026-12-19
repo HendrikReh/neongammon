@@ -23,7 +23,10 @@ import bgbot_cpp
 
 from neongammon.weights import bearoff_db_path, default_weights
 
-pytestmark = pytest.mark.skipif(bearoff_db_path() is None, reason="no bearoff database")
+pytestmark = [
+    pytest.mark.usefixtures("stage11r_default"),
+    pytest.mark.skipif(bearoff_db_path() is None, reason="no bearoff database"),
+]
 
 # Player still bearing in (6- and 4-point), opponent with one checker back.
 BOARD = [0] * 26

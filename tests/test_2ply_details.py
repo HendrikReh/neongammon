@@ -17,6 +17,9 @@ Run with:
     python -m pytest neongammon/tests/test_2ply_details.py -v
     python -m unittest neongammon.tests.test_2ply_details -v
 """
+
+import pytest
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
 import unittest
 from unittest import mock
 

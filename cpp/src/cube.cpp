@@ -122,6 +122,53 @@ float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
     return e_dead * (1.0f - cube_x) + e_live * cube_x;
 }
 
+static float finite_money_delta(const std::array<float, NUM_OUTPUTS>& p,
+                                const CubeInfo& ci, float life) {
+    float W, L;
+    compute_WL(p, W, L);
+    float cp = (L + 0.5f) / (W + L);
+    float opp_cp = (W + 0.5f) / (W + L);
+    for (int stake = ci.max_cube_value / 2; stake > ci.cube_value; stake /= 2) {
+        float next_cp = 1.f - opp_cp * (W - 0.5f) / (W + 1.f);
+        opp_cp = 1.f - cp * (L - 0.5f) / (L + 1.f);
+        cp = next_cp;
+    }
+    const float tp = 1.f - opp_cp;
+    const float win = p[0];
+    float limited;
+    if (ci.owner == CubeOwner::PLAYER && win < cp)
+        limited = -L + (1.f + L) * win / cp;
+    else if (ci.owner == CubeOwner::OPPONENT && win >= tp)
+        limited = -1.f + (W + 1.f) * (win - tp) / (1.f - tp);
+    else if (win < tp)
+        limited = ci.jacoby_active() ? -1.f : -L + (L - 1.f) * win / tp;
+    else if (win >= cp)
+        limited = ci.jacoby_active() ? 1.f : 1.f + (W - 1.f) * (win - cp) / (1.f - cp);
+    else
+        limited = -1.f + 2.f * (win - tp) / (cp - tp);
+    return life * (limited - money_live(W, L, p[0], ci.owner, ci.jacoby_active()));
+}
+
+float gammonless_no_double(float dead, const CubeInfo& ci) {
+    if (cube_is_dead(ci)) return dead;
+    const std::array<float, NUM_OUTPUTS> p{(1.f + dead) * .5f, 0.f, 0.f, 0.f, 0.f};
+    float live = money_live(1.f, 1.f, p[0], ci.owner, false);
+    if (ci.max_cube_value) live += finite_money_delta(p, ci, 1.f);
+    const float vig = .70f * (live - dead);
+    if (ci.gammonless == Gammonless::Janowski) return dead + vig;
+
+    constexpr float weights[3][4] = {
+        {0.12687271f,  0.01136638f,  0.01555086f, -0.03281717f}, // centered
+        {0.22716382f, -0.03110705f, -0.05553525f,  0.04816646f}, // roller owns
+        {0.32575318f,  0.04601118f, -0.04411784f,  0.04254148f}, // opponent owns
+    };
+    const auto& w = weights[static_cast<int>(ci.owner)];
+    const float tail = 1.f - std::abs(dead);
+    const float v = dead + (1.f + w[0]) * vig + tail * (w[1] + w[2] * dead + w[3] * std::abs(dead));
+    return std::clamp(v, ci.owner == CubeOwner::PLAYER ? dead : -1.f,
+                         ci.owner == CubeOwner::OPPONENT ? dead : 1.f);
+}
+
 // ---------------------------------------------------------------------------
 // Match play cubeful evaluation (Janowski in MWC space)
 // ---------------------------------------------------------------------------

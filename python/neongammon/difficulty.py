@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Seeded opponent policies with bounded deviations from Stage 11."""
+"""Seeded opponent policies with bounded deviations from Stage 13."""
 
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ class _Profile:
 
 
 _PROFILES = {
-    Difficulty.BEGINNER: _Profile(0.160, 0.500, 0.060, 0.025),
-    Difficulty.CASUAL: _Profile(0.120, 0.500, 0.040, 0.016),
-    Difficulty.INTERMEDIATE: _Profile(0.080, 0.072, 0.025, 0.009),
+    Difficulty.BEGINNER: _Profile(0.240, 0.220, 0.100, 0.045),
+    Difficulty.CASUAL: _Profile(0.150, 0.125, 0.060, 0.025),
+    Difficulty.INTERMEDIATE: _Profile(0.090, 0.095, 0.030, 0.012),
 }
 
 

@@ -41,7 +41,7 @@ def _run_isolated(script: str, *args: str) -> subprocess.CompletedProcess[str]:
 def test_abi_version_mismatch_produces_actionable_error_everywhere(bad_abi):
     import bgbot_cpp
 
-    assert bgbot_cpp.ABI_VERSION == 3
+    assert bgbot_cpp.ABI_VERSION == 4
 
     paths = [
         str(_import_root()),
@@ -79,7 +79,7 @@ def test_runtime_info_contract_and_json_serializability():
     assert decoded["abi_version"] == decoded["expected_abi_version"] >= 1
     assert isinstance(decoded["accelerate_enabled"], bool)
     assert decoded["production_model"] == ng.PRODUCTION_MODEL
-    assert decoded["available_models"] == [ng.PRODUCTION_MODEL]
+    assert decoded["available_models"] == sorted(ng.MODELS)
     assert set(decoded["available_models"]) <= set(decoded["models"])
     assert decoded["max_away"] == 25
     assert set(decoded["fixed_depth_levels"]) == {"1ply", "2ply", "3ply", "4ply"}
@@ -96,8 +96,9 @@ def test_observe_thread_budgets_covers_cubeful_and_cubeless_multipy():
         for e in cf_events
     ), cf_events
 
-    # 2. Cubeless 2-ply checker play -> multipy_evaluate (MultiPlyStrategy native budget!)
-    cl2 = BgBotAnalyzer(eval_level="2ply", cubeful=False, parallel_threads=2)
+    # 2. Cubeless 2-ply checker play (Stage 11R) -> multipy_evaluate (MultiPlyStrategy native budget!)
+    s11r = ng.WeightConfig.from_model("stage11r")
+    cl2 = BgBotAnalyzer(weights=s11r, eval_level="2ply", cubeful=False, parallel_threads=2)
     with observe_thread_budgets() as cl_events:
         res_cl = cl2.checker_play(list(STARTING_BOARD), 3, 1, beaver=False)
     assert res_cl.moves
@@ -108,7 +109,7 @@ def test_observe_thread_budgets_covers_cubeful_and_cubeless_multipy():
     ), cl_events
 
     # 3. Cubeless 2-ply with parallel_threads=1 reports budget 1.
-    cl2_serial = BgBotAnalyzer(eval_level="2ply", cubeful=False, parallel_threads=1)
+    cl2_serial = BgBotAnalyzer(weights=s11r, eval_level="2ply", cubeful=False, parallel_threads=1)
     with observe_thread_budgets() as serial_events:
         cl2_serial.checker_play(list(STARTING_BOARD), 3, 1, beaver=False)
     assert serial_events and all(e.n_threads == 1 for e in serial_events)
@@ -164,8 +165,9 @@ def test_fixed_presets_reject_ignored_rollout_kwargs(level, kwargs):
 
 
 def test_fixed_presets_still_accept_honored_kwargs():
-    # truncated2 honors seed, parallel_threads, prefilter_threshold, cubeful_trial_moves.
+    # truncated2 honors seed, parallel_threads, prefilter_threshold, cubeful_trial_moves on stage11r.
     an = BgBotAnalyzer(
+        weights=ng.WeightConfig.from_model("stage11r"),
         eval_level="truncated2",
         parallel_threads=1,
         seed=7,
@@ -208,7 +210,7 @@ def test_cli_info_probe_and_eval():
     info_json = json.loads(info_proc.stdout)
     assert info_json["version"] == ng.__version__
     assert info_json["native_available"] is True
-    assert info_json["available_models"] == [ng.PRODUCTION_MODEL]
+    assert info_json["available_models"] == sorted(ng.MODELS)
 
     info_text = run_cli("info")
     assert info_text.returncode == 0, info_text.stderr
@@ -242,7 +244,7 @@ def test_cli_info_probe_and_eval():
     assert "8/5 6/5" in eval_checker_text.stdout
 
     eval_cubeless_checker = run_cli(
-        "eval", "--dice", "3", "1", "--level", "1ply", "--cubeless", "--top", "2", "--json"
+        "eval", "--model", "stage11r", "--dice", "3", "1", "--level", "1ply", "--cubeless", "--top", "2", "--json"
     )
     assert eval_cubeless_checker.returncode == 0, eval_cubeless_checker.stderr
     assert json.loads(eval_cubeless_checker.stdout)["moves"][0]["move"] == "8/5 6/5"
@@ -269,7 +271,7 @@ def test_available_models_filters_missing_weights(tmp_path, monkeypatch):
     from neongammon import weights
 
     avail = weights.available_models()
-    assert avail == [ng.PRODUCTION_MODEL]
+    assert avail == sorted(weights.MODELS)
     assert set(avail) <= set(weights.MODELS)
 
     # With an empty models dir, no models are reported available.
@@ -390,8 +392,8 @@ def test_runtime_info_when_native_is_unavailable(monkeypatch):
     from neongammon import runtime as rt
 
     info = rt.runtime_info()
-    assert info["abi_version"] == 3
-    assert info["expected_abi_version"] == 3
+    assert info["abi_version"] == 4
+    assert info["expected_abi_version"] == 4
 
     def _fail():
         raise ImportError("no native")

@@ -85,6 +85,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
         print(f"  Native path:   {info['native_path']}")
         print(f"  ABI version:   {info['abi_version']} (expected {info['expected_abi_version']})")
         print(f"  Accelerate:    {info['accelerate_enabled']}")
+        print(f"  DCFN SIMD:     {info.get('dcfn_simd_backend')}")
     elif info.get("native_error"):
         print(f"  Native error:  {info['native_error']}")
     avail_text = ", ".join(avail) if avail else "none"
@@ -179,6 +180,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         )
 
     from .facade import BgBotAnalyzer
+    from .weights import WeightConfig
 
     board = _parse_board(args.board, args.gnubg_id)
     _normalize_cube_context(
@@ -191,7 +193,9 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         cube_owner=args.cube_owner,
         is_crawford=args.crawford,
     )
+    weights = WeightConfig.from_model(args.model) if args.model else None
     analyzer = BgBotAnalyzer(
+        weights=weights,
         eval_level=args.level,
         cubeful=not args.cubeless,
         parallel_threads=args.threads,
@@ -206,6 +210,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         beaver=not args.no_beaver,
         max_cube_value=args.max_cube,
     )
+    if args.gammonless:
+        context["gammonless"] = True
 
     if args.dice is not None:
         d1, d2 = args.dice
@@ -286,6 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--gnubg-id", default=None, help="14-char GNUbg position ID or 20-char nn key.")
     p_eval.add_argument("--dice", type=int, nargs=2, metavar=("D1", "D2"), default=None, help="Dice roll (1-6 1-6).")
     p_eval.add_argument("--level", default="2ply", help="Evaluation level (default: 2ply).")
+    p_eval.add_argument("--model", default=None, help="Model name (default: production model).")
     p_eval.add_argument("--cube-value", type=int, default=1, help="Current cube value (default: 1).")
     p_eval.add_argument("--cube-owner", default="centered", choices=("centered", "player", "opponent"))
     p_eval.add_argument("--away1", type=int, default=0, help="Player away score (0 = money).")
@@ -293,6 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--crawford", action="store_true", help="Mark game as Crawford.")
     p_eval.add_argument("--no-jacoby", action="store_true", help="Disable Jacoby rule in money play.")
     p_eval.add_argument("--no-beaver", action="store_true", help="Disable beavers in money play.")
+    p_eval.add_argument("--gammonless", action="store_true", help="Score all wins as singles (Stage 13 unlimited).")
     p_eval.add_argument("--max-cube", type=int, default=0, help="Maximum cube value (0 = unlimited).")
     p_eval.add_argument("--cubeless", action="store_true", help="Run cubeless analysis.")
     p_eval.add_argument("--threads", type=int, default=1, help="Thread budget (default: 1).")

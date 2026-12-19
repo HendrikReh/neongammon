@@ -12,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 import bgbot_cpp
 from neongammon import BgBotAnalyzer, flip_board
 from neongammon.weights import bearoff_db_path

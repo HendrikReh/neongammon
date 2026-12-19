@@ -15,6 +15,8 @@ from dataclasses import astuple
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer
 
 from .batch_positions import random_positions

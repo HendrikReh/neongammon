@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from ._primitives import cubeless_equity
 
@@ -103,14 +104,15 @@ class MoveAnalysis:
 
     board: list[int]                     # 26-element post-move board
     equity: float                        # Cubeful equity (or cubeless if cubeful=False)
-    cubeless_equity: float               # Cubeless equity
-    probs: Probabilities                 # Post-move probabilities
+    cubeless_equity: float | None        # Cubeless equity
+    probs: Probabilities | None          # Post-move probabilities
     equity_diff: float                   # Difference from best move (0.0 for best)
     eval_level: str                      # "1-ply", "2-ply", "3-ply", ..., "Rollout"
     player_game_plan: str | None = None  # Game plan after this move (opt-in)
     opponent_game_plan: str | None = None
     std_error: float | None = None       # Rollout standard error
     prob_std_errors: list[float] | None = None  # Per-probability standard errors
+    outcomes: Any | None = None          # 78-way IntuitiveCubefulAnalytics for direct_cubeful models
 
 
 @dataclass
@@ -128,8 +130,8 @@ class CheckerPlayResult:
 class CubeActionResult:
     """Result of cube action analysis."""
 
-    probs: Probabilities        # Pre-roll cubeless probabilities
-    cubeless_equity: float
+    probs: Probabilities | None  # Pre-roll cubeless probabilities
+    cubeless_equity: float | None
     equity_nd: float            # No Double / Take equity
     equity_dt: float            # Double / Take equity (or Double / Beaver if is_beaver)
     equity_dp: float            # Double / Pass equity (+1.0 money game, MET-based for match)
@@ -146,6 +148,9 @@ class CubeActionResult:
     equity_dt_unbeavered_se: float | None = None  # Rollout plain DT standard error (before beaver scaling/clamping)
     equity_double_gap_se: float | None = None  # Paired rollout SE of equity_dt - equity_nd
     details: dict | None = None  # 2-ply details {"nd": [...], "dt": [...]} (only when incl_2ply_details=True)
+    outcomes_nd: Any | None = None       # 78-way IntuitiveCubefulAnalytics on ND branch
+    outcomes_dt: Any | None = None       # 78-way IntuitiveCubefulAnalytics on DT/DB branch
+    outcomes_optimal: Any | None = None  # 78-way IntuitiveCubefulAnalytics under optimal action
 
 
 @dataclass
@@ -206,12 +211,13 @@ class PostMoveAnalysis:
     Probabilities are from the perspective of the player who just moved.
     """
 
-    probs: Probabilities        # Post-move cubeless probabilities
-    cubeless_equity: float      # Cubeless equity
-    cubeful_equity: float       # Cubeful equity (Janowski), or same as cubeless if cubeful=False
-    eval_level: str             # "1-ply", "2-ply", "3-ply", ..., "Rollout"
-    cubeless_se: float | None = None  # Rollout standard error of cubeless equity
-    cubeful_se: float | None = None   # Rollout standard error of cubeful equity
+    probs: Probabilities | None        # Post-move cubeless probabilities
+    cubeless_equity: float | None      # Cubeless equity
+    cubeful_equity: float              # Cubeful equity, or same as cubeless if cubeful=False
+    eval_level: str                    # "1-ply", "2-ply", "3-ply", ..., "Rollout"
+    cubeless_se: float | None = None   # Rollout standard error of cubeless equity
+    cubeful_se: float | None = None    # Rollout standard error of cubeful equity
+    outcomes: Any | None = None        # 78-way IntuitiveCubefulAnalytics (mover perspective)
 
 
 @dataclass

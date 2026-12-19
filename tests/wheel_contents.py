@@ -45,8 +45,10 @@ def test_wheel_declares_optional_training_and_dev_extras():
 
 
 def test_wheel_bundles_exact_weights_for_supported_models():
+    expected_models = ("stage13", "stage11r")
+    assert ng.PRODUCTION_MODEL == "stage13"
     required = set()
-    for model in (ng.PRODUCTION_MODEL,):
+    for model in expected_models:
         weights = ng.WeightConfig.from_model(model)
         weights.validate(verify_hashes=True)
         required.update(Path(path).resolve() for path in weights.weight_paths_list)
@@ -61,13 +63,17 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         for entry in dist.files if model_dir in entry.parents
     }
     assert bundled == required
-    assert len(bundled) == 21
+    assert len(bundled) == 22  # 21 stage11r weights + sl_s13_cubeful.dcfn
     for weight_path in sorted(bundled):
         assert weight_path.name in BUNDLED_ASSET_SHA256
         verify_file_sha256(weight_path)
-        w_h, _, _, _ = read_weights(str(weight_path))
-        nh, ni = w_h.shape
-        net = bgbot_cpp.NeuralNetwork(int(nh), int(ni))
-        assert net.load_weights(str(weight_path)), f"Failed to load NN weights: {weight_path}"
-    assert set(available_models()) == {ng.PRODUCTION_MODEL}
-    assert set(ng.runtime_info()["available_models"]) == {ng.PRODUCTION_MODEL}
+        if weight_path.suffix == ".dcfn":
+            eng = bgbot_cpp.DirectCubefulEngine("", "", str(weight_path))
+            assert eng is not None
+        else:
+            w_h, _, _, _ = read_weights(str(weight_path))
+            nh, ni = w_h.shape
+            net = bgbot_cpp.NeuralNetwork(int(nh), int(ni))
+            assert net.load_weights(str(weight_path)), f"Failed to load NN weights: {weight_path}"
+    assert set(available_models()) == set(expected_models)
+    assert set(ng.runtime_info()["available_models"]) == set(expected_models)

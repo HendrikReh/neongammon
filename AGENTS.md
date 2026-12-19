@@ -4,7 +4,7 @@ Neural-network backgammon engine with a C++17 core (`cpp/`, bound via pybind11 a
 
 ## Platform Scope & Repo Boundaries
 
-- **Apple Silicon macOS (arm64) only** (fork `HendrikReh/neongammon` of `markbgsage/bgsage`; dev machine M4 Pro, 10P+4E cores, 64 GB). Optimize freely with NEON, Accelerate (SME/AMX), Metal, or MLX; portable fallbacks and Windows/Linux/x86/CUDA code or docs are out of scope. Mobile platforms (phones and tablets) are outside the suite’s development and release scope.
+- **Apple Silicon macOS M2+ (`ARMv8.6-A`, arm64) only** (fork `HendrikReh/neongammon` of `markbgsage/bgsage`; dev machine M4 Pro, 10P+4E cores, 64 GB). Optimize freely with NEON, `i8mm`/FP16 (`-march=armv8.6-a+fp16+dotprod+i8mm`), Accelerate (SME/AMX), Metal, or MLX; Apple M1 (`ARMv8.5-A`, lacking `i8mm`), portable fallbacks, and Windows/Linux/x86/CUDA code or docs are out of scope. Mobile platforms (phones and tablets) are outside the suite’s development and release scope.
 - **Single x86-64 exception (Modal):** `scripts/modal_rollout.py` builds the engine on Linux x86-64 cloud containers, so keep the `"Modal only"` AVX2 kernels in `cpp/src/neural_net_kernels.cpp` and the x86-64 branch in `cpp/CMakeLists.txt` compiling.
 - **Upstream merges:** resolve conflicts in removed Windows/Linux/CUDA code by keeping this fork's side. Re-measure any upstream timings on Apple Silicon before citing them.
 - **Standalone repo boundary:** keep all edits, commits, and runtime paths inside this repo (note: older checkouts may live in a folder named `bgsage/`). Put Python modules in `python/neongammon/`, scripts in `scripts/`, C++ in `cpp/`, compiled `bgbot_cpp*.so` in `build/`, and default outputs in `logs/`. Scripts resolve `_PROJECT_ROOT = _SCRIPT_DIR.parent` (fix legacy `.parent.parent` host-project paths when touching a script).
@@ -96,7 +96,7 @@ GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `s
 
 ### Promoting a New Production Model
 
-1. Register the model in `MODELS`, update `PRODUCTION_MODEL`, and pin every bundled file's SHA-256 in `BUNDLED_ASSET_SHA256` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage11r"`, S11R2: the 24-NN backgame-aware phased pair strategy with retrained specialists).
+1. Register the model in `MODELS`, update `PRODUCTION_MODEL`, and pin every bundled file's SHA-256 in `BUNDLED_ASSET_SHA256` in [python/neongammon/weights.py](python/neongammon/weights.py) (currently `"stage13"`, DCFN v6.3 direct-cubeful engine; `"stage11r"` S11R2 remains registered and bundled in v6.0 wheels).
 2. List the exact weight paths for all bundled models in `sdist.include` in [pyproject.toml](pyproject.toml). CMake reads the same list for wheels. Verify the packaged models in [tests/wheel_contents.py](tests/wheel_contents.py).
 3. Record results in [docs/model-benchmarks.md](docs/model-benchmarks.md) and architecture/training details in [docs/model-history.md](docs/model-history.md).
 
@@ -106,7 +106,7 @@ GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `s
 - **Board representation (`std::array<int, 26>`):** always from the **player on roll's** perspective. Points `1..24` (`>0` player, `<0` opponent); index `0` = opponent bar (`>=0`), index `25` = player bar (`>=0`). `flip()` reverses, negates, and swaps bars after every move.
 - **NN output semantics & tempo:** networks output `[P(win), P(gw), P(bw), P(gl), P(bl)]` for the player who **just moved** (post-move, before opponent rolls). Equity = `2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl)`. To get pre-roll probabilities: `flip(board)` → evaluate → `invert_probs()`. `evaluate(board) != invert(evaluate(flip(board)))` because of tempo.
 - **Ply convention (XG numbering everywhere):** `1-ply` = raw NN evaluation (= GNUbg `0-ply`), `2-ply` = one opponent reply (= GNUbg `1-ply` = PureTD `checker_plies=1`), etc.
-- **Experiment guardrails:** put each experiment in its own directory, compare against current `PRODUCTION_MODEL` (`stage11r`), and get explicit approval before modifying `cpp/` evaluation code during an experiment. Note that XG 4-ply saturates as a referee at 3-ply; evaluating 3-ply+ gains requires a rollout-grade reference.
+- **Experiment guardrails:** put each experiment in its own directory, compare against current `PRODUCTION_MODEL` (`stage13`, and `stage11r` for legacy/suite regressions), and get explicit approval before modifying `cpp/` evaluation code during an experiment. Note that XG 4-ply saturates as a referee at 3-ply; evaluating 3-ply+ gains requires a rollout-grade reference.
 
 ## Technical Gotchas
 

@@ -752,3 +752,36 @@ needs upstream's head-to-head framework and has not been re-run here.
   folder PRs: see [docs/model-history.md](model-history.md#backgame-stages-s10-s11-s11p-s11s-s11m-and-cube-scoring-investigation).
 - Cross-engine money, match, and Paskogammon PR studies against XG: see
   [docs/xg-comparison.md](xg-comparison.md).
+
+## Stage 13 (DCFN v6.3 Direct-Cubeful Engine — v6.0 Production Default)
+
+`stage13` (`models/sl_s13_cubeful.dcfn`, 22.9 MB) is the `PRODUCTION_MODEL`
+starting in NeonGammon `v6.0.0`, while `stage11r` remains bundled in wheels.
+Native Apple Silicon M2+ (`ARMv8.6-A`, `neon_i8mm_fp16`) kernels execute the
+FP16 stems and packed INT8 (`vusmmlaq_s32` / `vusdotq_s32`) linear layers with
+exact float32 parity against scalar C++ (`6.4×` faster trunk inference, `5.8×`
+faster 1T rollouts).
+
+### M4 Pro Stage 13 Latency (`neon_i8mm_fp16`, 2026-12-19)
+
+| Level | `CONTACT` cold / rollout ms/pos | Notes |
+|---|---:|---|
+| `1ply` | 0.15 ms | Single-thread cold `cube_action` (`0.01 ms` cached) |
+| `2ply` | 0.71 ms | 8 threads cold `cube_action` (`2.4×` vs scalar) |
+| `3ply` | 4.82 ms | 8 threads cold `cube_action` (`2.5×` vs scalar) |
+| `truncated1` (1T) | 10.17 ms | 72 trials, trunc-5 (`5.8×` vs scalar) |
+| `truncated2` (2T) | 76.78 ms | 360 trials, trunc-7 |
+| `truncated3` (3T) | 139.48 ms | 360 trials, trunc-7 |
+
+### Stage 13 Five-Point `DifficultyPolicy` Calibration (M4 Pro, 2026-12-19)
+
+Validated with `scripts/calibrate_difficulty.py validate --matches 60 --workers 8 --reference 3ply`
+(240 five-point matches total vs. Stage 13 `Full Strength`, 20% turn sample
+scored against Stage 13 3-ply):
+
+| Preset | Profile `(checker_limit, checker_temp, cube_limit, cube_temp)` | Live PR | 95% Bootstrap CI | Matches Won (of 60) |
+|---|---|---:|---|---:|
+| `Beginner` | `(0.240, 0.220, 0.100, 0.045)` | 25.80 | 23.45–28.12 | 3 |
+| `Casual` | `(0.150, 0.125, 0.060, 0.025)` | 15.90 | 14.46–17.29 | 10 |
+| `Intermediate` | `(0.090, 0.095, 0.030, 0.012)` | 7.57 | 6.66–8.57 | 21 |
+| `Full Strength` | 3-ply checker / 2-ply cube | 0.26 | 0.04–0.62 | 30 |

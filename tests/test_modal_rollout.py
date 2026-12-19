@@ -151,8 +151,8 @@ def test_provenance_and_strategy_builder_honor_routing(monkeypatch):
     from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
     mod = _load_modal_rollout_module()
-    cfg = dict(model=PRODUCTION_MODEL, n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
-    base_weights = WeightConfig.from_model(PRODUCTION_MODEL)
+    cfg = dict(model="stage11r", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)
+    base_weights = WeightConfig.from_model("stage11r")
     alt_weights = replace(
         base_weights,
         routing={

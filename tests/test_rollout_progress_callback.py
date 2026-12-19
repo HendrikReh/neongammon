@@ -41,6 +41,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _BUILD_DIR = os.path.abspath(os.path.join(_HERE, '..', 'build'))
 _PKG_DIR = os.path.abspath(os.path.join(_HERE, '..', 'python'))

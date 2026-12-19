@@ -57,10 +57,20 @@ MODELS: dict[str, dict[str, Any]] = {
             "sl_s11r_bg_massive.weights.best",
         ],
     },
+    "stage13": {
+        # Stage 13 (DCFN v6.3) -- unified direct cubeful neural engine
+        # predicting 78 mutually exclusive settled-cube (1..32+) outcomes and
+        # cubeless probabilities from a single packed .dcfn binary, without
+        # requiring a bearoff DB for evaluation.
+        "hidden": (160,),
+        "plans": "direct_cubeful",
+        "plan_names": ("unified_dcfn",),
+        "files": ["sl_s13_cubeful.dcfn"],
+    },
 }
 
 # *** THE production model — change this single line to promote a new model ***
-PRODUCTION_MODEL: str = "stage11r"
+PRODUCTION_MODEL: str = "stage13"
 
 # 17 base pair plan names (1 purerace + 16 ordered contact pairs)
 _PAIR_PLANS = (
@@ -94,6 +104,7 @@ BUNDLED_ASSET_SHA256: dict[str, str] = {
     "sl_s11r_bg_middle.weights.best": "821397c84bb96c9532304bbddb92948b62a3056d36090d5a11ab8f9023e9d551",
     "sl_s11r_bg_p3.weights.best": "09f9b98096af8f1fa8ae7b69bd54b33856cf651198662cdf73824970c61497d4",
     "sl_s11r_bg_snake.weights.best": "2a2c0c60c3c5230bba5e3d5a21b1c43795b0e6183e261924dcefe3f0b798dd95",
+    "sl_s13_cubeful.dcfn": "37fe7c598f82e99f035afa568db827cbb234ed0fe96e78c15d7cc2db16b42c87",
     "sl_s5_purerace.weights.best": "4f3bedb89abe0fc0fa9550eea2a3dafb263ef124c0cb10f7dd6bdef415505d3d",
     "sl_s9_anch_att.weights.best": "94345949736aed37fad339d56f7c3c5a386da3303e4c975bc20fe31de4b3c3b1",
     "sl_s9_anch_race.weights.best": "522e1de2d65d7d8c0b2f571b9cfab8b5f3113c68d194b0ad3414025a86d065bf",
@@ -199,6 +210,16 @@ def available_models() -> list[str]:
     return available
 
 
+def is_direct_cubeful_model(model_or_weights: str | WeightConfig | None = None) -> bool:
+    """Return True if *model_or_weights* refers to a ``direct_cubeful`` model (e.g. ``stage13``)."""
+    if model_or_weights is None:
+        model_or_weights = PRODUCTION_MODEL
+    if isinstance(model_or_weights, str):
+        cfg = MODELS.get(model_or_weights)
+        return bool(cfg is not None and cfg.get("plans") == "direct_cubeful")
+    return getattr(model_or_weights, "strategy_type", None) == "direct_cubeful"
+
+
 @dataclass
 class WeightConfig:
     """Weight paths, hidden sizes, and routing manifest for a routed model.
@@ -211,6 +232,7 @@ class WeightConfig:
     hiddens: list[int]
     strategy_type: str = "backgame_pair_phased"
     routing: dict[str, int | tuple[int, ...]] | None = None
+    _plan_names: tuple[str, ...] | None = None
 
     @property
     def weight_args(self) -> tuple[list[str], list[int]]:
@@ -235,6 +257,8 @@ class WeightConfig:
     @property
     def plan_names(self) -> tuple[str, ...]:
         """Tuple of plan names matching this config's length."""
+        if self._plan_names is not None:
+            return self._plan_names
         n = len(self.paths)
         if n <= len(_PLAN_NAMES):
             return _PLAN_NAMES[:n]
@@ -273,25 +297,30 @@ class WeightConfig:
             )
         cfg = MODELS[name]
         hidden = list(cfg["hidden"])
-        pattern = cfg["pattern"]
         models_dir = _models_dir()
-        canonical_map = cfg.get("canonical_map", list(range(len(_PAIR_PLANS))))
-        overrides = cfg.get("overrides", {})
-        paths = []
-        for i, plan in enumerate(_PAIR_PLANS):
-            if plan in overrides:
-                paths.append(os.path.join(models_dir, overrides[plan]))
-            else:
-                canonical_plan = _PAIR_PLANS[canonical_map[i]]
-                paths.append(os.path.join(models_dir, pattern.format(plan=canonical_plan)))
-        for extra in cfg.get("extra_backgame", []):
-            paths.append(os.path.join(models_dir, extra))
+        if "files" in cfg:
+            paths = [os.path.join(models_dir, f) for f in cfg["files"]]
+        else:
+            pattern = cfg["pattern"]
+            canonical_map = cfg.get("canonical_map", list(range(len(_PAIR_PLANS))))
+            overrides = cfg.get("overrides", {})
+            paths = []
+            for i, plan in enumerate(_PAIR_PLANS):
+                if plan in overrides:
+                    paths.append(os.path.join(models_dir, overrides[plan]))
+                else:
+                    canonical_plan = _PAIR_PLANS[canonical_map[i]]
+                    paths.append(os.path.join(models_dir, pattern.format(plan=canonical_plan)))
+            for extra in cfg.get("extra_backgame", []):
+                paths.append(os.path.join(models_dir, extra))
         routing = cfg.get("routing")
+        explicit_plan_names = cfg.get("plan_names")
         return cls(
             paths=paths,
             hiddens=hidden,
             strategy_type=cfg.get("plans", "backgame_pair_phased"),
             routing=dict(routing) if routing is not None else None,
+            _plan_names=tuple(explicit_plan_names) if explicit_plan_names is not None else None,
         )
 
     # ------------------------------------------------------------------

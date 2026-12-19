@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "neongammon"
-version = "5.0.0"
+version = "6.0.0"
 description = "Neongammon — a neural-network backgammon engine for Apple Silicon (fork of Open Sage / markbgsage/bgsage)"
 readme = "README.md"
 license = "MPL-2.0"
@@ -86,8 +86,8 @@ sdist.exclude = [
     ".github/",
     "**/*_tdinit*",
 ]
-# Exact weight manifest shared with the CMake wheel install. Stage 11 (S11R2) uses
-# 21 distinct files.
+# Exact weight manifest shared with the CMake wheel install. Includes both
+# Stage 13 (sl_s13_cubeful.dcfn, v6.0 default) and Stage 11 (S11R2, 21 files).
 sdist.include = [
     "data/bearoff_1sided.db",
     "models/sl_s11r_bg_containment.weights.best",
@@ -97,6 +97,7 @@ sdist.include = [
     "models/sl_s11r_bg_middle.weights.best",
     "models/sl_s11r_bg_p3.weights.best",
     "models/sl_s11r_bg_snake.weights.best",
+    "models/sl_s13_cubeful.dcfn",
     "models/sl_s5_purerace.weights.best",
     "models/sl_s9_anch_att.weights.best",
     "models/sl_s9_anch_race.weights.best",

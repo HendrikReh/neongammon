@@ -12,6 +12,8 @@ from unittest.mock import patch
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import (
     STARTING_BOARD,
     BgBotAnalyzer,
@@ -20,7 +22,9 @@ from neongammon import (
     possible_moves,
 )
 from neongammon.strategies import load_bearoff_db
-from neongammon.weights import PRODUCTION_MODEL, bearoff_db_path
+from neongammon.weights import bearoff_db_path
+
+PRODUCTION_MODEL = "stage11r"
 
 _CONTACT_BOARD = [
     1, -2, 0, 0, 2, 2, 3, 0, 3, 0, 0, 2, -3, 2, -1, 0, 0, 0,

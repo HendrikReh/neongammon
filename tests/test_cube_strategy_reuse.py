@@ -4,6 +4,8 @@ import bgbot_cpp
 import neongammon
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 
 @pytest.mark.parametrize("level,binding", [
     ("1ply", "evaluate_cube_decision_unified"),

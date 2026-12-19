@@ -9,6 +9,8 @@ import math
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer, STARTING_BOARD
 from neongammon.weights import bearoff_db_path, default_weights
 

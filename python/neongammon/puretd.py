@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ctypes
+from hashlib import sha256
 import os
 from pathlib import Path
 from threading import Lock
@@ -40,6 +41,51 @@ class _RootSearch(ctypes.Structure):
 
 _MAX_C_FLOAT = float.fromhex("0x1.fffffep127")
 _CUBE_OWNER = {"centered": 0, "player": 1, "opponent": 2}
+PURETD_PLIES_BY_LEVEL: dict[str, int] = {"1ply": 0, "2ply": 1}
+
+
+def _resolve_puretd_paths() -> tuple[Path, Path]:
+    library = os.environ.get("NEONGAMMON_PURETD_LIBRARY")
+    model = os.environ.get("NEONGAMMON_PURETD_MODEL")
+    if library is None and model is None:
+        native = Path(__file__).resolve().parents[2] / "build" / "puretd"
+        library = str(native / "libpuretd_cblas.so")
+        model = str(native / "cubeful.bin")
+    if not library or not model:
+        raise ValueError(
+            "Set NEONGAMMON_PURETD_LIBRARY and NEONGAMMON_PURETD_MODEL to use a PureTD seat"
+        )
+    library_path = Path(library).expanduser().resolve()
+    model_path = Path(model).expanduser().resolve()
+    if not library_path.is_file():
+        raise ValueError(f"PureTD library not found: {library_path}")
+    if not model_path.is_file():
+        raise ValueError(f"PureTD model not found: {model_path}")
+    return library_path, model_path
+
+
+def puretd_info() -> dict:
+    """Return resolved PureTD library and model paths with SHA-256 digests."""
+    library_path, model_path = _resolve_puretd_paths()
+    return {
+        "library": str(library_path),
+        "library_sha256": sha256(library_path.read_bytes()).hexdigest(),
+        "model": str(model_path),
+        "model_sha256": sha256(model_path.read_bytes()).hexdigest(),
+    }
+
+
+def h2h_puretd_policy(eval_level: str) -> PureTDPolicy:
+    """Build a :class:`PureTDPolicy` configured for head-to-head play at ``1ply`` or ``2ply``."""
+    if eval_level not in PURETD_PLIES_BY_LEVEL:
+        raise ValueError("PureTD requires an evaluation level of 1P or 2P")
+    library_path, model_path = _resolve_puretd_paths()
+    return PureTDPolicy(
+        library_path,
+        model_path,
+        checker_plies=PURETD_PLIES_BY_LEVEL[eval_level],
+        root_filter=0.075 if eval_level == "2ply" else 0.0,
+    )
 
 
 def default_money_policy() -> PureTDPolicy | None:

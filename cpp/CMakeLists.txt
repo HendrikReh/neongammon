@@ -30,11 +30,13 @@ else()
 endif()
 
 if(BGBOT_TARGET_ARCH MATCHES "^(arm64|aarch64)$")
-    set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops)
+    # Apple Silicon M2+ (ARMv8.6-A): fp16 vector arithmetic, dotprod, and i8mm
+    # (vusdotq_s32 / vusmmlaq_s32) for Stage 13 DCFN v6.3 INT8+FP16 kernels.
+    set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops -march=armv8.6-a+fp16+dotprod+i8mm)
 else()
     # Modal only (Linux x86-64). Match arm64 by avoiding -ffast-math /
     # -ffinite-math-only so NaN guards in neural_net_kernels.cpp stay intact.
-    set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops -mavx2 -mfma)
+    set(BGBOT_OPT_FLAGS -O3 -funsafe-math-optimizations -fno-math-errno -funroll-loops -mavx2 -mfma -mf16c)
 endif()
 
 # Core library (CPU only)
@@ -127,6 +129,7 @@ endif()
 
 if(BGBOT_BUILD_TESTS)
     add_executable(test_native_core ${BGBOT_CPU_ROOT}/tests/test_native_core.cpp)
+    target_compile_options(test_native_core PRIVATE ${BGBOT_OPT_FLAGS})
     target_link_libraries(test_native_core PRIVATE bgbot_lib)
 endif()
 
@@ -138,6 +141,8 @@ if(BGBOT_BUILD_PYTHON)
         ${BGBOT_CPU_ROOT}/pybind/bindings_eval.cpp
         ${BGBOT_CPU_ROOT}/pybind/bindings_rollout.cpp
         ${BGBOT_CPU_ROOT}/pybind/bindings_training.cpp
+        ${BGBOT_CPU_ROOT}/pybind/bindings_direct_cubeful.cpp
     )
+    target_compile_options(bgbot_cpp PRIVATE ${BGBOT_OPT_FLAGS})
     target_link_libraries(bgbot_cpp PRIVATE bgbot_lib)
 endif()

@@ -12,6 +12,8 @@ same steps (tests/test_batch_checker_play_parity.py).
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer
 
 from .batch_positions import random_positions

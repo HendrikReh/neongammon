@@ -72,6 +72,30 @@ std::array<float, TESAURO_INPUTS> compute_tesauro_inputs(const Board& board);
 //   [122-243]: Player 2 (same layout, offset by 122)
 std::array<float, EXTENDED_CONTACT_INPUTS> compute_extended_contact_inputs(const Board& board);
 
+// Metadata returned alongside the Stage 13 BG80 contact auxiliary features.
+struct ContactAux56Meta {
+    int p_on = 0;
+    int o_on = 0;
+    int p_pips = 0;
+    int o_pips = 0;
+    unsigned p_made = 0;
+    unsigned o_made_in_p_view = 0;
+    int front_in_opp_view = 0; // 25 - smallest point > 0 with player checker (0 if none)
+};
+
+ContactAux56Meta compute_contact_aux_56(
+    const Board& board, float* out56, bool save_checker_tactics = false);
+ContactAux56Meta compute_contact_aux_56_delta(
+    const Board& board, const Board& base, uint32_t changed_mask24,
+    const float* saved_aux56, int base_front_in_opp_view,
+    float* out56, bool save_checker_tactics = false);
+ContactAux56Meta compute_contact_aux_bg80(
+    const Board& board, float* out80, bool save_checker_tactics = false);
+ContactAux56Meta compute_contact_aux_bg80_delta(
+    const Board& board, const Board& base, uint32_t changed_mask24,
+    const float* saved_aux80, int base_front_in_opp_view,
+    float* out80, bool save_checker_tactics = false);
+
 // --- Helper functions for extended encoding ---
 // These are exposed for testing/validation.
 

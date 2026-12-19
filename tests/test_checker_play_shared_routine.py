@@ -17,6 +17,8 @@ from unittest.mock import patch
 import bgbot_cpp
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled stage11r engine
+
 from neongammon import BgBotAnalyzer
 from neongammon.cubeful import CUBEFUL_FILTERED_PLIES
 from neongammon.strategies import contact_cube_life, contact_cube_slope, resolve_owner

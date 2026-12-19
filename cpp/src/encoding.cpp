@@ -3,6 +3,8 @@
 #include "bgbot/encoding.h"
 #if defined(__AVX2__)
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 #include "bgbot/board.h"
 #include <algorithm>
@@ -1066,6 +1068,309 @@ void encode_board_from_base(const Board& board, const Board& base, const float* 
                     same_opponent ? saved_inputs + opponent_aux_offset : nullptr,
                     previous_front);
     }
+}
+
+namespace {
+inline int max_prime_run24(unsigned m) {
+    if (m == 0) return 0;
+    unsigned m2 = m & (m >> 1);
+    if (m2 == 0) return 1;
+    unsigned m3 = m2 & (m >> 2);
+    if (m3 == 0) return 2;
+    unsigned m4 = m3 & (m >> 3);
+    if (m4 == 0) return 3;
+    unsigned m5 = m4 & (m >> 4);
+    if (m5 == 0) return 4;
+    return (m5 & (m >> 5)) ? 6 : 5;
+}
+
+inline ContactAux56Meta fill_ext56_tail_and_meta(
+    const Board& board, const ContactPointMasks& player, const ContactPointMasks& opponent,
+    float* out56)
+{
+    ContactAux56Meta meta{};
+    int p_on = board[25], o_on = board[0];
+    int p_pips = p_on * 25, o_pips = o_on * 25;
+    const int first_p = player.occupied
+        ? highest_set_point(player.occupied & (0u - player.occupied))
+        : 0;
+#if defined(__AVX2__)
+    const __m256i z = _mm256_setzero_si256();
+    const __m256i b0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(board.data() + 1));
+    const __m256i b1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(board.data() + 9));
+    const __m256i b2 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(board.data() + 17));
+    const __m256i p0 = _mm256_max_epi32(b0, z);
+    const __m256i p1 = _mm256_max_epi32(b1, z);
+    const __m256i p2 = _mm256_max_epi32(b2, z);
+    const __m256i o0 = _mm256_max_epi32(_mm256_sub_epi32(z, b0), z);
+    const __m256i o1 = _mm256_max_epi32(_mm256_sub_epi32(z, b1), z);
+    const __m256i o2 = _mm256_max_epi32(_mm256_sub_epi32(z, b2), z);
+
+    const __m256i wp0 = _mm256_setr_epi32(1, 2, 3, 4, 5, 6, 7, 8);
+    const __m256i wp1 = _mm256_setr_epi32(9, 10, 11, 12, 13, 14, 15, 16);
+    const __m256i wp2 = _mm256_setr_epi32(17, 18, 19, 20, 21, 22, 23, 24);
+    const __m256i wo0 = _mm256_setr_epi32(24, 23, 22, 21, 20, 19, 18, 17);
+    const __m256i wo1 = _mm256_setr_epi32(16, 15, 14, 13, 12, 11, 10, 9);
+    const __m256i wo2 = _mm256_setr_epi32(8, 7, 6, 5, 4, 3, 2, 1);
+
+    const __m256i vp_on = _mm256_add_epi32(_mm256_add_epi32(p0, p1), p2);
+    const __m256i vo_on = _mm256_add_epi32(_mm256_add_epi32(o0, o1), o2);
+    const __m256i vp_pp = _mm256_add_epi32(
+        _mm256_add_epi32(_mm256_mullo_epi32(p0, wp0), _mm256_mullo_epi32(p1, wp1)),
+        _mm256_mullo_epi32(p2, wp2));
+    const __m256i vo_pp = _mm256_add_epi32(
+        _mm256_add_epi32(_mm256_mullo_epi32(o0, wo0), _mm256_mullo_epi32(o1, wo1)),
+        _mm256_mullo_epi32(o2, wo2));
+
+    const __m256i h01 = _mm256_hadd_epi32(vp_on, vo_on);
+    const __m256i h23 = _mm256_hadd_epi32(vp_pp, vo_pp);
+    const __m256i h4  = _mm256_hadd_epi32(h01, h23);
+    const __m128i s4  = _mm_add_epi32(_mm256_castsi256_si128(h4), _mm256_extracti128_si256(h4, 1));
+    alignas(16) int sums[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(sums), s4);
+    p_on   += sums[0];
+    o_on   += sums[1];
+    p_pips += sums[2];
+    o_pips += sums[3];
+#elif defined(__aarch64__)
+    static constexpr int32_t kWp[24] = {
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+        13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+    };
+    static constexpr int32_t kWo[24] = {
+        24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13,
+        12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1
+    };
+    const int32x4_t zero = vdupq_n_s32(0);
+    int32x4_t vp_on = zero, vo_on = zero, vp_pp = zero, vo_pp = zero;
+    for (int i = 0; i < 24; i += 4) {
+        const int32x4_t b = vld1q_s32(board.data() + 1 + i);
+        const int32x4_t pv = vmaxq_s32(b, zero);
+        const int32x4_t ov = vmaxq_s32(vnegq_s32(b), zero);
+        vp_on = vaddq_s32(vp_on, pv);
+        vo_on = vaddq_s32(vo_on, ov);
+        vp_pp = vmlaq_s32(vp_pp, pv, vld1q_s32(kWp + i));
+        vo_pp = vmlaq_s32(vo_pp, ov, vld1q_s32(kWo + i));
+    }
+    p_on   += vaddvq_s32(vp_on);
+    o_on   += vaddvq_s32(vo_on);
+    p_pips += vaddvq_s32(vp_pp);
+    o_pips += vaddvq_s32(vo_pp);
+#else
+    for (int i = 0; i < 24; ++i) {
+        const int v = board[i + 1];
+        if (v > 0) {
+            p_on += v;
+            p_pips += v * (i + 1);
+        } else if (v < 0) {
+            const int av = -v;
+            o_on += av;
+            o_pips += av * (24 - i);
+        }
+    }
+#endif
+    meta.p_on = p_on;
+    meta.o_on = o_on;
+    meta.p_pips = p_pips;
+    meta.o_pips = o_pips;
+    meta.p_made = player.made;
+    meta.o_made_in_p_view = player.enemy_blocks;
+    meta.front_in_opp_view = first_p > 0 ? (25 - first_p) : 0;
+
+    out56[52] = static_cast<float>(p_pips) * (1.0f / 200.0f);
+    out56[53] = static_cast<float>(o_pips) * (1.0f / 200.0f);
+    out56[54] = static_cast<float>(o_pips - p_pips) / static_cast<float>(p_pips + o_pips + 10);
+    out56[55] = static_cast<float>(max_prime_run24(player.made) - max_prime_run24(opponent.made)) * (1.0f / 6.0f);
+    return meta;
+}
+
+// 12 exact O(1) backgame / snake / massive / containment tactical features per side.
+inline void compute_bg12_side(const Board& b, int p_pips, int o_pips, float* __restrict out12) {
+    int run = 0, best = 0, best_lo = 25;
+    int anchors = 0, back_chk = b[25], back_blots = 0, stripped_anc = 0;
+    int opp_home_chk = 0;
+    for (int pt = 13; pt <= 24; ++pt) {
+        const int v = b[pt];
+        if (v >= 2) {
+            ++run;
+            if (run > best) {
+                best = run;
+                best_lo = pt - run + 1;
+            }
+        } else {
+            run = 0;
+        }
+        if (pt >= 19) {
+            if (v >= 2) {
+                ++anchors;
+                if (v == 2) ++stripped_anc;
+            } else if (v == 1) {
+                ++back_blots;
+            }
+            if (v > 0) back_chk += v;
+            else if (v < 0) opp_home_chk -= v;
+        }
+    }
+
+    float f_len = static_cast<float>(std::min(best, 6)) * (1.0f / 6.0f);
+    float f_front = 0.0f, f_strag = 0.0f, f_lock = 0.0f, f_health = 0.0f, f_snake_crunch = 0.0f;
+    if (best >= 3) {
+        const int best_hi = best_lo + best - 1;
+        f_front = static_cast<float>(25 - best_lo) * (1.0f / 12.0f);
+        int strag = b[0];
+        int closest_strag = (b[0] > 0) ? 0 : -1;
+        for (int pt = 1; pt < best_lo; ++pt) {
+            if (b[pt] < 0) {
+                strag -= b[pt];
+                closest_strag = pt;
+            }
+        }
+        f_strag = static_cast<float>(std::min(strag, 4)) * 0.25f;
+        if (strag >= 1 && closest_strag >= 0) {
+            const int jump_need = (best_hi + 1) - closest_strag;
+            const int clamped_j = std::clamp(jump_need - 3, 0, 5);
+            f_lock = static_cast<float>(clamped_j) * 0.2f;
+            const float oh = std::min(1.5f, static_cast<float>(opp_home_chk) * 0.1f);
+            f_snake_crunch = oh * f_len;
+        }
+        const int rear_spares = std::max(0, b[best_hi] - 2);
+        int inner_spares = 0;
+        for (int pt = best_lo; pt < best_hi; ++pt) inner_spares += std::max(0, b[pt] - 2);
+        int rear_builders = 0;
+        for (int pt = best_hi + 1; pt <= std::min(24, best_hi + 6); ++pt) {
+            if (b[pt] > 0) rear_builders += std::min(b[pt], 2);
+        }
+        const float strip_pen = (b[best_hi] == 2) ? 1.0f : 0.0f;
+        const float raw_h = (1.5f * rear_spares + 0.75f * inner_spares + 0.8f * rear_builders - strip_pen) * (1.0f / 6.0f);
+        f_health = std::clamp(raw_h, -0.25f, 1.5f);
+    }
+
+    const int c1 = std::max(0, b[1] - 2);
+    const int c2 = std::max(0, b[2] - 2);
+    const int c3 = std::max(0, b[3] - 3);
+    const float own_crunch = (static_cast<float>(c1 + c2) + 0.5f * static_cast<float>(c3)) * 0.1f;
+
+    const int gold_made = (b[4] >= 2) + (b[5] >= 2) + (b[6] >= 2) + (b[7] >= 2);
+    const int mid_made  = (b[8] >= 2) + (b[9] >= 2);
+    const int deep_made = (b[1] >= 2) + (b[2] >= 2);
+    const float counter_prime = (1.25f * gold_made + 1.0f * (b[3] >= 2) + 0.75f * mid_made + 0.35f * deep_made) * (1.0f / 7.5f);
+
+    const float anc_mass = (static_cast<float>(anchors) + 0.25f * static_cast<float>(std::max(0, back_chk - 4))) * (1.0f / 6.0f);
+    const float anc_depth = (
+        2.0f * (b[24] >= 2) + 1.7f * (b[23] >= 2) + 1.4f * (b[22] >= 2) +
+        1.0f * (b[21] >= 2) + 0.7f * (b[20] >= 2) + 0.4f * (b[19] >= 2)
+    ) * (1.0f / 5.5f);
+
+    const float blot_strip = (static_cast<float>(back_blots + 2 * b[25]) + 0.4f * static_cast<float>(stripped_anc)) * 0.2f;
+
+    int builders = 0;
+    for (int pt = 4; pt <= 13; ++pt) {
+        if (b[pt] > 0) builders += std::min(b[pt], 3);
+    }
+    const int pip_diff = std::clamp(p_pips - o_pips, -60, 160);
+    const float build_timing = 0.06f * static_cast<float>(builders) + 0.004f * static_cast<float>(pip_diff);
+
+    out12[0]  = f_len;
+    out12[1]  = f_front;
+    out12[2]  = f_strag;
+    out12[3]  = f_lock;
+    out12[4]  = f_health;
+    out12[5]  = f_snake_crunch;
+    out12[6]  = own_crunch;
+    out12[7]  = counter_prime;
+    out12[8]  = anc_mass;
+    out12[9]  = anc_depth;
+    out12[10] = blot_strip;
+    out12[11] = build_timing;
+}
+} // namespace
+
+ContactAux56Meta compute_contact_aux_56(
+    const Board& board, float* out56, bool /*save_checker_tactics*/)
+{
+    const Board flipped = flip(board);
+#if defined(__AVX2__)
+    const auto [player, opponent] = both_contact_point_masks(board);
+#else
+    const auto player = contact_point_masks(board);
+    const auto opponent = contact_point_masks(flipped);
+#endif
+    init_escape_tables();
+    contact_half(board, player, opponent.made, out56);
+    contact_half(flipped, opponent, player.made, out56 + 26);
+    return fill_ext56_tail_and_meta(board, player, opponent, out56);
+}
+
+ContactAux56Meta compute_contact_aux_56_delta(
+    const Board& board, const Board& base, uint32_t changed_mask24,
+    const float* saved_aux56, int base_front_in_opp_view,
+    float* out56, bool /*save_checker_tactics*/)
+{
+    bool same_opponent = (board[0] == base[0]);
+    for (unsigned bits = changed_mask24; same_opponent && bits; bits &= bits - 1) {
+        const int point = highest_set_point(bits & (0u - bits));
+        same_opponent = (board[point] >= 0 && base[point] >= 0);
+    }
+    const Board flipped = flip(board);
+#if defined(__AVX2__)
+    const auto [player, opponent] = both_contact_point_masks(board);
+#else
+    const auto player = contact_point_masks(board);
+    const auto opponent = contact_point_masks(flipped);
+#endif
+    init_escape_tables();
+    contact_half(board, player, opponent.made, out56);
+    contact_half(flipped, opponent, player.made, out56 + 26,
+                 same_opponent ? (saved_aux56 + 26) : nullptr,
+                 base_front_in_opp_view);
+    return fill_ext56_tail_and_meta(board, player, opponent, out56);
+}
+
+ContactAux56Meta compute_contact_aux_bg80(
+    const Board& board, float* out80, bool /*save_checker_tactics*/)
+{
+    const Board flipped = flip(board);
+#if defined(__AVX2__)
+    const auto [player, opponent] = both_contact_point_masks(board);
+#else
+    const auto player = contact_point_masks(board);
+    const auto opponent = contact_point_masks(flipped);
+#endif
+    init_escape_tables();
+    contact_half(board, player, opponent.made, out80);
+    contact_half(flipped, opponent, player.made, out80 + 26);
+    const auto meta = fill_ext56_tail_and_meta(board, player, opponent, out80);
+    compute_bg12_side(board, meta.p_pips, meta.o_pips, out80 + 56);
+    compute_bg12_side(flipped, meta.o_pips, meta.p_pips, out80 + 68);
+    return meta;
+}
+
+ContactAux56Meta compute_contact_aux_bg80_delta(
+    const Board& board, const Board& base, uint32_t changed_mask24,
+    const float* saved_aux80, int base_front_in_opp_view,
+    float* out80, bool /*save_checker_tactics*/)
+{
+    bool same_opponent = (board[0] == base[0]);
+    for (unsigned bits = changed_mask24; same_opponent && bits; bits &= bits - 1) {
+        const int point = highest_set_point(bits & (0u - bits));
+        same_opponent = (board[point] >= 0 && base[point] >= 0);
+    }
+    const Board flipped = flip(board);
+#if defined(__AVX2__)
+    const auto [player, opponent] = both_contact_point_masks(board);
+#else
+    const auto player = contact_point_masks(board);
+    const auto opponent = contact_point_masks(flipped);
+#endif
+    init_escape_tables();
+    contact_half(board, player, opponent.made, out80);
+    contact_half(flipped, opponent, player.made, out80 + 26,
+                 same_opponent ? (saved_aux80 + 26) : nullptr,
+                 base_front_in_opp_view);
+    const auto meta = fill_ext56_tail_and_meta(board, player, opponent, out80);
+    compute_bg12_side(board, meta.p_pips, meta.o_pips, out80 + 56);
+    compute_bg12_side(flipped, meta.o_pips, meta.p_pips, out80 + 68);
+    return meta;
 }
 
 } // namespace bgbot

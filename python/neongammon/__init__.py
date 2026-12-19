@@ -50,6 +50,7 @@ from .weights import (
     PRODUCTION_MODEL as PRODUCTION_MODEL,
     WeightConfig as WeightConfig,
     default_weights as default_weights,
+    is_direct_cubeful_model as is_direct_cubeful_model,
 )
 
 
@@ -77,6 +78,15 @@ if TYPE_CHECKING:
     from .facade import (
         BgBotAnalyzer as BgBotAnalyzer,
         create_analyzer as create_analyzer,
+    )
+    from .direct_cubeful import (
+        CUBE_LABELS as CUBE_LABELS,
+        CubeLevelBreakdown as CubeLevelBreakdown,
+        DirectCheckerMove as DirectCheckerMove,
+        DirectCubeResult as DirectCubeResult,
+        DirectCubefulAnalyzer as DirectCubefulAnalyzer,
+        DirectPostMoveResult as DirectPostMoveResult,
+        IntuitiveCubefulAnalytics as IntuitiveCubefulAnalytics,
     )
     from .rollout import RolloutCancelled as RolloutCancelled
     from .strategies import (
@@ -121,6 +131,7 @@ if TYPE_CHECKING:
         luck_from_equities as luck_from_equities,
         roll_luck as roll_luck,
     )
+    from .h2h import run_head_to_head as run_head_to_head
     from .simulation import (
         GameConfig as GameConfig,
         SimulationCancelled as SimulationCancelled,
@@ -135,6 +146,15 @@ _ENGINE_MODULES = {
     "facade": (
         "BgBotAnalyzer",
         "create_analyzer",
+    ),
+    "direct_cubeful": (
+        "CUBE_LABELS",
+        "CubeLevelBreakdown",
+        "DirectCheckerMove",
+        "DirectCubeResult",
+        "DirectCubefulAnalyzer",
+        "DirectPostMoveResult",
+        "IntuitiveCubefulAnalytics",
     ),
     "rollout": (
         "RolloutCancelled",
@@ -179,6 +199,9 @@ _ENGINE_MODULES = {
         "luck_from_equities",
         "roll_luck",
     ),
+    "h2h": (
+        "run_head_to_head",
+    ),
     "simulation": (
         "GameConfig",
         "SimulationCancelled",
@@ -213,6 +236,14 @@ def __dir__() -> list[str]:
 __all__ = [
     "GameConfig", "SimulationCancelled", "SimulationLimitExceeded", "simulate_game", "simulate_match",
     "BgBotAnalyzer",
+    "CUBE_LABELS",
+    "CubeLevelBreakdown",
+    "DirectCheckerMove",
+    "DirectCubeResult",
+    "DirectCubefulAnalyzer",
+    "DirectPostMoveResult",
+    "IntuitiveCubefulAnalytics",
+    "is_direct_cubeful_model",
     "RolloutCancelled",
     "GnuBgAnalyzer",
     "Difficulty",
@@ -247,6 +278,7 @@ __all__ = [
     "RollEquity",
     "luck_from_equities",
     "roll_luck",
+    "run_head_to_head",
     "PositionEval",
     "STARTING_BOARD",
     "flip_board",

@@ -48,8 +48,9 @@ from neongammon.weights import (
 
 
 def test_bundled_weights_and_bearoff_db_pass_sha256_verification():
-    assert len(BUNDLED_ASSET_SHA256) == 22  # 21 weights + bearoff_1sided.db
+    assert len(BUNDLED_ASSET_SHA256) == 23  # 21 stage11r weights + stage13 .dcfn + bearoff_1sided.db
     default_weights().validate(verify_hashes=True)
+    WeightConfig.from_model("stage13").validate(verify_hashes=True)
     db = bearoff_db_path()
     assert db is not None
     verify_file_sha256(db)
@@ -100,6 +101,7 @@ def test_legacy_unversioned_weights_reject_trailing_garbage(tmp_path):
 
 def test_rollout_cube_action_rejects_incl_2ply_details():
     analyzer = BgBotAnalyzer(
+        weights=WeightConfig.from_model("stage11r"),
         eval_level="rollout",
         n_trials=36,
         truncation_depth=5,
