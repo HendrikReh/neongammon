@@ -279,6 +279,8 @@ struct RolloutStatsAccumulator {
     double sum_dt_sq = 0.0;
     double sum_beaver = 0.0;
     double sum_beaver_sq = 0.0;
+    double sum_nd_dt = 0.0;
+    double sum_nd_beaver = 0.0;
     bool has_beaver = false;
     long long count = 0;
 
@@ -307,10 +309,12 @@ struct RolloutStatsAccumulator {
         sum_nd_sq += nd_equity * nd_equity;
         sum_dt += dt_equity;
         sum_dt_sq += dt_equity * dt_equity;
+        sum_nd_dt += nd_equity * dt_equity;
         if (has_beaver_branch) {
             has_beaver = true;
             sum_beaver += beaver_equity;
             sum_beaver_sq += beaver_equity * beaver_equity;
+            sum_nd_beaver += nd_equity * beaver_equity;
         }
         for (int k = 0; k < NUM_OUTPUTS; ++k) {
             const double v = probs[k];
@@ -369,10 +373,14 @@ struct RolloutStatsAccumulator {
             result.nd_se = std_error_from_sums(sum_nd, sum_nd_sq, count);
             result.dt_equity = sum_dt / count;
             result.dt_se = std_error_from_sums(sum_dt, sum_dt_sq, count);
+            result.nd_dt_cov =
+                ((sum_nd_dt / count) - (result.nd_equity * result.dt_equity)) / count;
             if (has_beaver) {
                 result.has_beaver = true;
                 result.beaver_equity = sum_beaver / count;
                 result.beaver_se = std_error_from_sums(sum_beaver, sum_beaver_sq, count);
+                result.nd_beaver_cov =
+                    ((sum_nd_beaver / count) - (result.nd_equity * result.beaver_equity)) / count;
             }
             result.cubeless = finalize_cubeless(/*equity_from_mean_probs=*/true);
         }

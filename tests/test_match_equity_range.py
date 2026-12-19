@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Match analysis must report scores outside the Kazaross-XG2 table."""
+"""Match analysis supports analytic >25-away MET and rejects invalid scores."""
 
 import bgbot_cpp
 import pytest
@@ -9,38 +9,56 @@ from neongammon.cube_points import cube_action_points
 from neongammon.matchinfo import take_points_dead_cube
 
 
-@pytest.mark.parametrize("away1,away2", [(26, 26), (31, 31), (25, 26), (26, 25)])
-def test_checker_play_rejects_unsupported_away_scores(away1, away2):
-    analyzer = BgBotAnalyzer(eval_level="1ply")
-    with pytest.raises(ValueError, match="away.*25"):
-        analyzer.checker_play(STARTING_BOARD, 3, 1, away1=away1, away2=away2)
+@pytest.mark.parametrize("away1,away2", [(26, 26), (31, 31), (25, 26), (26, 25), (20, 26)])
+def test_checker_play_supports_long_match_away_scores(away1, away2):
+    analyzer = BgBotAnalyzer(eval_level="1ply", parallel_threads=1)
+    result = analyzer.checker_play(STARTING_BOARD, 3, 1, away1=away1, away2=away2)
+    assert len(result.moves) == 16
+    assert result.moves[0].equity > result.moves[-1].equity
 
 
-def test_batch_checker_play_rejects_unsupported_away_scores():
+def test_batch_checker_play_supports_long_match_away_scores():
     row = dict(board=STARTING_BOARD, die1=3, die2=1)
     positions = [dict(row, away1=25, away2=25), dict(row, away1=31, away2=31)]
-    with pytest.raises(ValueError, match="away.*25"):
-        batch_checker_play(positions, n_threads=2)
+    results = batch_checker_play(positions, n_threads=2)
+    assert len(results) == 2
+    assert all(len(r.moves) == 16 and r.moves[0].equity > r.moves[-1].equity for r in results)
 
 
-def test_met_rejects_unsupported_away_scores():
-    with pytest.raises(ValueError, match="away.*25"):
-        bgbot_cpp.get_met(26, 25)
+def test_analytic_long_met_continuity_symmetry_and_monotonicity():
+    # Antisymmetry: get_met(a, b) + get_met(b, a) == 1.0 across and beyond 25-away.
+    for a, b in [(26, 26), (28, 28), (20, 26), (25, 26), (10, 35), (30, 42)]:
+        m_ab = bgbot_cpp.get_met(a, b)
+        m_ba = bgbot_cpp.get_met(b, a)
+        assert 0.0 < m_ab < 1.0
+        assert m_ab + m_ba == pytest.approx(1.0, abs=1e-6)
+        if a == b:
+            assert m_ab == pytest.approx(0.5, abs=1e-6)
+
+    # Strict monotonicity across the 25 -> 26 -> 27 boundary along every row.
+    for a1 in (1, 5, 15, 25):
+        m25 = bgbot_cpp.get_met(a1, 25)
+        m26 = bgbot_cpp.get_met(a1, 26)
+        m27 = bgbot_cpp.get_met(a1, 27)
+        assert m25 < m26 < m27 < 1.0
+
+    # Post-Crawford >25-away: odd/even 2-point geometric decay from 24- and 25-away.
+    p25 = bgbot_cpp.get_met(25, 1, True)
+    p27 = bgbot_cpp.get_met(27, 1, True)
+    p24 = bgbot_cpp.get_met(24, 1, True)
+    p26 = bgbot_cpp.get_met(26, 1, True)
+    assert p27 == pytest.approx(p25 * 0.6060, rel=1e-5)
+    assert p26 == pytest.approx(p24 * 0.6060, rel=1e-5)
+    assert bgbot_cpp.get_met(1, 27, True) == pytest.approx(1.0 - p27, abs=1e-6)
 
 
-def test_match_equity_validates_the_origin_even_when_every_result_is_terminal():
-    with pytest.raises(ValueError, match="away.*25"):
-        bgbot_cpp.eq2mwc(0.0, 31, 31, cube_value=32)
-
-
-def test_match_points_validate_the_origin_even_when_every_result_is_terminal():
-    with pytest.raises(ValueError, match="away.*25"):
-        take_points_dead_cube(31, 31, cube_value=32)
-
-
-def test_cube_action_points_reject_unsupported_crawford_scores():
-    with pytest.raises(ValueError, match="away.*25"):
-        cube_action_points([0.5, 0, 0, 0, 0], "centered", 1, 1, 26, True)
+def test_long_match_conversions_and_cube_points():
+    assert bgbot_cpp.eq2mwc(0.0, 31, 31, cube_value=32) == pytest.approx(0.5, abs=1e-6)
+    tp1, tp2 = take_points_dead_cube(31, 31, cube_value=1)
+    assert 0.20 < tp1 < 0.30
+    assert tp1 == pytest.approx(tp2, abs=1e-6)
+    pts = cube_action_points([0.5, 0, 0, 0, 0], "centered", 1, 1, 26, True)
+    assert pts is not None
 
 
 def test_opening_checker_play_still_ranks_moves_at_the_table_boundary():

@@ -205,3 +205,71 @@ def test_xg_move_order_is_the_pick_not_the_argmax():
     assert shallower == n_div, (
         f"{n_div - shallower} argmax winners were evaluated DEEPER than moves[0]; "
         "the shallow-eval explanation for the divergence no longer holds")
+
+
+def test_xg_level_file_supports_ply1_and_ply2(tmp_path):
+    money_cfg = xbc.BenchmarkPaths(
+        name="money",
+        dataset=tmp_path / "b.json",
+        xg_base_dir=tmp_path / "xg",
+        base_pattern="seed_{seed}_pp.xg",
+        staged_name="seed_{seed}.xg",
+        batch_dir=tmp_path / "batch",
+        results_dir=tmp_path / "r",
+        is_match=False,
+    )
+    assert money_cfg.xg_level_file("ply1", 7) == tmp_path / "xg" / "seed_7_1p.xg"
+    assert money_cfg.xg_level_file("ply2", 7) == tmp_path / "xg" / "seed_7_2p.xg"
+
+    match_cfg = xbc.BenchmarkPaths(
+        name="match",
+        dataset=tmp_path / "b.json",
+        xg_base_dir=tmp_path / "xg_snapshots" / "roller_pp",
+        base_pattern="match_seed_{seed}.xg",
+        staged_name="match_seed_{seed}.xg",
+        batch_dir=tmp_path / "batch",
+        results_dir=tmp_path / "r",
+        is_match=True,
+    )
+    assert match_cfg.xg_level_file("ply1", 3) == tmp_path / "xg_snapshots" / "ply1" / "match_seed_3.xg"
+    assert match_cfg.xg_level_file("ply2", 3) == tmp_path / "xg_snapshots" / "ply2" / "match_seed_3.xg"
+
+
+def test_export_folder_tally_pick_grades_checker_and_cube():
+    import export_folder_benchmark_xg as efx
+
+    tally = efx.new_tally()
+    b0 = [0] * 26
+    b1 = [1] + [0] * 25
+    checker_entry = {
+        "key": "chk_1",
+        "kind": "checker",
+        "moves": [
+            {"board": b0, "equity": 0.50, "eval_level": "Rollout"},
+            {"board": b1, "equity": 0.40, "eval_level": "Rollout"},
+        ],
+    }
+    rec = efx.tally_pick(tally, checker_entry, b1, {})
+    assert rec["key"] == "chk_1"
+    assert rec["rollout_graded"] is True
+    assert tally["n_checker"] == 1
+    assert tally["sum_checker"] == pytest.approx(0.10)
+    assert tally["blunders_checker"] == 1
+
+    cube_entry = {
+        "key": "cub_1",
+        "kind": "cube",
+        "cube_owner": "centered",
+        "should_double_ref": True,
+        "equity_nd": 0.80,
+        "equity_dt": 0.95,
+        "equity_dp": 1.00,
+    }
+    cube_rec = {"equity_nd": 0.80, "equity_dt": 0.95, "equity_dp": 1.00}
+    out = efx.tally_pick(
+        tally, cube_entry, {"should_double": True, "should_take": True}, cube_rec
+    )
+    assert out["key"] == "cub_1"
+    assert tally["n_cube"] == 2
+    assert tally["sum_cube"] == pytest.approx(0.0)
+

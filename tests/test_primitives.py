@@ -167,8 +167,9 @@ def test_normalize_cube_context_validates_limit_and_disables_money_rules_in_matc
     assert prim._normalize_cube_context(2, 0, 0, False, True, 0) == (False, True)
     assert prim._normalize_cube_context(2, 5, 3, True, True, 4) == (False, False)
     assert prim._normalize_cube_context(1, 1, 1, True, True, 0) == (False, False)
+    assert prim._normalize_cube_context(1, 26, 5, True, True, 0) == (False, False)
 
-    for bad_a1, bad_a2 in ((0, 1), (1, 0), (-1, 5), (5, -1), (-1, -2), (26, 5), (True, 5)):
+    for bad_a1, bad_a2 in ((0, 1), (1, 0), (-1, 5), (5, -1), (-1, -2), (True, 5)):
         with pytest.raises(ValueError, match="away"):
             prim._normalize_cube_context(1, bad_a1, bad_a2, True, True, 0)
     for bad_cv in (0, -1, 3, True, "2"):

@@ -63,10 +63,18 @@ def test_take_points_2a_2a_uses_auto_redouble_formula():
 
 
 @pytest.mark.parametrize("fn", [take_points, take_points_dead_cube, take_points_janowski, gammon_prices])
-@pytest.mark.parametrize("away1,away2", [(0, 5), (5, 0), (-1, 5), (-1, -2), (26, 5)])
+@pytest.mark.parametrize("away1,away2", [(0, 5), (5, 0), (-1, 5), (-1, -2)])
 def test_matchinfo_rejects_invalid_away_scores(fn, away1, away2):
     with pytest.raises(ValueError, match="away"):
         fn(away1, away2)
+
+
+def test_matchinfo_supports_long_match_away_scores():
+    tp1, tp2 = take_points_dead_cube(28, 28, 1)
+    assert 0.20 < tp1 < 0.30
+    assert tp1 == pytest.approx(tp2, abs=1e-6)
+    g1, g2 = gammon_prices(26, 5, 1)
+    assert g1 >= 0.0 and g2 >= 0.0
 
 
 @pytest.mark.parametrize("fn", [take_points, take_points_dead_cube, take_points_janowski, gammon_prices])

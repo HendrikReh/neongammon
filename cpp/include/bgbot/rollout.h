@@ -10,6 +10,7 @@
 #include <array>
 #include <vector>
 #include <cstdint>
+#include <cmath>
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -209,6 +210,35 @@ public:
         bool has_beaver = false;    // True when a dead 4*cv beaver branch was rolled out
         double beaver_equity = 0.0; // Dead 4*cv beaver branch equity (basis cube units)
         double beaver_se = 0.0;     // Standard error of dead 4*cv beaver branch
+        // Covariances of the branch sample means with the ND sample mean. Every
+        // branch shares the same trial dice, so they move together; these price
+        // the uncertainty of (effective_dt - nd_equity) cleanly.
+        double nd_dt_cov = 0.0;
+        double nd_beaver_cov = 0.0;
+
+        // Standard error of effective_dt - nd_equity in basis-cube units (or
+        // MWC units for match play, before mwc_se_to_eq_se conversion). Honors
+        // optimal beaver selection, capped dead-beaver branches, and dropped
+        // beaver clamping at -2.0.
+        double raw_double_gap_se(const CubeInfo& cube, const CubeDecision& cd) const {
+            if (!cube.is_money()) {
+                double var = dt_se * dt_se + nd_se * nd_se - 2.0 * nd_dt_cov;
+                return std::sqrt(var > 0.0 ? var : 0.0);
+            }
+            if (cd.is_beaver) {
+                if (cd.equity_dt <= -2.0f) {
+                    return nd_se;  // Dropped beaver is constant -2.0; only ND varies
+                }
+                if (has_beaver) {
+                    double var = beaver_se * beaver_se + nd_se * nd_se - 2.0 * nd_beaver_cov;
+                    return std::sqrt(var > 0.0 ? var : 0.0);
+                }
+                double var = 4.0 * dt_se * dt_se + nd_se * nd_se - 4.0 * nd_dt_cov;
+                return std::sqrt(var > 0.0 ? var : 0.0);
+            }
+            double var = dt_se * dt_se + nd_se * nd_se - 2.0 * nd_dt_cov;
+            return std::sqrt(var > 0.0 ? var : 0.0);
+        }
 
         // Cubeless pre-roll rollout (from player-on-roll's perspective)
         RolloutResult cubeless;

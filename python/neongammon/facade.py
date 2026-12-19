@@ -735,7 +735,9 @@ class BgBotAnalyzer:
         """Analyze the cube decision for a pre-roll position.
 
         Returns cubeful equities for No Double, Double/Take, Double/Pass,
-        with the optimal action and pre-roll cubeless probabilities.
+        with the optimal action and pre-roll cubeless probabilities. Rollouts
+        also report ``equity_double_gap_se`` for the paired difference
+        ``equity_dt - equity_nd`` across shared trials.
 
         Args:
             board: 26-element board array.
@@ -788,6 +790,7 @@ class BgBotAnalyzer:
             equity_nd_se=raw.get("equity_nd_se"),
             equity_dt_se=raw.get("equity_dt_se"),
             equity_dt_unbeavered_se=raw.get("equity_dt_unbeavered_se"),
+            equity_double_gap_se=raw.get("equity_double_gap_se"),
             details=raw.get("details"),
         )
 

@@ -131,7 +131,7 @@ def cubeless_equity(probs: Sequence[float]) -> float:
 
 
 def _validate_away_scores(away1: int, away2: int) -> None:
-    """Validate away scores: (0, 0) for money play or both in [1, 25]."""
+    """Validate away scores: (0, 0) for money play or both >= 1 for match play."""
     if (
         isinstance(away1, bool)
         or isinstance(away2, bool)
@@ -144,11 +144,7 @@ def _validate_away_scores(away1: int, away2: int) -> None:
         return
     if a1 < 1 or a2 < 1:
         raise ValueError(
-            f"Match away scores must both be 0 (money game) or both in [1, {MAX_MATCH_LENGTH}]"
-        )
-    if a1 > MAX_MATCH_LENGTH or a2 > MAX_MATCH_LENGTH:
-        raise ValueError(
-            f"Match equity requires each away score to be at most {MAX_MATCH_LENGTH}"
+            "Match away scores must both be 0 (money game) or both >= 1"
         )
 
 
