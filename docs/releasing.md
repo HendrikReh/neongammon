@@ -58,7 +58,7 @@ When GitHub Actions is disabled at the repository level, `scripts/publish_docs.s
 
 ## Build and publish a release
 
-Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, commit, and tag the commit. Then build and test the assets:
+Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, `docs/README.md`, and the release version/wheel links in `docs-theme/landing.html`, commit, and tag the commit. Then build and test the assets:
 
 ```bash
 git tag v6.0.0
