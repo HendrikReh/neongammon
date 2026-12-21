@@ -14,7 +14,7 @@ double GameStats::avg_ppg() const {
     if (n_games == 0) return 0;
     int total = p1_wins + 2 * p1_gammons + 3 * p1_backgammons
               - p2_wins - 2 * p2_gammons - 3 * p2_backgammons;
-    return (double)total / n_games;
+    return static_cast<double>(total) / n_games;
 }
 
 void GameStats::record(GameResult result) {

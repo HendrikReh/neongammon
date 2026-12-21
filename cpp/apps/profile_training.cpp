@@ -140,8 +140,8 @@ int main() {
     auto t_total_end = tick();
     double t_total = elapsed(t_total_start, t_total_end);
 
-    double avg_cand = (double)n_candidates_total / n_moves;
-    double moves_per_game = (double)n_moves / N_GAMES;
+    double avg_cand = static_cast<double>(n_candidates_total) / n_moves;
+    double moves_per_game = static_cast<double>(n_moves) / N_GAMES;
 
     std::cout << std::fixed << std::setprecision(1);
     std::cout << "=== TD Training Profile (" << N_GAMES << " games, "

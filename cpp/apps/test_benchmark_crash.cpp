@@ -91,7 +91,7 @@ int main() {
     fflush(stdout);
 
     PubEval strat;
-    int n = (int)scenarios.size();
+    int n = static_cast<int>(scenarios.size());
 
     // Test: manual 2-thread split
     printf("Manual 2-thread test...\n");

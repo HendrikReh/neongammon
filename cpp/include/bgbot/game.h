@@ -18,12 +18,12 @@ struct GameStats {
     int p2_gammons = 0;     // gammon losses
     int p2_backgammons = 0; // backgammon losses
 
-    double p1_win_frac() const { return n_games ? (double)p1_wins / n_games : 0; }
-    double p1_gammon_frac() const { return n_games ? (double)p1_gammons / n_games : 0; }
-    double p1_backgammon_frac() const { return n_games ? (double)p1_backgammons / n_games : 0; }
-    double p2_win_frac() const { return n_games ? (double)p2_wins / n_games : 0; }
-    double p2_gammon_frac() const { return n_games ? (double)p2_gammons / n_games : 0; }
-    double p2_backgammon_frac() const { return n_games ? (double)p2_backgammons / n_games : 0; }
+    double p1_win_frac() const { return n_games ? static_cast<double>(p1_wins) / n_games : 0; }
+    double p1_gammon_frac() const { return n_games ? static_cast<double>(p1_gammons) / n_games : 0; }
+    double p1_backgammon_frac() const { return n_games ? static_cast<double>(p1_backgammons) / n_games : 0; }
+    double p2_win_frac() const { return n_games ? static_cast<double>(p2_wins) / n_games : 0; }
+    double p2_gammon_frac() const { return n_games ? static_cast<double>(p2_gammons) / n_games : 0; }
+    double p2_backgammon_frac() const { return n_games ? static_cast<double>(p2_backgammons) / n_games : 0; }
 
     // Average points per game for player 1
     double avg_ppg() const;
