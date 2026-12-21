@@ -138,7 +138,7 @@ def run_cube_analysis(checkers, cube_value, cube_owner_str, match_length,
                 },
                 'time': time.time() - t0,
             }
-        except Exception as e:
+        except (RuntimeError, ValueError, OSError) as e:
             print(f"WARNING: GNUbg {n_ply}-ply failed: {e}")
 
     # --- Print tables ---

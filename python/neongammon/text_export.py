@@ -204,7 +204,7 @@ def _parse_iso(iso_str: str | None) -> datetime:
         return datetime.now(timezone.utc)
     try:
         return datetime.fromisoformat(iso_str)
-    except Exception:
+    except ValueError:
         return datetime.now(timezone.utc)
 
 
@@ -360,7 +360,7 @@ def _actions_to_rows(
 def _coerce_int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
-    except Exception:
+    except (ValueError, TypeError):
         return default
 
 

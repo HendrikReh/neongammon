@@ -1070,7 +1070,7 @@ def _run_rollout_phase(
                 )
                 try:
                     rollout_result = _run_rollout_for_dispute(analyzer, dispute, cube_cache)
-                except Exception as e:
+                except (RuntimeError, ValueError, OSError) as e:
                     rollout_result = {"error": f"exception: {type(e).__name__}: {e}"}
             rec = _write_rollout_record(rollout_file, dispute, rollout_result)
             done[_dispute_key(dispute)] = rec

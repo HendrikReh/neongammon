@@ -228,7 +228,7 @@ def score_gnubg(decisions, n_plies, n_workers=8):
             n_done += 1
             try:
                 result = future.result()
-            except Exception as e:
+            except (subprocess.SubprocessError, OSError, ValueError, KeyError) as e:
                 n_errors += 1
                 if n_errors <= 3:
                     print(f"  WARNING: decision failed: {e}")

@@ -57,7 +57,7 @@ def mlx_available() -> bool:
     if loaded is not None:
         try:
             return bool(loaded.metal.is_available())
-        except Exception:
+        except (AttributeError, RuntimeError):
             return False
     try:
         if (
