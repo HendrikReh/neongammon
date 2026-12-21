@@ -169,6 +169,153 @@ def _load_jsonl_by_key(path: Path) -> dict[str, dict]:
     return out
 
 
+# Alias used by several XG PR scoring scripts.
+_load_jsonl = _load_jsonl_by_key
+
+
+def _seeds_with_xg_files(xg_dir: Path, prefix: str = "seed") -> list[int]:
+    """Seeds that have a ``{prefix}_<N>.xg`` file in *xg_dir*."""
+    seeds = []
+    for p in sorted(xg_dir.glob(f"{prefix}_*.xg")):
+        try:
+            seeds.append(int(p.stem.split("_")[-1]))
+        except (IndexError, ValueError):
+            continue
+    return sorted(set(seeds))
+
+
+def _xg_norm_bars(board) -> tuple:
+    """Normalise XG's signed-bar convention to neongammon's (bars are non-negative counts).
+
+    XG signs the bars by owner, so the opponent's bar comes out negative; neongammon stores
+    both bars (index 0 = opponent, index 25 = mover) as positive counts.
+    """
+    b = list(board)
+    b[0] = abs(b[0])
+    b[25] = abs(b[25])
+    return tuple(b)
+
+
+def _xg_to_mover(board_before, player) -> tuple:
+    """XG ``board_before`` (player-1 perspective) -> mover's perspective, neongammon bars."""
+    from neongammon.board import flip_board
+    b = list(board_before) if player == "user" else list(flip_board(board_before))
+    return _xg_norm_bars(b)
+
+
+def _xg_turn_decisions(turns):
+    """Yield ``(kind, mover_board, dice_key, choice)`` for each XG decision in a game.
+
+    ``board_before`` is player-1 perspective -> convert to mover's perspective (flip on
+    bot turns) + normalise bars.
+    """
+    for t in turns:
+        bb = t.get("board_before")
+        if bb is None:
+            continue
+        mb = _xg_to_mover(bb, t["player"])
+
+        ca = t.get("cube_analysis")
+        if ca is not None:
+            yield ("cube", mb, None,
+                   {"should_double": ca["should_double"], "should_take": ca["should_take"]})
+
+        cha = t.get("checker_analysis")
+        dice = t.get("dice")
+        if cha and dice:
+            yield ("checker", mb, tuple(sorted(dice)), {"best_board": _xg_norm_bars(cha[0]["board"])})
+
+
+def _score_xg_checker(refined: dict, xg_best_board: tuple):
+    """XG's #1 move scored against the saved reference. None if it isn't a legal ref move."""
+    ref_by_board = {tuple(m["board"]): m["equity"] for m in refined["moves"]}
+    chosen_eq = ref_by_board.get(tuple(xg_best_board))
+    if chosen_eq is None:
+        return None
+    best_eq = refined["moves"][0]["equity"]
+    return _scored("checker", "checker", refined.get("game_plan"),
+                   max(0.0, best_eq - chosen_eq))
+
+
+def _score_xg_cube(refined: dict, should_double: bool, should_take: bool) -> list:
+    """XG's cube recommendation scored against the saved reference (doubler + receiver)."""
+    nd, dt, dp = refined["equity_nd"], refined["equity_dt"], refined["equity_dp"]
+    plan = refined.get("game_plan")
+    out = []
+    if refined.get("has_double"):
+        optimal = max(nd, min(dt, dp))
+        actual = min(dt, dp) if should_double else nd
+        out.append(_scored("cube", "double", plan, max(0.0, optimal - actual)))
+    if refined.get("has_take"):
+        optimal = min(dt, dp)
+        actual = dt if should_take else dp
+        out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
+    return out
+
+
+def load_benchmark_pr_data(
+    benchmark_dir: Path | str,
+    decision_step: int = 1,
+    *,
+    verbose: bool = True,
+) -> tuple[list[dict], dict]:
+    """Load decisions and rollout equities for the checker-only Benchmark PR.
+
+    Returns ``(prepared_decisions, raw_saved_dict)``.  Used by both
+    ``score_benchmark_pr.py`` and ``score_benchmark_pr_gnubg.py``.
+    """
+    benchmark_dir = Path(benchmark_dir)
+    decisions_file = benchmark_dir / "decisions.json"
+    rollout_file = benchmark_dir / "rollouts.jsonl"
+
+    if not decisions_file.exists():
+        print(f"ERROR: {decisions_file} not found. Run generate_benchmark_pr.py first.")
+        sys.exit(1)
+
+    with decisions_file.open("r") as f:
+        saved = json.load(f)
+    decisions = saved["decisions"]
+    if decision_step > 1:
+        decisions = decisions[::decision_step]
+
+    rollout_equities: dict[tuple, float] = {}
+    if rollout_file.exists():
+        with rollout_file.open("r") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                rollout_equities[tuple(rec["board"])] = rec["equity"]
+
+    prepared = []
+    n_missing = 0
+    for dec in decisions:
+        candidates = dec["candidates"]
+        eqs = []
+        all_have = True
+        for cand in candidates:
+            key = tuple(cand)
+            if key not in rollout_equities:
+                all_have = False
+                break
+            eqs.append(rollout_equities[key])
+        if not all_have:
+            n_missing += 1
+            continue
+        prepared.append({
+            "board": dec["board"],
+            "dice": dec["dice"],
+            "candidates": candidates,
+            "rollout_equities": eqs,
+        })
+
+    if n_missing and verbose:
+        print(f"  ({n_missing} decisions missing rollout data, excluded)")
+
+    return prepared, saved
+
+
 def _unique_by_key(decisions: list[dict]) -> dict[str, dict]:
     """Collapse repeated positions to one decision each (first occurrence wins)."""
     by_key: dict[str, dict] = {}

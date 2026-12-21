@@ -33,6 +33,9 @@ sys.path.insert(0, os.path.join(project_dir, 'python'))
 import bgbot_cpp
 from neongammon.weights import MODELS, WeightConfig, bearoff_db_path
 
+sys.path.insert(0, script_dir)
+from benchmark_common import load_benchmark_pr_data
+
 DATA_DIR = os.path.join(project_dir, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
 
@@ -43,65 +46,8 @@ FILTER_THRESHOLD = 0.08
 
 
 def load_benchmark_data(decision_step=1):
-    """Load decisions and rollout equities, returning decisions with
-    rollout equities pre-attached to each candidate."""
-    decisions_file = os.path.join(BENCHMARK_DIR, 'decisions.json')
-    rollout_file = os.path.join(BENCHMARK_DIR, 'rollouts.jsonl')
-
-    if not os.path.exists(decisions_file):
-        print(f"ERROR: {decisions_file} not found. Run generate_benchmark_pr.py first.")
-        sys.exit(1)
-
-    with open(decisions_file, 'r') as f:
-        saved = json.load(f)
-    decisions = saved['decisions']
-    if decision_step > 1:
-        # Score exactly the sample generate_benchmark_pr.py --decision-step
-        # rolled out. Decisions outside it whose candidates happen to be
-        # covered are a skewed selection (they lean towards positions shared
-        # between many games), so they are not scored.
-        decisions = decisions[::decision_step]
-
-    # Load rollout equities
-    rollout_equities = {}
-    if os.path.exists(rollout_file):
-        with open(rollout_file, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                key = tuple(rec['board'])
-                rollout_equities[key] = rec['equity']
-
-    # Pre-attach rollout equities to each decision for C++ consumption.
-    # Skip decisions where not all candidates have rollout data.
-    prepared = []
-    n_missing = 0
-    for dec in decisions:
-        candidates = dec['candidates']
-        eqs = []
-        all_have = True
-        for cand in candidates:
-            key = tuple(cand)
-            if key not in rollout_equities:
-                all_have = False
-                break
-            eqs.append(rollout_equities[key])
-        if not all_have:
-            n_missing += 1
-            continue
-        prepared.append({
-            'board': dec['board'],
-            'dice': dec['dice'],
-            'candidates': candidates,
-            'rollout_equities': eqs,
-        })
-
-    if n_missing:
-        print(f"  ({n_missing} decisions missing rollout data, excluded)")
-
-    return prepared, saved
+    """Load decisions and rollout equities — delegates to benchmark_common."""
+    return load_benchmark_pr_data(BENCHMARK_DIR, decision_step)
 
 
 def print_result(label, result):

@@ -43,15 +43,8 @@ from pathlib import Path
 import benchmark_money as bm
 import xg_batch_common as xbc
 
-
-def _load_jsonl(path: Path) -> dict[str, dict]:
-    out = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                r = json.loads(line)
-                out[r["key"]] = r
-    return out
+# Canonical definition in benchmark_common; re-exported for downstream importers.
+_load_jsonl = bm._load_jsonl
 
 
 def _checker_pick(record: dict, level_filter: str | None = None) -> tuple | None:

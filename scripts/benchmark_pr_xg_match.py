@@ -47,21 +47,19 @@ sys.path.insert(0, _SCRIPT_DIR)
 # engine's parser here, imported below.
 import benchmark_money as bm        # noqa: E402
 import benchmark_match as bmm       # noqa: E402
-from neongammon.board import flip_board          # noqa: E402
 from neongammon.xg_compare import parse_xg_match  # noqa: E402
 
 log = logging.getLogger("benchmark_pr_xg_match")
 
+# Shared helpers — canonical definitions live in benchmark_common.py.
+_xg_turn_decisions = bm._xg_turn_decisions
+_score_xg_checker = bm._score_xg_checker
+_score_xg_cube = bm._score_xg_cube
+
 
 def _seeds_with_xg(xg_dir: Path) -> list[int]:
     """Seeds (match numbers) that have a ``match_seed_<N>.xg`` file."""
-    seeds = []
-    for p in sorted(xg_dir.glob("match_seed_*.xg")):
-        try:
-            seeds.append(int(p.stem.split("_")[-1]))
-        except (IndexError, ValueError):
-            continue
-    return sorted(set(seeds))
+    return bm._seeds_with_xg_files(xg_dir, prefix="match_seed")
 
 
 def _match_lookup(stage1_path: Path) -> dict:
@@ -76,66 +74,6 @@ def _match_lookup(stage1_path: Path) -> dict:
         dice_key = tuple(sorted(d["dice"])) if d["kind"] == "checker" else None
         lookup[(d["game_number"], d["kind"], tuple(d["board"]), dice_key)] = d
     return lookup
-
-
-def _norm_bars(board) -> tuple:
-    """Normalise XG's signed-bar convention to neongammon's (bars are non-negative)."""
-    b = list(board)
-    b[0] = abs(b[0])
-    b[25] = abs(b[25])
-    return tuple(b)
-
-
-def _to_mover(board_before, player) -> tuple:
-    """XG ``board_before`` (player-1 perspective) -> mover's perspective, neongammon bars."""
-    b = list(board_before) if player == "user" else list(flip_board(board_before))
-    return _norm_bars(b)
-
-
-def _xg_turn_decisions(turns):
-    """Yield ``(kind, mover_board, dice_key, choice)`` for each XG decision in a game."""
-    for t in turns:
-        bb = t.get("board_before")
-        if bb is None:
-            continue
-        mb = _to_mover(bb, t["player"])
-
-        ca = t.get("cube_analysis")
-        if ca is not None:
-            yield ("cube", mb, None,
-                   {"should_double": ca["should_double"], "should_take": ca["should_take"]})
-
-        cha = t.get("checker_analysis")
-        dice = t.get("dice")
-        if cha and dice:
-            yield ("checker", mb, tuple(sorted(dice)), {"best_board": _norm_bars(cha[0]["board"])})
-
-
-def _score_xg_checker(refined: dict, xg_best_board: tuple):
-    """XG's #1 move scored against the saved reference. None if not a legal ref move."""
-    ref_by_board = {tuple(m["board"]): m["equity"] for m in refined["moves"]}
-    chosen_eq = ref_by_board.get(tuple(xg_best_board))
-    if chosen_eq is None:
-        return None
-    best_eq = refined["moves"][0]["equity"]
-    return bm._scored("checker", "checker", refined.get("game_plan"),
-                      max(0.0, best_eq - chosen_eq))
-
-
-def _score_xg_cube(refined: dict, should_double: bool, should_take: bool) -> list:
-    """XG's cube recommendation scored against the saved reference (doubler + receiver)."""
-    nd, dt, dp = refined["equity_nd"], refined["equity_dt"], refined["equity_dp"]
-    plan = refined.get("game_plan")
-    out = []
-    if refined.get("has_double"):
-        optimal = max(nd, min(dt, dp))
-        actual = min(dt, dp) if should_double else nd
-        out.append(bm._scored("cube", "double", plan, max(0.0, optimal - actual)))
-    if refined.get("has_take"):
-        optimal = min(dt, dp)
-        actual = dt if should_take else dp
-        out.append(bm._scored("cube", "take", plan, max(0.0, actual - optimal)))
-    return out
 
 
 def benchmark_pr(match_length: int, dataset_path: Path | str | None = None,

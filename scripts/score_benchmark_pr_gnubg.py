@@ -36,6 +36,9 @@ sys.path.insert(0, os.path.join(project_dir, 'python'))
 import bgbot_cpp
 from neongammon.settings import gnubg_path
 
+sys.path.insert(0, script_dir)
+from benchmark_common import load_benchmark_pr_data
+
 DATA_DIR = os.path.join(project_dir, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
 # NEONGAMMON_GNUBG, the user settings file, or auto-detection (CLAUDE.md "GNUbg Path")
@@ -45,54 +48,8 @@ GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
 
 
 def load_benchmark_data(decision_step=1):
-    """Load decisions with rollout equities pre-attached."""
-    decisions_file = os.path.join(BENCHMARK_DIR, 'decisions.json')
-    rollout_file = os.path.join(BENCHMARK_DIR, 'rollouts.jsonl')
-
-    if not os.path.exists(decisions_file):
-        print(f"ERROR: {decisions_file} not found.")
-        sys.exit(1)
-
-    with open(decisions_file, 'r') as f:
-        saved = json.load(f)
-    decisions = saved['decisions']
-    if decision_step > 1:
-        # Score exactly the sample generate_benchmark_pr.py --decision-step
-        # rolled out. Decisions outside it whose candidates happen to be
-        # covered are a skewed selection (they lean towards positions shared
-        # between many games), so they are not scored.
-        decisions = decisions[::decision_step]
-
-    rollout_equities = {}
-    if os.path.exists(rollout_file):
-        with open(rollout_file, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                rollout_equities[tuple(rec['board'])] = rec['equity']
-
-    prepared = []
-    for dec in decisions:
-        candidates = dec['candidates']
-        eqs = []
-        all_have = True
-        for cand in candidates:
-            if tuple(cand) not in rollout_equities:
-                all_have = False
-                break
-            eqs.append(rollout_equities[tuple(cand)])
-        if not all_have:
-            continue
-        prepared.append({
-            'board': dec['board'],
-            'dice': dec['dice'],
-            'candidates': candidates,
-            'rollout_equities': eqs,
-        })
-
-    return prepared, saved
+    """Load decisions with rollout equities pre-attached — delegates to benchmark_common."""
+    return load_benchmark_pr_data(BENCHMARK_DIR, decision_step, verbose=False)
 
 
 def _flip_board(checkers):

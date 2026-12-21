@@ -48,13 +48,8 @@ ROW_ORDER = ["Neongammon 3T", "XG Roller++", "Neongammon 2T", "XG Roller+", "Neo
              "Neongammon 4P", "XG 4-ply", "Neongammon 3P", "XG 3-ply", "Neongammon 2P", "Neongammon 1P"]
 
 
-def _load_jsonl(path: Path) -> dict[str, dict]:
-    out = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                r = json.loads(line); out[r["key"]] = r
-    return out
+# Canonical definition in benchmark_common.
+_load_jsonl = bm._load_jsonl
 
 
 def _xg_3ply_reference(paths: xbc.BenchmarkPaths, decisions: list[dict]) -> dict[str, dict]:
