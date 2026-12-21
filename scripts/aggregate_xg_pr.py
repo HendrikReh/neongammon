@@ -474,7 +474,7 @@ def _find_disputes_in_game(
 
         cube_re_eval = None
 
-        def _ensure_cube_re_eval():
+        def _ensure_cube_re_eval(turn=turn):
             nonlocal cube_re_eval
             if cube_re_eval is not None:
                 return cube_re_eval
