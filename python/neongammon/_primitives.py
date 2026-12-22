@@ -31,6 +31,14 @@ _FLIP_OWNER_NAME: dict[str, str] = {
 }
 
 
+_INT_ONLY = {int}
+
+
+def _is_integer(value: object) -> bool:
+    """True for ints and NumPy integers, not booleans. Plain ints skip the slow ABC check."""
+    return type(value) is int or (isinstance(value, Integral) and not isinstance(value, bool))
+
+
 def validate_board(board: Iterable[int], *, nonterminal: bool = False) -> tuple[int, ...]:
     """Validate a 26-element backgammon board and return it as a tuple of ints.
 
@@ -48,24 +56,24 @@ def validate_board(board: Iterable[int], *, nonterminal: bool = False) -> tuple[
         values = tuple(board)
     except TypeError as exc:
         raise ValueError("board must contain 26 integers") from exc
-    if len(values) != 26 or any(
-        isinstance(value, bool) or not isinstance(value, Integral)
-        for value in values
-    ):
+    if len(values) != 26:
         raise ValueError("board must contain 26 integers")
-    ints = tuple(int(value) for value in values)
-    mover_on_board = ints[25] + sum(value for value in ints[1:25] if value > 0)
-    opp_on_board = ints[0] + sum(-value for value in ints[1:25] if value < 0)
-    if (
-        ints[0] < 0
-        or ints[25] < 0
-        or mover_on_board > 15
-        or opp_on_board > 15
-    ):
+    if set(map(type, values)) != _INT_ONLY:
+        if not all(map(_is_integer, values)):
+            raise ValueError("board must contain 26 integers")
+        values = tuple(map(int, values))
+    opp_bar = values[0]
+    if opp_bar < 0 or values[25] < 0:
+        raise ValueError("invalid checker counts")
+    # Points > 0 plus both bars; the opponent's points are the rest of the sum.
+    positive = sum([value for value in values if value > 0])
+    mover_on_board = positive - opp_bar
+    opp_on_board = positive - sum(values) + opp_bar
+    if mover_on_board > 15 or opp_on_board > 15:
         raise ValueError("invalid checker counts")
     if nonterminal and (mover_on_board == 0 or opp_on_board == 0):
         raise ValueError("board must be nonterminal")
-    return ints
+    return values
 
 
 def _validate_analysis_board(board: Iterable[int]) -> list[int]:
@@ -132,12 +140,7 @@ def cubeless_equity(probs: Sequence[float]) -> float:
 
 def _validate_away_scores(away1: int, away2: int) -> None:
     """Validate away scores: (0, 0) for money play or both >= 1 for match play."""
-    if (
-        isinstance(away1, bool)
-        or isinstance(away2, bool)
-        or not isinstance(away1, Integral)
-        or not isinstance(away2, Integral)
-    ):
+    if not (_is_integer(away1) and _is_integer(away2)):
         raise ValueError("Match away scores must be integers")
     a1, a2 = int(away1), int(away2)
     if a1 == 0 and a2 == 0:
@@ -150,15 +153,13 @@ def _validate_away_scores(away1: int, away2: int) -> None:
 
 def _validate_cube_limit(cube_value: int, max_cube_value: int) -> None:
     if (
-        isinstance(cube_value, bool)
-        or not isinstance(cube_value, Integral)
+        not _is_integer(cube_value)
         or cube_value < 1
         or (int(cube_value) & (int(cube_value) - 1))
     ):
         raise ValueError("cube_value must be a positive power of two")
     if (
-        isinstance(max_cube_value, bool)
-        or not isinstance(max_cube_value, Integral)
+        not _is_integer(max_cube_value)
         or max_cube_value < 0
         or max_cube_value == 1
         or (max_cube_value and int(max_cube_value) & (int(max_cube_value) - 1))
@@ -178,7 +179,7 @@ def _validate_bool_flag(value: object, name: str) -> bool:
 def _validate_dice(die1: int, die2: int) -> tuple[int, int]:
     """Validate two dice values as integers between 1 and 6 (rejecting booleans)."""
     for name, value in (("die1", die1), ("die2", die2)):
-        if isinstance(value, bool) or not isinstance(value, Integral):
+        if not _is_integer(value):
             raise ValueError(f"{name} must be an integer between 1 and 6")
         if not 1 <= int(value) <= 6:
             raise ValueError(f"{name} must be between 1 and 6, got {int(value)}")

@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass
+from itertools import repeat
 from typing import Any
 
 from ._native import load_native
@@ -56,14 +57,14 @@ from ._primitives import (
 )
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .direct_cubeful import (
-    IntuitiveCubefulAnalytics,
     _eval_ply_to_label,
     _flip_owner_str,
     _gammonless_mode,
+    _lazy_decision_outcomes,
     _lazy_probs78,
     resolve_direct_weights,
 )
-from .facade import BgBotAnalyzer, _optimal_action
+from .facade import BgBotAnalyzer, _FastMoveAnalysis, _optimal_action
 from .runtime import _FIXED_DEPTH_LEVELS, _notify_thread_budget
 from .strategies import (
     _extension_constant, contact_cube_life, contact_cube_slope,
@@ -74,8 +75,6 @@ from .strategies import (
 bgbot_cpp = load_native()
 from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, MoveAnalysis, PostMoveAnalysis, Probabilities
 from .weights import WeightConfig, bearoff_db_path, default_weights
-
-_PLY_LABEL_TABLE: tuple[str, ...] = ("Rollout", "1-ply", "2-ply", "3-ply", "4-ply")
 
 _DIRECT_ENGINE_CACHE: dict[tuple[str, ...], Any] = {}
 _DIRECT_ENGINE_LOCK = threading.Lock()
@@ -278,6 +277,36 @@ def _resolve_models(weights, models, bearoff_db) -> BatchModels:
     return models
 
 
+class _BatchMoveAnalysis(_FastMoveAnalysis):
+    """A move of a Stage 13 batch: reads ``probs`` and ``outcomes`` from row ``idx``
+    of the batch's arrays on first access."""
+
+    # The other optional fields keep the dataclass defaults.
+    _probs_c: Any = False
+    _out_c: Any = None
+
+    def __init__(self, rows, idx, board, equity, cubeless_equity, equity_diff, eval_level):
+        self._rows = rows
+        self._idx = idx
+        self.board = board
+        self.equity = equity
+        self.cubeless_equity = cubeless_equity
+        self.equity_diff = equity_diff
+        self.eval_level = eval_level
+
+    def _load_probs(self) -> Probabilities:
+        # The engine has already clamped these, in float32.
+        p = object.__new__(Probabilities)
+        p.win, p.gammon_win, p.backgammon_win, p.gammon_loss, p.backgammon_loss = (
+            self._rows[0][self._idx].tolist())
+        return p
+
+    def _load_outcomes(self):
+        _, p78, start_cubes, start_owners = self._rows
+        k = self._idx
+        return _lazy_probs78(p78, k, int(start_cubes[k]), int(start_owners[k]))
+
+
 @dataclass
 class PositionEval:
     """Result of evaluating a single pre-roll position."""
@@ -402,27 +431,28 @@ def batch_evaluate(
             beaver=beaver,
             max_cube_value=0,
         )
-        return [
-            PositionEval(
-                probs=(Probabilities.from_list(list(cd.probs)) if getattr(cd, "has_cubeless", False) else None),
-                cubeless_equity=(float(cd.cubeless_equity) if getattr(cd, "has_cubeless", False) else None),
-                cubeful_equity=float(cd.equity_nd),
-                equity_nd=float(cd.equity_nd),
-                equity_dt=float(cd.equity_dt),
-                equity_dp=float(cd.equity_dp),
-                should_double=bool(cd.should_double),
-                should_take=bool(cd.should_take),
-                optimal_action=_optimal_action(
-                    bool(cd.should_double), bool(cd.should_take), bool(cd.is_beaver)
-                ),
-                is_beaver=bool(cd.is_beaver),
-                equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
-                outcomes_nd=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_nd),
-                outcomes_dt=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_dt),
-                outcomes_optimal=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal),
-            )
-            for cd in raw_cds
-        ]
+        results = []
+        for cd in raw_cds:
+            has_cubeless = cd.has_cubeless
+            nd, dt = cd.equity_nd, cd.equity_dt
+            double, take, beaver_ = cd.should_double, cd.should_take, cd.is_beaver
+            results.append(PositionEval(
+                probs=Probabilities(*cd.probs) if has_cubeless else None,
+                cubeless_equity=cd.cubeless_equity if has_cubeless else None,
+                cubeful_equity=nd,
+                equity_nd=nd,
+                equity_dt=dt,
+                equity_dp=cd.equity_dp,
+                should_double=double,
+                should_take=take,
+                optimal_action=_optimal_action(double, take, beaver_),
+                is_beaver=beaver_,
+                equity_dt_unbeavered=None if beaver_ else dt,
+                outcomes_nd=_lazy_decision_outcomes(cd, "outcomes_nd"),
+                outcomes_dt=_lazy_decision_outcomes(cd, "outcomes_dt"),
+                outcomes_optimal=_lazy_decision_outcomes(cd, "outcomes_optimal"),
+            ))
+        return results
 
     # Build (board, cube_value, CubeOwner[, away1, away2, is_crawford[, max_cube_value]]) tuples for C++
     cpp_positions = []
@@ -624,7 +654,7 @@ def batch_post_move_evaluate(
                     cubeless_equity=pm_cl,
                     cubeful_equity=-float(cd.optimal_equity),
                     eval_level=level_label,
-                    outcomes=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal).flip_perspective(),
+                    outcomes=_lazy_decision_outcomes(cd, "outcomes_optimal").flip_perspective(),
                 )
             )
         return out_pm
@@ -907,9 +937,9 @@ def batch_cube_action_nply(
                     eval_level=level_label,
                     is_beaver=bool(cd.is_beaver),
                     equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
-                    outcomes_nd=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_nd),
-                    outcomes_dt=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_dt),
-                    outcomes_optimal=IntuitiveCubefulAnalytics.from_cpp(cd.outcomes_optimal),
+                    outcomes_nd=_lazy_decision_outcomes(cd, "outcomes_nd"),
+                    outcomes_dt=_lazy_decision_outcomes(cd, "outcomes_dt"),
+                    outcomes_optimal=_lazy_decision_outcomes(cd, "outcomes_optimal"),
                 ))
         return results
     inputs = []
@@ -1092,49 +1122,19 @@ def batch_checker_play(
             filter_max_moves=filter_max_moves,
             filter_threshold=filter_threshold,
         )
+        rows = (probs_arr, p78_arr, sc_arr, so_arr)
+        labels = {code: _eval_ply_to_label(code) for code in set(ply_arr.tolist())}
+        all_moves = [
+            _BatchMoveAnalysis(rows, k, *move)
+            for k, move in enumerate(zip(
+                boards_arr.tolist(),
+                eq_arr.tolist(),
+                cl_eq_arr.tolist() if has_cl else repeat(None),
+                diff_arr.tolist(),
+                map(labels.__getitem__, ply_arr.tolist()),
+            ))
+        ]
         offs_list = offs_arr.tolist()
-        boards_list = boards_arr.tolist()
-        eq_list = eq_arr.tolist()
-        diff_list = diff_arr.tolist()
-        ply_list = ply_arr.tolist()
-        sc_list = sc_arr.tolist()
-        so_list = so_arr.tolist()
-        ply_tbl = _PLY_LABEL_TABLE
-        new_prob = object.__new__
-        if has_cl:
-            cl_list = cl_eq_arr.tolist()
-            pr_list = probs_arr.tolist()
-            all_moves = []
-            for k in range(len(eq_list)):
-                pr_k = pr_list[k]
-                p_obj = new_prob(Probabilities)
-                p_obj.win, p_obj.gammon_win, p_obj.backgammon_win, p_obj.gammon_loss, p_obj.backgammon_loss = pr_k
-                pl_code = ply_list[k]
-                lbl = ply_tbl[pl_code] if 0 <= pl_code < 5 else _eval_ply_to_label(pl_code)
-                all_moves.append(
-                    MoveAnalysis(
-                        board=boards_list[k],
-                        equity=eq_list[k],
-                        cubeless_equity=cl_list[k],
-                        probs=p_obj,
-                        equity_diff=diff_list[k],
-                        eval_level=lbl,
-                        outcomes=_lazy_probs78(p78_arr, k, sc_list[k], so_list[k]),
-                    )
-                )
-        else:
-            all_moves = [
-                MoveAnalysis(
-                    board=boards_list[k],
-                    equity=eq_list[k],
-                    cubeless_equity=None,
-                    probs=None,
-                    equity_diff=diff_list[k],
-                    eval_level=(ply_tbl[ply_list[k]] if 0 <= ply_list[k] < 5 else _eval_ply_to_label(ply_list[k])),
-                    outcomes=_lazy_probs78(p78_arr, k, sc_list[k], so_list[k]),
-                )
-                for k in range(len(eq_list))
-            ]
 
         results = []
         for i, req in enumerate(direct_reqs):

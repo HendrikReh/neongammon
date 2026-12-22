@@ -333,7 +333,7 @@ class _FastMoveAnalysis(MoveAnalysis):
         if self.cubeless_equity is None:
             self._probs_c = None
             return None
-        p = Probabilities(*self._eng.unpack_v6_move_probs5(self._pack, self._idx))
+        p = self._load_probs()
         self._probs_c = p
         return p
 
@@ -344,25 +344,28 @@ class _FastMoveAnalysis(MoveAnalysis):
     @property
     def outcomes(self):
         o = self._out_c
-        if o is not None:
-            return o
-        pb = self._pack
-        idx = self._idx
-        if pb[0] == 1:
-            p78, sc, so = self._eng.materialize_v6_move_outcome(pb, idx)
-            o = _lazy_probs78(p78, 0, sc, so)
-        else:
-            (nm,) = _struct.unpack_from("<I", pb, 4)
-            p78_end = 8 + nm * 312
-            prb_end = p78_end + nm * 20
-            sc, so = _struct.unpack_from("<2i", pb, prb_end + idx * 8)
-            o = _lazy_probs78(memoryview(pb)[8:p78_end], idx, sc, so)
-        self._out_c = o
+        if o is None:
+            o = self._out_c = self._load_outcomes()
         return o
 
     @outcomes.setter
     def outcomes(self, val) -> None:
         self._out_c = val
+
+    def _load_probs(self) -> Probabilities:
+        return Probabilities(*self._eng.unpack_v6_move_probs5(self._pack, self._idx))
+
+    def _load_outcomes(self):
+        pb = self._pack
+        idx = self._idx
+        if pb[0] == 1:
+            p78, sc, so = self._eng.materialize_v6_move_outcome(pb, idx)
+            return _lazy_probs78(p78, 0, sc, so)
+        (nm,) = _struct.unpack_from("<I", pb, 4)
+        p78_end = 8 + nm * 312
+        prb_end = p78_end + nm * 20
+        sc, so = _struct.unpack_from("<2i", pb, prb_end + idx * 8)
+        return _lazy_probs78(memoryview(pb)[8:p78_end], idx, sc, so)
 
     def __reduce__(self):
         return _as_plain(self, MoveAnalysis)

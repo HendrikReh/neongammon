@@ -837,6 +837,31 @@ def test_stage13_results_behave_like_plain_dataclasses(level):
             assert {**asdict(c), changed: None} == {**asdict(a), changed: None}, name
 
 
+def test_stage13_batch_results_compute_outcomes_on_first_read():
+    row = dict(board=CONTACT, die1=3, die2=1)
+    results = (
+        batch_checker_play([row])[0].moves[1], batch_post_move_evaluate([row])[0],
+        *batch_evaluate([row]), *batch_cube_action([row]), *batch_cube_action_nply([row], eval_level="1ply"),
+    )
+    for result in results:
+        names = [f.name for f in fields(result) if f.name.startswith("outcomes")]
+        for outcomes in [getattr(result, name) for name in names]:
+            assert "win" not in vars(outcomes)
+            assert outcomes.win + outcomes.loss == pytest.approx(1.0, abs=1e-5)
+            assert "win" in vars(outcomes)
+            assert outcomes.flip_perspective().win == outcomes.loss
+            assert outcomes.flip_perspective().flip_perspective() == outcomes
+
+
+def test_stage13_batch_moves_can_be_changed():
+    move, other = batch_checker_play([dict(board=CONTACT, die1=3, die2=1)])[0].moves[:2]
+    assert type(pickle.loads(pickle.dumps(move))) is MoveAnalysis
+    probs, outcomes = other.probs, other.outcomes
+    move.probs, move.outcomes, move.std_error = probs, outcomes, 0.5
+    assert move.probs is probs and move.outcomes is outcomes and move.std_error == 0.5
+    assert other.std_error is None
+
+
 def test_stage13_pickled_results_are_the_public_types():
     az = BgBotAnalyzer(eval_level="2ply")
     cube, move = az.cube_action(CONTACT), az.checker_play(CONTACT, 3, 1).moves[0]

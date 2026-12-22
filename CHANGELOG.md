@@ -57,6 +57,10 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   copy of the 22.9 MB file. While one is in use, creating another now takes about 0.03 ms instead of 8-9 ms and no
   longer adds 23 MB. Cancellation, search caches and settings stay separate, and results are bit-identical. A weights
   file that changed on disk is read again.
+- **Less Python overhead in batch calls:** checking the input and building the results takes about a third of the time
+  on Stage 13. For 1,024 positions `batch_evaluate` now adds about 4 ms to the engine's own time instead of 13 ms, and
+  `batch_post_move_evaluate` 4 ms instead of 52 ms. For 512 positions `batch_checker_play` adds 6 ms instead of 19 ms.
+  Move probabilities and outcome tables are now computed when first read. Results are bit-identical.
 
 ### Upgrade notes
 
