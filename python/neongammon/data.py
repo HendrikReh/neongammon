@@ -73,6 +73,40 @@ def board_from_gnubg_position_string(pos_str: str) -> list[int]:
     return checkers
 
 
+def _add_benchmark_line(ss, line: str) -> None:
+    """Parse one ``m`` line of a .bm file into the scenario set ``ss``."""
+    bits = line.split()
+    if len(bits) < 5:
+        raise ValueError(
+            f"Malformed benchmark line (expected >= 5 tokens, got {len(bits)}): {line.strip()!r}"
+        )
+
+    # Parse starting position
+    start_board = board_from_gnubg_position_string(bits[1])
+    die1 = int(bits[2])
+    die2 = int(bits[3])
+    if not (1 <= die1 <= 6 and 1 <= die2 <= 6):
+        raise ValueError(f"Invalid dice in benchmark line: ({die1}, {die2})")
+
+    # Parse ranked result boards and their errors
+    ranked_boards = []
+    ranked_errors = []
+
+    idx = 4
+    while idx < len(bits):
+        board = board_from_gnubg_position_string(bits[idx])
+        ranked_boards.append(board)
+
+        if idx + 1 < len(bits):
+            ranked_errors.append(float(bits[idx + 1]))
+        else:
+            ranked_errors.append(0.0)
+
+        idx += 2
+
+    ss.add(start_board, die1, die2, ranked_boards, ranked_errors)
+
+
 def load_benchmark_file(filepath: str, step: int = 1):
     """
     Load a .bm benchmark file and parse all "move" scenarios.
@@ -100,36 +134,7 @@ def load_benchmark_file(filepath: str, step: int = 1):
     ss.reserve(len(move_lines))
 
     for line in move_lines:
-        bits = line.split()
-        if len(bits) < 5:
-            raise ValueError(
-                f"Malformed benchmark line (expected >= 5 tokens, got {len(bits)}): {line.strip()!r}"
-            )
-
-        # Parse starting position
-        start_board = board_from_gnubg_position_string(bits[1])
-        die1 = int(bits[2])
-        die2 = int(bits[3])
-        if not (1 <= die1 <= 6 and 1 <= die2 <= 6):
-            raise ValueError(f"Invalid dice in benchmark line: ({die1}, {die2})")
-
-        # Parse ranked result boards and their errors
-        ranked_boards = []
-        ranked_errors = []
-
-        idx = 4
-        while idx < len(bits):
-            board = board_from_gnubg_position_string(bits[idx])
-            ranked_boards.append(board)
-
-            if idx + 1 < len(bits):
-                ranked_errors.append(float(bits[idx + 1]))
-            else:
-                ranked_errors.append(0.0)
-
-            idx += 2
-
-        ss.add(start_board, die1, die2, ranked_boards, ranked_errors)
+        _add_benchmark_line(ss, line)
 
     return ss
 
@@ -161,30 +166,7 @@ def load_benchmark_scenarios_by_indices(filepath: str, indices: list):
         if i not in indices_set:
             continue
 
-        bits = line.split()
-        if len(bits) < 5:
-            raise ValueError(
-                f"Malformed benchmark line (expected >= 5 tokens, got {len(bits)}): {line.strip()!r}"
-            )
-        start_board = board_from_gnubg_position_string(bits[1])
-        die1 = int(bits[2])
-        die2 = int(bits[3])
-        if not (1 <= die1 <= 6 and 1 <= die2 <= 6):
-            raise ValueError(f"Invalid dice in benchmark line: ({die1}, {die2})")
-
-        ranked_boards = []
-        ranked_errors = []
-        idx = 4
-        while idx < len(bits):
-            board = board_from_gnubg_position_string(bits[idx])
-            ranked_boards.append(board)
-            if idx + 1 < len(bits):
-                ranked_errors.append(float(bits[idx + 1]))
-            else:
-                ranked_errors.append(0.0)
-            idx += 2
-
-        ss.add(start_board, die1, die2, ranked_boards, ranked_errors)
+        _add_benchmark_line(ss, line)
 
     return ss
 

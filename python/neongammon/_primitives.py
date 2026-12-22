@@ -176,6 +176,17 @@ def _validate_bool_flag(value: object, name: str) -> bool:
     return value
 
 
+def _gammonless_mode(value: bool | str) -> int:
+    """Native Gammonless enum. Named policies are for research comparisons."""
+    if type(value) is bool:
+        return int(value)
+    if value == "janowski":
+        return 2
+    if value == "zero_price":
+        return 3
+    raise ValueError("gammonless must be a bool, 'janowski' or 'zero_price'")
+
+
 def _validate_dice(die1: int, die2: int) -> tuple[int, int]:
     """Validate two dice values as integers between 1 and 6 (rejecting booleans)."""
     for name, value in (("die1", die1), ("die2", die2)):

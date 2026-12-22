@@ -42,6 +42,8 @@ _FLIP_OWNER: dict[bgbot_cpp.CubeOwner, bgbot_cpp.CubeOwner] = {
 
 def resolve_owner(cube_owner: object) -> bgbot_cpp.CubeOwner:
     """Resolve a case-insensitive owner name or a valid native cube owner."""
+    if type(cube_owner) is str and cube_owner in OWNER_MAP:
+        return OWNER_MAP[cube_owner]
     if isinstance(cube_owner, bgbot_cpp.CubeOwner) and cube_owner in _FLIP_OWNER:
         return cube_owner
     return OWNER_MAP[_resolve_owner_name(cube_owner)]
