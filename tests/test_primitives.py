@@ -76,6 +76,47 @@ def test_validate_board_rejects_invalid_boards(bad_board, match):
         validate_board(bad_board)
 
 
+def test_validators_treat_other_integer_types_like_int():
+    np = pytest.importorskip("numpy")
+
+    class MyInt(int):
+        pass
+
+    for make in (np.int8, np.int32, np.int64, MyInt):
+        mixed = [make(START[0]), *START[1:]]
+        for board in (mixed, [make(v) for v in START]):
+            res = validate_board(board)
+            assert res == tuple(START) and all(type(v) is int for v in res)
+        with pytest.raises(ValueError, match="checker counts"):
+            validate_board([make(1), *START[1:]])
+        dice = prim._validate_dice(make(3), 1)
+        assert dice == (3, 1) and all(type(d) is int for d in dice)
+        prim._validate_away_scores(make(3), make(5))
+        prim._validate_cube_limit(make(2), make(8))
+        with pytest.raises(ValueError, match="both be 0"):
+            prim._validate_away_scores(make(0), make(5))
+        with pytest.raises(ValueError, match="exceeds"):
+            prim._validate_cube_limit(make(8), make(2))
+
+
+@pytest.mark.parametrize("bad", [True, False, 1.0, "1", None])
+def test_validators_reject_values_that_are_not_integers(bad):
+    np = pytest.importorskip("numpy")
+    for value in (bad, np.bool_(True), np.float32(1)):
+        with pytest.raises(ValueError, match="26 integers"):
+            validate_board([*START[:12], value, *START[13:]])
+        for dice in ((value, 1), (1, value)):
+            with pytest.raises(ValueError, match="must be an integer"):
+                prim._validate_dice(*dice)
+        for away in ((value, 1), (1, value)):
+            with pytest.raises(ValueError, match="must be integers"):
+                prim._validate_away_scores(*away)
+        with pytest.raises(ValueError, match="cube_value must be"):
+            prim._validate_cube_limit(value, 0)
+        with pytest.raises(ValueError, match="max_cube_value must be"):
+            prim._validate_cube_limit(1, value)
+
+
 @pytest.mark.parametrize(
     "terminal_board",
     [

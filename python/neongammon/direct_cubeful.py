@@ -412,8 +412,20 @@ class _LazyIntuitiveCubefulAnalytics(IntuitiveCubefulAnalytics):
             d.pop("_raw", None)
         return object.__getattribute__(self, name)
 
+    def flip_perspective(self) -> IntuitiveCubefulAnalytics:
+        return _LazyIntuitiveCubefulAnalytics(IntuitiveCubefulAnalytics.flip_perspective, self)
+
     def __reduce__(self):
         return _as_plain(self, IntuitiveCubefulAnalytics)
+
+
+def _load_decision_outcomes(decision: Any, name: str) -> IntuitiveCubefulAnalytics:
+    return IntuitiveCubefulAnalytics._eager_from_cpp(getattr(decision, name))
+
+
+def _lazy_decision_outcomes(decision: Any, name: str) -> IntuitiveCubefulAnalytics:
+    """Lazy outcomes from the field ``name`` of a native ``DirectCubeDecision``."""
+    return _LazyIntuitiveCubefulAnalytics(_load_decision_outcomes, decision, name)
 
 
 def _load_probs78(p78: Any, row_idx: int, start_cube: int, start_owner: int) -> IntuitiveCubefulAnalytics:
