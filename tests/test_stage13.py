@@ -11,6 +11,8 @@ import os
 import pickle
 import platform
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -941,3 +943,129 @@ def test_stage13_engines_created_from_many_threads(weights_copy):
     with ThreadPoolExecutor(8) as pool:
         engines = list(pool.map(lambda _: bgbot_cpp.DirectCubefulEngine(str(weights_copy)), range(16)))
         assert len(set(pool.map(lambda e: e.cube_action(CONTACT).equity_nd, engines))) == 1
+
+
+@pytest.fixture(scope="module")
+def packs():
+    """The engine and the packs of a cube decision and two checker plays (lazy and N-ply)."""
+    az = BgBotAnalyzer(eval_level="1ply")
+    engine = az._direct_analyzer.engine
+    cube, lazy = az.cube_action(CONTACT), az.checker_play(CONTACT, 3, 1)
+    nply = BgBotAnalyzer(eval_level="2ply").checker_play(CONTACT, 3, 1)
+    assert cube._pack[0] == lazy.moves[0]._pack[0] == 1 and nply.moves[0]._pack[0] == 0
+    return engine, cube._pack, lazy.moves[0]._pack, nply.moves[0]._pack, len(lazy.moves)
+
+
+def test_stage13_move_packs_reject_bad_input(packs):
+    engine, cube, lazy, nply, n = packs
+    probs5, outcome = engine.unpack_v6_move_probs5, engine.materialize_v6_move_outcome
+    assert len(probs5(lazy, n - 1)) == len(probs5(nply, n - 1)) == 5
+    assert len(outcome(lazy, n - 1)[0]) == 78 * 4
+    huge = b"\xff" * 4
+    for read, good in ((probs5, lazy), (probs5, nply), (outcome, lazy)):
+        for idx in (-1, n, 10**6, 2**31 - 1, -(2**31)):
+            with pytest.raises(ValueError, match="out of range"):
+                read(good, idx)
+        for bad in (b"", good[:1], good[:4], good[:-1], good + b"\0", good[:4] + huge + good[8:]):
+            with pytest.raises(ValueError, match="pack"):
+                read(bad, 0)
+        with pytest.raises(ValueError, match="Unknown move pack mode"):
+            read(b"\x02" + good[1:], 0)
+    for other in (nply, cube):
+        with pytest.raises(ValueError, match="pack"):
+            outcome(other, 0)
+
+
+def test_stage13_cube_packs_reject_bad_input(packs):
+    engine, cube, lazy, nply, _ = packs
+    read = engine.materialize_v6_cube_outcomes
+    assert len(read(cube)[0]) == 3 * 78 * 4
+    corrupt = [cube[:1] + bytes([fill]) * (len(cube) - 1) for fill in (0x7F, 0xFF)]
+    for bad in (b"", cube[:-1], cube + b"\0", b"\0" + cube[1:], lazy, nply, *corrupt):
+        with pytest.raises(ValueError, match="pack"):
+            read(bad)
+
+
+def test_stage13_engine_rejects_board_values_beyond_int32():
+    engine = DirectCubefulAnalyzer(eval_level="1ply").engine
+    for value in (2**32 + 1, -(2**31) - 1):
+        with pytest.raises(ValueError, match="out of range"):
+            engine.cube_action([0, value] + [0] * 24)
+
+
+# Fails the k-th allocation Python makes after fail_at(k).
+_FAILING_ALLOCATOR = """
+#include <stddef.h>
+typedef struct {
+    void *ctx;
+    void *(*malloc)(void *, size_t);
+    void *(*calloc)(void *, size_t, size_t);
+    void *(*realloc)(void *, void *, size_t);
+    void (*free)(void *, void *);
+} Allocator;
+extern void PyMem_GetAllocator(int, Allocator *);
+extern void PyMem_SetAllocator(int, Allocator *);
+static Allocator real[3];
+static long left = -1;
+static int fail(void) { return left >= 0 && left-- == 0; }
+static void *m(void *a, size_t n) { return fail() ? 0 : ((Allocator *)a)->malloc(((Allocator *)a)->ctx, n); }
+static void *c(void *a, size_t k, size_t n) { return fail() ? 0 : ((Allocator *)a)->calloc(((Allocator *)a)->ctx, k, n); }
+static void *r(void *a, void *p, size_t n) { return fail() ? 0 : ((Allocator *)a)->realloc(((Allocator *)a)->ctx, p, n); }
+static void f(void *a, void *p) { ((Allocator *)a)->free(((Allocator *)a)->ctx, p); }
+void install(void) {
+    for (int domain = 0; domain < 3; ++domain) {
+        PyMem_GetAllocator(domain, &real[domain]);
+        Allocator hook = {&real[domain], m, c, r, f};
+        PyMem_SetAllocator(domain, &hook);
+    }
+}
+void fail_at(long k) { left = k; }
+"""
+
+# Runs in its own process, because a missing check would crash the interpreter.
+_FAILED_ALLOCATIONS = """
+import ctypes, sys
+from neongammon import BgBotAnalyzer, CheckerPlayResult
+
+allocator = ctypes.PyDLL(sys.argv[1])
+allocator.install.restype = allocator.fail_at.restype = None
+allocator.fail_at.argtypes = [ctypes.c_long]
+board = {board}
+az = BgBotAnalyzer(eval_level="1ply")
+engine = az._direct_analyzer.engine
+rules = (1, "centered", 0, 0, False, True, True, 0, 1)
+calls = [
+    lambda: engine.bgbot_cube_action_fast(board, *rules, 1, "1-ply", az._fast_cube_cls),
+    lambda: engine.bgbot_checker_play_fast(
+        tuple(board), 3, 1, *rules, 5, 0.08, None, 1, "1-ply", CheckerPlayResult, az._fast_move_cls),
+    lambda: engine.cube_action_fast(board, *rules, 1),
+    lambda: engine.checker_play_fast(board, 3, 1, *rules, 5, 0.08, None, 1),
+]
+allocator.install()
+for call in calls:
+    call()
+    failed = 0
+    for k in range(300):
+        try:
+            allocator.fail_at(k)
+            call()
+        except (MemoryError, RuntimeError):
+            failed += 1
+        try:
+            allocator.fail_at(-1)
+        except ctypes.ArgumentError:
+            pass  # The failure hit this call instead, and there is only one.
+    print(failed)
+"""
+
+
+@pytest.mark.skipif(shutil.which("cc") is None, reason="needs a C compiler")
+def test_stage13_fast_paths_survive_failed_allocations(tmp_path):
+    source, library = tmp_path / "failing.c", tmp_path / "failing.dylib"
+    source.write_text(_FAILING_ALLOCATOR)
+    subprocess.run(["cc", "-shared", "-undefined", "dynamic_lookup", str(source), "-o", str(library)], check=True)
+    run = subprocess.run([sys.executable, "-c", _FAILED_ALLOCATIONS.format(board=CONTACT), str(library)],
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
+    cube, checker, raw_cube, raw_checker = map(int, run.stdout.split())
+    assert min(cube, raw_cube) >= 1 and min(checker, raw_checker) >= 50

@@ -38,6 +38,11 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **Stage 13 results behave like plain dataclasses:** `pickle`, `copy.deepcopy`, `dataclasses.replace`, `==` and `repr`
   now work on every cube, checker and outcome result, so results can cross a `ProcessPoolExecutor`. Equal results from
   two analyzers, or from the scalar and batch APIs, compare equal.
+- **Stage 13 bindings no longer read out of bounds:** `DirectCubefulEngine.unpack_v6_move_probs5` and the
+  `materialize_v6_*` methods crashed or returned unrelated memory for a bad index or a corrupt pack. They now raise
+  `ValueError`; a bad index in `materialize_v6_move_outcome` raised `IndexError` before. Running out of memory in
+  the fast cube and checker paths raises an exception instead of crashing. Raw engine calls reject board values that
+  do not fit in 32 bits, which were silently cut down. Valid calls are unaffected.
 
 ### Changed
 

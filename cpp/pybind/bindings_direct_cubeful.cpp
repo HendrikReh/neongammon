@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Mark Higgins
 #include "bindings_common.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -93,12 +95,98 @@ Board parse_board_handle(const py::handle& board_obj) {
     Board b{};
     if (PyList_CheckExact(board_obj.ptr()) && PyList_GET_SIZE(board_obj.ptr()) == 26) {
         for (int i = 0; i < 26; ++i) {
-            b[i] = static_cast<int>(PyLong_AsLong(PyList_GET_ITEM(board_obj.ptr(), i)));
+            // Checked access: an item's __index__ may have shortened the list.
+            PyObject* const item = PyList_GetItem(board_obj.ptr(), i);
+            if (!item) throw py::error_already_set();
+            const long v = PyLong_AsLong(item);
+            if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
+            b[i] = static_cast<int>(v);
+            if (b[i] != v) throw py::value_error("Board value out of range: " + std::to_string(v));
         }
-        if (PyErr_Occurred()) throw py::error_already_set();
         return b;
     }
     return list_to_board(py::cast<std::vector<int>>(board_obj));
+}
+
+// Owns a new reference from the C API, or throws the error it reported.
+py::object checked(PyObject* o) {
+    if (!o) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(o);
+}
+
+py::bytes make_bytes(const void* data, size_t size) {
+    return py::reinterpret_steal<py::bytes>(
+        checked(PyBytes_FromStringAndSize(static_cast<const char*>(data), static_cast<Py_ssize_t>(size))).release());
+}
+
+// The caller fills the contents before anything else can see the object.
+py::bytes make_uninitialized_bytes(size_t size) { return make_bytes(nullptr, size); }
+
+// A string that lives as long as the process.
+PyObject* interned(const char* text) { return checked(PyUnicode_InternFromString(text)).release().ptr(); }
+
+py::object make_int(int v) {
+    static const std::array<PyObject*, 65> small = [] {  // -16..48
+        std::array<PyObject*, 65> a{};
+        for (int i = 0; i < 65; ++i) a[static_cast<size_t>(i)] = checked(PyLong_FromLong(i - 16)).release().ptr();
+        return a;
+    }();
+    if (v >= -16 && v <= 48) return py::reinterpret_borrow<py::object>(small[static_cast<size_t>(v + 16)]);
+    return checked(PyLong_FromLong(v));
+}
+
+py::object make_float(double v) { return checked(PyFloat_FromDouble(v)); }
+
+py::object make_board_list(const Board& b) {
+    py::object out = checked(PyList_New(26));
+    for (int k = 0; k < 26; ++k) PyList_SET_ITEM(out.ptr(), k, make_int(b[k]).release().ptr());
+    return out;
+}
+
+// The packs hold what a lazy Python result needs to compute its probabilities
+// later. Python only passes them back, but they arrive as plain bytes, so every
+// size, index and enum in them is checked before use.
+using CubePack = DirectCubefulEngine::V6LazyCubePack;
+using MoveHeader = DirectCubefulEngine::V6LazyMoveHeader;
+using MoveItem = DirectCubefulEngine::V6LazyMoveItem;
+
+constexpr size_t PACK0_HEADER = 8;                         // mode, has_cubeless, padding, uint32 move count
+constexpr size_t PACK0_PROBS78 = 78 * sizeof(float);       // per move, in three consecutive blocks
+constexpr size_t PACK0_PROBS5 = 5 * sizeof(float);
+constexpr size_t PACK0_START = 2 * sizeof(int32_t);        // starting cube and owner
+
+std::string_view bytes_view(const py::bytes& bytes) {
+    char* data = nullptr;
+    Py_ssize_t size = 0;
+    if (PyBytes_AsStringAndSize(bytes.ptr(), &data, &size) < 0) throw py::error_already_set();
+    return {data, static_cast<size_t>(size)};
+}
+
+void check_pack_position(const DirectCubefulEngine& eng, const CubeInfo& ci, int spec_id) {
+    const int owner = static_cast<int>(ci.owner);
+    if (owner < 0 || owner > 2 || ci.gammonless > Gammonless::ZeroPrice ||
+        spec_id < 0 || spec_id >= eng.unified_v6().total_specs) {
+        throw py::value_error("Corrupt evaluation pack");
+    }
+}
+
+// The pack's mode, after checking that it holds exactly the moves it claims and
+// that idx is one of them.
+int check_move_pack(std::string_view pack, int idx) {
+    const int mode = pack.empty() ? -1 : static_cast<uint8_t>(pack[0]);
+    if (mode != 0 && mode != 1) throw py::value_error("Unknown move pack mode");
+    const size_t header = mode == 1 ? sizeof(MoveHeader) : PACK0_HEADER;
+    const size_t per_move = mode == 1 ? sizeof(MoveItem) : PACK0_PROBS78 + PACK0_PROBS5 + PACK0_START;
+    if (pack.size() < header) throw py::value_error("Truncated move pack");
+    static_assert(offsetof(MoveHeader, nm) == 4);          // the same place in both modes
+    uint32_t n_moves = 0;
+    std::memcpy(&n_moves, pack.data() + 4, sizeof(n_moves));
+    if (pack.size() != header + n_moves * per_move) throw py::value_error("Move pack has the wrong size");
+    if (idx < 0 || static_cast<uint32_t>(idx) >= n_moves) {
+        throw py::value_error("Move index " + std::to_string(idx) + " is out of range for " +
+                              std::to_string(n_moves) + " moves");
+    }
+    return mode;
 }
 
 CubeInfo make_direct_ci(const DirectCubefulEngine& eng,
@@ -660,9 +748,7 @@ void bind_direct_cubeful(py::module_& m) {
             std::memcpy(p78_buf,       cd.outcomes_nd.p.data(),      78 * sizeof(float));
             std::memcpy(p78_buf + 78,  cd.outcomes_dt.p.data(),      78 * sizeof(float));
             std::memcpy(p78_buf + 156, cd.outcomes_optimal.p.data(), 78 * sizeof(float));
-            py::bytes p78 = py::reinterpret_steal<py::bytes>(
-                PyBytes_FromStringAndSize(reinterpret_cast<const char*>(p78_buf), sizeof(p78_buf))
-            );
+            const py::bytes p78 = make_bytes(p78_buf, sizeof(p78_buf));
             py::object probs_tup = py::none();
             if (cd.has_cubeless) {
                 probs_tup = py::make_tuple(cd.probs[0], cd.probs[1], cd.probs[2], cd.probs[3], cd.probs[4]);
@@ -760,26 +846,19 @@ void bind_direct_cubeful(py::module_& m) {
                     fb_vec.empty() ? nullptr : &fb_vec, n_threads);
             }
             const size_t nm = mvs.size();
-            PyObject* raw_bytes = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(nm * 78u * sizeof(float)));
-            if (!raw_bytes) throw py::error_already_set();
-            py::bytes p78 = py::reinterpret_steal<py::bytes>(raw_bytes);
+            const py::bytes p78 = make_uninitialized_bytes(nm * 78u * sizeof(float));
             float* p78_ptr = reinterpret_cast<float*>(PyBytes_AS_STRING(p78.ptr()));
             py::list rows(nm);
             for (size_t i = 0; i < nm; ++i) {
                 const auto& mv = mvs[i];
                 std::memcpy(p78_ptr + i * 78u, mv.outcomes.p.data(), 78 * sizeof(float));
-                PyObject* blst = PyList_New(26);
-                for (int k = 0; k < 26; ++k) {
-                    PyList_SET_ITEM(blst, k, PyLong_FromLong(mv.board[k]));
-                }
-                py::object b_py = py::reinterpret_steal<py::object>(blst);
                 py::object probs_tup = py::none();
                 if (mv.has_cubeless) {
                     probs_tup = py::make_tuple(mv.probs[0], mv.probs[1], mv.probs[2], mv.probs[3], mv.probs[4]);
                 }
                 PyList_SET_ITEM(rows.ptr(), static_cast<py::ssize_t>(i),
                     py::make_tuple(
-                        b_py, mv.equity, mv.equity_diff, static_cast<int>(mv.eval_ply),
+                        make_board_list(mv.board), mv.equity, mv.equity_diff, static_cast<int>(mv.eval_ply),
                         probs_tup, mv.cubeless_equity, mv.has_cubeless,
                         mv.outcomes.start_cube, static_cast<int>(mv.outcomes.start_owner)
                     ).release().ptr());
@@ -791,23 +870,18 @@ void bind_direct_cubeful(py::module_& m) {
            py::arg("filter_max_moves"), py::arg("filter_threshold"), py::arg("force_boards"),
            py::arg("n_threads"), py::arg("gammonless") = 0)
         .def("materialize_v6_cube_outcomes", [](const DirectCubefulEngine& eng, const py::bytes& pack_bytes) {
-            char* buf = nullptr;
-            Py_ssize_t len = 0;
-            if (PyBytes_AsStringAndSize(pack_bytes.ptr(), &buf, &len) < 0 ||
-                len != static_cast<Py_ssize_t>(sizeof(DirectCubefulEngine::V6LazyCubePack))) {
-                throw std::invalid_argument("Invalid V6LazyCubePack buffer");
-            }
-            DirectCubefulEngine::V6LazyCubePack pack{};
-            std::memcpy(&pack, buf, sizeof(pack));
+            const std::string_view bytes = bytes_view(pack_bytes);
+            if (bytes.size() != sizeof(CubePack) || bytes[0] != 1) throw py::value_error("Not a lazy cube pack");
+            CubePack pack{};
+            std::memcpy(&pack, bytes.data(), sizeof(pack));
+            check_pack_position(eng, pack.roller_ci, pack.sum.spec_id);
             CubefulOutcomes ond{}, odt{}, oop{};
             eng.materialize_v6_cube_outcomes(pack, ond, odt, oop);
             float p78_buf[3 * 78];
             std::memcpy(p78_buf,       ond.p.data(), 78 * sizeof(float));
             std::memcpy(p78_buf + 78,  odt.p.data(), 78 * sizeof(float));
             std::memcpy(p78_buf + 156, oop.p.data(), 78 * sizeof(float));
-            py::bytes p78 = py::reinterpret_steal<py::bytes>(
-                PyBytes_FromStringAndSize(reinterpret_cast<const char*>(p78_buf), sizeof(p78_buf))
-            );
+            const py::bytes p78 = make_bytes(p78_buf, sizeof(p78_buf));
             return py::make_tuple(
                 p78,
                 ond.start_cube, static_cast<int>(ond.start_owner),
@@ -816,49 +890,30 @@ void bind_direct_cubeful(py::module_& m) {
             );
         })
         .def("materialize_v6_move_outcome", [](const DirectCubefulEngine& eng, const py::bytes& pack_bytes, int idx) {
-            char* buf = nullptr;
-            Py_ssize_t len = 0;
-            if (PyBytes_AsStringAndSize(pack_bytes.ptr(), &buf, &len) < 0 ||
-                len < static_cast<Py_ssize_t>(sizeof(DirectCubefulEngine::V6LazyMoveHeader))) {
-                throw std::invalid_argument("Invalid V6LazyMoveHeader buffer");
-            }
-            DirectCubefulEngine::V6LazyMoveHeader hdr{};
-            std::memcpy(&hdr, buf, sizeof(hdr));
-            if (idx < 0 || static_cast<uint32_t>(idx) >= hdr.nm) {
-                throw std::out_of_range("V6LazyMoveItem index out of range");
-            }
-            const size_t off = sizeof(hdr) + static_cast<size_t>(idx) * sizeof(DirectCubefulEngine::V6LazyMoveItem);
-            if (off + sizeof(DirectCubefulEngine::V6LazyMoveItem) > static_cast<size_t>(len)) {
-                throw std::invalid_argument("Truncated V6LazyMoveItem buffer");
-            }
-            DirectCubefulEngine::V6LazyMoveItem item{};
-            std::memcpy(&item, buf + off, sizeof(item));
+            const std::string_view pack = bytes_view(pack_bytes);
+            if (check_move_pack(pack, idx) != 1) throw py::value_error("Not a lazy move pack");
+            MoveHeader hdr{};
+            MoveItem item{};
+            std::memcpy(&hdr, pack.data(), sizeof(hdr));
+            std::memcpy(&item, pack.data() + sizeof(hdr) + static_cast<size_t>(idx) * sizeof(item), sizeof(item));
+            check_pack_position(eng, hdr.opp_ci, item.sum.spec_id);
             const CubefulOutcomes mo = eng.materialize_v6_move_outcome(hdr, item);
-            py::bytes p78 = py::reinterpret_steal<py::bytes>(
-                PyBytes_FromStringAndSize(reinterpret_cast<const char*>(mo.p.data()), 78 * sizeof(float))
-            );
+            const py::bytes p78 = make_bytes(mo.p.data(), 78 * sizeof(float));
             return py::make_tuple(p78, mo.start_cube, static_cast<int>(mo.start_owner));
         })
         .def("unpack_v6_move_probs5", [](const DirectCubefulEngine& /*eng*/, const py::bytes& pack_bytes, int idx) {
-            char* buf = nullptr;
-            Py_ssize_t len = 0;
-            if (PyBytes_AsStringAndSize(pack_bytes.ptr(), &buf, &len) < 0 || len < 4) {
-                throw std::invalid_argument("Invalid move pack buffer");
-            }
-            const uint8_t mode = static_cast<uint8_t>(buf[0]);
-            float p5[5]{};
-            if (mode == 1) {
-                const size_t off = sizeof(DirectCubefulEngine::V6LazyMoveHeader)
-                    + static_cast<size_t>(idx) * sizeof(DirectCubefulEngine::V6LazyMoveItem)
-                    + offsetof(DirectCubefulEngine::V6LazyMoveItem, probs5);
-                std::memcpy(p5, buf + off, 5 * sizeof(float));
+            const std::string_view pack = bytes_view(pack_bytes);
+            const size_t i = static_cast<size_t>(idx);
+            size_t off = 0;
+            if (check_move_pack(pack, idx) == 1) {
+                off = sizeof(MoveHeader) + i * sizeof(MoveItem) + offsetof(MoveItem, probs5);
             } else {
-                uint32_t nm = 0;
-                std::memcpy(&nm, buf + 4, sizeof(uint32_t));
-                const size_t off = 8u + static_cast<size_t>(nm) * 78u * sizeof(float)
-                    + static_cast<size_t>(idx) * 5u * sizeof(float);
-                std::memcpy(p5, buf + off, 5 * sizeof(float));
+                uint32_t n_moves = 0;
+                std::memcpy(&n_moves, pack.data() + 4, sizeof(n_moves));
+                off = PACK0_HEADER + n_moves * PACK0_PROBS78 + i * PACK0_PROBS5;
             }
+            float p5[5]{};
+            std::memcpy(p5, pack.data() + off, sizeof(p5));
             return py::make_tuple(p5[0], p5[1], p5[2], p5[3], p5[4]);
         })
         .def("bgbot_cube_action_fast", [](py::object eng_self,
@@ -882,18 +937,16 @@ void bind_direct_cubeful(py::module_& m) {
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
-            static PyObject* s_nd_act = PyUnicode_InternFromString("No Double");
-            static PyObject* s_dt_act = PyUnicode_InternFromString("Double/Take");
-            static PyObject* s_dp_act = PyUnicode_InternFromString("Double/Pass");
-            static PyObject* s_db_act = PyUnicode_InternFromString("Double/Beaver");
+            static PyObject* const s_nd_act = interned("No Double");
+            static PyObject* const s_dt_act = interned("Double/Take");
+            static PyObject* const s_dp_act = interned("Double/Pass");
+            static PyObject* const s_db_act = interned("Double/Beaver");
 
             DirectCubeDecision cd{};
             py::bytes pack_py;
             DirectCubefulEngine::V6LazyCubePack lazy_pack{};
             if (n_plies <= 1 && eng.eval_cube_1ply_v6_lazy(b, ci, cd, lazy_pack)) {
-                pack_py = py::reinterpret_steal<py::bytes>(
-                    PyBytes_FromStringAndSize(reinterpret_cast<const char*>(&lazy_pack), sizeof(lazy_pack))
-                );
+                pack_py = make_bytes(&lazy_pack, sizeof(lazy_pack));
             } else {
                 if (n_plies <= 1) {
                     cd = eng.evaluate_cube_1ply(b, ci, true);
@@ -921,35 +974,25 @@ void bind_direct_cubeful(py::module_& m) {
                 m0.sc_so[3] = cd.outcomes_dt.start_owner;
                 m0.sc_so[4] = cd.outcomes_optimal.start_cube;
                 m0.sc_so[5] = cd.outcomes_optimal.start_owner;
-                pack_py = py::reinterpret_steal<py::bytes>(
-                    PyBytes_FromStringAndSize(reinterpret_cast<const char*>(&m0), sizeof(m0))
-                );
+                pack_py = make_bytes(&m0, sizeof(m0));
             }
 
-            PyObject* cleq_o = cd.has_cubeless ? PyFloat_FromDouble(cd.cubeless_equity) : Py_None;
-            if (!cd.has_cubeless) Py_INCREF(Py_None);
-            PyObject* nd_o  = PyFloat_FromDouble(cd.equity_nd);
-            PyObject* dt_o  = PyFloat_FromDouble(cd.equity_dt);
-            PyObject* dp_o  = PyFloat_FromDouble(cd.equity_dp);
-            PyObject* opt_o = PyFloat_FromDouble(cd.optimal_equity);
+            const py::object cleq_o = cd.has_cubeless ? make_float(cd.cubeless_equity) : py::none();
+            const py::object nd_o  = make_float(cd.equity_nd);
+            const py::object dt_o  = make_float(cd.equity_dt);
+            const py::object dp_o  = make_float(cd.equity_dp);
+            const py::object opt_o = make_float(cd.optimal_equity);
             PyObject* act_s = !cd.should_double ? s_nd_act : (!cd.should_take ? s_dp_act : (cd.is_beaver ? s_db_act : s_dt_act));
 
             PyObject* r_args[11] = {
-                cleq_o, nd_o, dt_o, dp_o,
+                cleq_o.ptr(), nd_o.ptr(), dt_o.ptr(), dp_o.ptr(),
                 cd.should_double ? Py_True : Py_False,
                 cd.should_take ? Py_True : Py_False,
-                opt_o, act_s, level_lbl_obj.ptr(),
+                opt_o.ptr(), act_s, level_lbl_obj.ptr(),
                 cd.is_beaver ? Py_True : Py_False,
                 pack_py.ptr()
             };
-            PyObject* res = PyObject_Vectorcall(fast_cube_cls.ptr(), r_args, 11, nullptr);
-            Py_DECREF(cleq_o);
-            Py_DECREF(nd_o);
-            Py_DECREF(dt_o);
-            Py_DECREF(dp_o);
-            Py_DECREF(opt_o);
-            if (!res) throw py::error_already_set();
-            return py::reinterpret_steal<py::object>(res);
+            return checked(PyObject_Vectorcall(fast_cube_cls.ptr(), r_args, 11, nullptr));
         }, py::arg("board"), py::arg("cube_value"), py::arg("cube_owner"), py::arg("away1"),
            py::arg("away2"), py::arg("is_crawford"), py::arg("jacoby"), py::arg("beaver"),
            py::arg("max_cube_value"), py::arg("n_plies"), py::arg("n_threads"),
@@ -982,26 +1025,14 @@ void bind_direct_cubeful(py::module_& m) {
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
-            static PyObject* s_lvls[7] = {
-                PyUnicode_InternFromString("Rollout"),
-                PyUnicode_InternFromString("1-ply"),
-                PyUnicode_InternFromString("2-ply"),
-                PyUnicode_InternFromString("3-ply"),
-                PyUnicode_InternFromString("4-ply"),
-                PyUnicode_InternFromString("5-ply"),
-                PyUnicode_InternFromString("6-ply"),
-            };
-            static PyObject* small_ints[65] = {nullptr};
-            if (!small_ints[0]) {
-                for (int v = -16; v <= 48; ++v) small_ints[v + 16] = PyLong_FromLong(v);
-            }
-            auto fast_int = [&](int v) -> PyObject* {
-                if (v >= -16 && v <= 48) {
-                    PyObject* o = small_ints[v + 16];
-                    Py_INCREF(o);
-                    return o;
-                }
-                return PyLong_FromLong(v);
+            static PyObject* const s_lvls[7] = {
+                interned("Rollout"),
+                interned("1-ply"),
+                interned("2-ply"),
+                interned("3-ply"),
+                interned("4-ply"),
+                interned("5-ply"),
+                interned("6-ply"),
             };
 
             std::vector<DirectMoveEval> mvs;
@@ -1013,14 +1044,12 @@ void bind_direct_cubeful(py::module_& m) {
                 eng.eval_checker_1ply_v6_lazy(b, die1, die2, ci, mvs, lazy_items, hdr);
                 const size_t nm = mvs.size();
                 const size_t tot_bytes = sizeof(hdr) + nm * sizeof(DirectCubefulEngine::V6LazyMoveItem);
-                PyObject* rb = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(tot_bytes));
-                if (!rb) throw py::error_already_set();
-                char* dst = PyBytes_AS_STRING(rb);
+                pack_py = make_uninitialized_bytes(tot_bytes);
+                char* dst = PyBytes_AS_STRING(pack_py.ptr());
                 std::memcpy(dst, &hdr, sizeof(hdr));
                 if (nm > 0) {
                     std::memcpy(dst + sizeof(hdr), lazy_items.data(), nm * sizeof(DirectCubefulEngine::V6LazyMoveItem));
                 }
-                pack_py = py::reinterpret_steal<py::bytes>(rb);
             } else {
                 std::vector<Board> fb_vec;
                 if (!force_boards_obj.is_none()) {
@@ -1036,20 +1065,19 @@ void bind_direct_cubeful(py::module_& m) {
                 }
                 const uint32_t nm = static_cast<uint32_t>(mvs.size());
                 const uint8_t has_cl = (!mvs.empty() && mvs[0].has_cubeless) ? 1u : 0u;
-                const size_t p78_bytes = static_cast<size_t>(nm) * 78u * sizeof(float);
-                const size_t prb_bytes = static_cast<size_t>(nm) * 5u * sizeof(float);
-                const size_t meta_bytes = static_cast<size_t>(nm) * 2u * sizeof(int32_t);
-                PyObject* rb = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(8u + p78_bytes + prb_bytes + meta_bytes));
-                if (!rb) throw py::error_already_set();
-                char* dst = PyBytes_AS_STRING(rb);
+                const size_t p78_bytes = nm * PACK0_PROBS78;
+                const size_t prb_bytes = nm * PACK0_PROBS5;
+                const size_t meta_bytes = nm * PACK0_START;
+                pack_py = make_uninitialized_bytes(PACK0_HEADER + p78_bytes + prb_bytes + meta_bytes);
+                char* dst = PyBytes_AS_STRING(pack_py.ptr());
                 dst[0] = 0;
                 dst[1] = static_cast<char>(has_cl);
                 dst[2] = 0;
                 dst[3] = 0;
                 std::memcpy(dst + 4, &nm, sizeof(uint32_t));
-                float* p78_p = reinterpret_cast<float*>(dst + 8u);
-                float* prb_p = reinterpret_cast<float*>(dst + 8u + p78_bytes);
-                int32_t* sc_p = reinterpret_cast<int32_t*>(dst + 8u + p78_bytes + prb_bytes);
+                float* p78_p = reinterpret_cast<float*>(dst + PACK0_HEADER);
+                float* prb_p = reinterpret_cast<float*>(dst + PACK0_HEADER + p78_bytes);
+                int32_t* sc_p = reinterpret_cast<int32_t*>(dst + PACK0_HEADER + p78_bytes + prb_bytes);
                 for (uint32_t i = 0; i < nm; ++i) {
                     const auto& mv = mvs[i];
                     std::memcpy(p78_p + static_cast<size_t>(i) * 78u, mv.outcomes.p.data(), 78 * sizeof(float));
@@ -1057,59 +1085,36 @@ void bind_direct_cubeful(py::module_& m) {
                     sc_p[static_cast<size_t>(i) * 2u] = mv.outcomes.start_cube;
                     sc_p[static_cast<size_t>(i) * 2u + 1] = mv.outcomes.start_owner;
                 }
-                pack_py = py::reinterpret_steal<py::bytes>(rb);
             }
 
             const size_t nm = mvs.size();
-            PyObject* mv_list = PyList_New(static_cast<Py_ssize_t>(nm));
-            if (!mv_list) throw py::error_already_set();
+            const py::object mv_list = checked(PyList_New(static_cast<Py_ssize_t>(nm)));
             PyObject* first_lvl = def_lvl_obj.ptr();
 
             for (size_t i = 0; i < nm; ++i) {
                 const auto& mv = mvs[i];
-                PyObject* blst = PyList_New(26);
-                for (int k = 0; k < 26; ++k) {
-                    PyList_SET_ITEM(blst, k, fast_int(mv.board[k]));
-                }
                 const int ep = static_cast<int>(mv.eval_ply);
                 PyObject* lv_s = (ep >= 0 && ep < 7) ? s_lvls[ep] : def_lvl_obj.ptr();
                 if (i == 0) first_lvl = lv_s;
 
-                PyObject* cleq_o = mv.has_cubeless ? PyFloat_FromDouble(mv.cubeless_equity) : Py_None;
-                if (!mv.has_cubeless) Py_INCREF(Py_None);
-                PyObject* eq_o   = PyFloat_FromDouble(mv.equity);
-                PyObject* diff_o = PyFloat_FromDouble(mv.equity_diff);
-                PyObject* idx_o  = fast_int(static_cast<int>(i));
+                const py::object blst   = make_board_list(mv.board);
+                const py::object eq_o   = make_float(mv.equity);
+                const py::object cleq_o = mv.has_cubeless ? make_float(mv.cubeless_equity) : py::none();
+                const py::object diff_o = make_float(mv.equity_diff);
+                const py::object idx_o  = make_int(static_cast<int>(i));
 
-                PyObject* m_args[7] = {blst, eq_o, cleq_o, diff_o, lv_s, pack_py.ptr(), idx_o};
-                PyObject* mo = PyObject_Vectorcall(fast_move_cls.ptr(), m_args, 7, nullptr);
-                Py_DECREF(blst);
-                Py_DECREF(eq_o);
-                Py_DECREF(cleq_o);
-                Py_DECREF(diff_o);
-                Py_DECREF(idx_o);
-                if (!mo) { Py_DECREF(mv_list); throw py::error_already_set(); }
-                PyList_SET_ITEM(mv_list, static_cast<Py_ssize_t>(i), mo);
+                PyObject* m_args[7] = {blst.ptr(), eq_o.ptr(), cleq_o.ptr(), diff_o.ptr(),
+                                       lv_s, pack_py.ptr(), idx_o.ptr()};
+                py::object mo = checked(PyObject_Vectorcall(fast_move_cls.ptr(), m_args, 7, nullptr));
+                PyList_SET_ITEM(mv_list.ptr(), static_cast<Py_ssize_t>(i), mo.release().ptr());
             }
 
-            PyObject* brd_arg = nullptr;
-            if (board_is_list) {
-                brd_arg = board_obj.ptr();
-                Py_INCREF(brd_arg);
-            } else {
-                brd_arg = PyList_New(26);
-                for (int k = 0; k < 26; ++k) PyList_SET_ITEM(brd_arg, k, fast_int(b[k]));
-            }
-            PyObject* d1_o = fast_int(die1);
-            PyObject* d2_o = fast_int(die2);
-            PyObject* r_args[5] = {mv_list, brd_arg, d1_o, d2_o, first_lvl};
-            PyObject* res = PyObject_Vectorcall(chk_res_cls.ptr(), r_args, 5, nullptr);
-            Py_DECREF(mv_list);
-            Py_DECREF(brd_arg);
-            Py_DECREF(d1_o);
-            Py_DECREF(d2_o);
-            if (!res) throw py::error_already_set();
-            return py::reinterpret_steal<py::object>(res);
+            const py::object brd_arg = board_is_list ? py::reinterpret_borrow<py::object>(board_obj)
+                                                     : make_board_list(b);
+            const py::object d1_o = make_int(die1);
+            const py::object d2_o = make_int(die2);
+            PyObject* r_args[5] = {mv_list.ptr(), brd_arg.ptr(), d1_o.ptr(), d2_o.ptr(), first_lvl};
+            return checked(PyObject_Vectorcall(chk_res_cls.ptr(), r_args, 5, nullptr));
         }, py::arg("board"), py::arg("die1"), py::arg("die2"), py::arg("cube_value"),
            py::arg("cube_owner"), py::arg("away1"), py::arg("away2"), py::arg("is_crawford"),
            py::arg("jacoby"), py::arg("beaver"), py::arg("max_cube_value"), py::arg("n_plies"),
