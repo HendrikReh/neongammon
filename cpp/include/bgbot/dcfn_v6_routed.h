@@ -2393,39 +2393,45 @@ struct UnifiedDcfnV6 {
         }
     }
 
+    // Route a board and compute its summary header and first layer. The
+    // trunk (forward_specialist_h0_to_head) still has to run on `h0`.
+    inline void encode_board_stem(const Board& roller_b,
+                                  const Board& post_b,
+                                  BoardSummaryV6& sum,
+                                  float* __restrict h0,
+                                  bool use_deep_cube = false) const
+    {
+        float* glob = tls_scratch_v6().g112_1row;
+        bool contact_free = false;
+        sum.spec_id = static_cast<int16_t>(classify_board_v6(
+            roller_b, post_b, contact_free, glob, &sum.limits));
+        std::memcpy(sum.phase16, glob, PHASE_DIM * sizeof(float));
+        if (contact_free) {
+            race_stem_for(sum.spec_id).compute_h0_direct(post_b, glob, h0);
+        } else if (use_deep_cube && has_deep_cube_v63 && sum.spec_id >= 29 && sum.spec_id < 35) {
+            const int loc = sum.spec_id - 29;
+            deep_cube_stems[static_cast<size_t>(loc)].compute_h0_direct(post_b, glob, h0);
+            sum.spec_id = static_cast<int16_t>(n_specs + loc);
+        } else {
+            cont_stem_for(sum.spec_id).compute_h0_direct(post_b, glob, h0);
+        }
+    }
+
     inline void encode_single_board_summary(const Board& roller_b,
                                             const Board& post_b,
                                             BoardSummaryV6& sum,
-                                            int pinned_cont_regime20 = -1,
                                             bool use_deep_cube = false) const
     {
-        auto& sc = tls_scratch_v6();
-        bool contact_free = false;
-        sum.spec_id = static_cast<int16_t>(classify_board_v6(
-            roller_b, post_b, contact_free, sc.g112_1row, &sum.limits,
-            nullptr, nullptr, 0, nullptr, pinned_cont_regime20));
-        std::memcpy(sum.phase16, sc.g112_1row, PHASE_DIM * sizeof(float));
-        if (contact_free) {
-            race_stem_for(sum.spec_id).compute_h0_direct(post_b, sc.g112_1row, sc.h0_1row);
-        } else if (use_deep_cube && has_deep_cube_v63 && sum.spec_id >= 29 && sum.spec_id < 35) {
-            const int loc = sum.spec_id - 29;
-            deep_cube_stems[static_cast<size_t>(loc)].compute_h0_direct(post_b, sc.g112_1row, sc.h0_1row);
-            sum.spec_id = static_cast<int16_t>(n_specs + loc);
-        } else {
-            cont_stem_for(sum.spec_id).compute_h0_direct(post_b, sc.g112_1row, sc.h0_1row);
-        }
-        forward_specialist_h0_to_head(sum.spec_id, sc.h0_1row, 1, sum.head_buf, head_out);
+        float* h0 = tls_scratch_v6().h0_1row;
+        encode_board_stem(roller_b, post_b, sum, h0, use_deep_cube);
+        forward_specialist_h0_to_head(sum.spec_id, h0, 1, sum.head_buf, head_out);
     }
 
-    inline void readout_cubeless5_from_summary(const BoardSummaryV6& sum,
-                                               std::array<float, 5>& out_probs,
-                                               float& out_cl_eq) const
+    // Out of line on purpose. Inlined, the compiler merges these sums with the
+    // caller's equity formula and the last bit of the cubeless equity changes.
+    __attribute__((noinline)) std::array<float, 5> readout_cubeless5_from_summary(const BoardSummaryV6& sum) const
     {
-        if (!has_cubeless6) {
-            out_probs = {0.5f, 0.0f, 0.0f, 0.0f, 0.0f};
-            out_cl_eq = 0.0f;
-            return;
-        }
+        if (!has_cubeless6) return {0.5f, 0.0f, 0.0f, 0.0f, 0.0f};
         const float* logits = sum.head_buf + G2 + E;
         const bool m6[CL_CLASSES] = {
             true, sum.limits.max_win >= 1.5f, sum.limits.max_win >= 2.5f,
@@ -2476,8 +2482,7 @@ struct UnifiedDcfnV6 {
         const float w  = q[0] + gw;
         const float bl = q[5];
         const float gl = q[4] + q[5];
-        out_probs = {w, gw, bw, gl, bl};
-        out_cl_eq = cubeless_equity(out_probs);
+        return {w, gw, bw, gl, bl};
     }
 
     template <typename MaskFn, typename OwnerFn, typename OutStruct>
