@@ -85,6 +85,27 @@ def test_runtime_info_contract_and_json_serializability():
     assert set(decoded["fixed_depth_levels"]) == {"1ply", "2ply", "3ply", "4ply"}
 
 
+@pytest.mark.parametrize(("level", "options", "expected"), [
+    ("1ply", {}, ("cube_decision_1ply", 1, 1, True)),
+    ("2ply", {}, ("cube_decision_nply", 3, 2, True)),
+    ("truncated1", {}, ("rollout_evaluate", 3, None, True)),
+    ("rollout", {"n_trials": 36, "truncation_depth": 2}, ("rollout_evaluate", 3, None, True)),
+])
+def test_observe_thread_budgets_covers_stage13_post_move_analytics(level, options, expected):
+    analyzer = BgBotAnalyzer(eval_level=level, parallel_threads=3, **options)
+    for call in (analyzer.post_move_analytics, analyzer.cube_action):
+        with observe_thread_budgets() as events:
+            call(list(STARTING_BOARD))
+        assert events == [ThreadBudgetEvent(*expected)], call
+
+
+def test_observe_thread_budgets_covers_stage13_record_paths():
+    analyzer = BgBotAnalyzer(eval_level="rollout", n_trials=36, parallel_threads=3)
+    with observe_thread_budgets() as events:
+        analyzer.record_paths(list(STARTING_BOARD))
+    assert events == [ThreadBudgetEvent("rollout_evaluate", 3, None, True)]
+
+
 def test_observe_thread_budgets_covers_cubeful_and_cubeless_multipy():
     # 1. Cubeful 2-ply checker play -> checker_play_nply
     cf2 = BgBotAnalyzer(eval_level="2ply", cubeful=True, parallel_threads=2)

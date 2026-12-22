@@ -47,6 +47,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   was accepted and the option ignored, while `"2ply"` raised `ValueError`. Short names (`1p`-`4p`, `1t`-`3t`, `r`) and
   names in any case now act exactly like the full name, including on Stage 11R, which used to reject them.
   A level that is not a string raises `ValueError`.
+- **`observe_thread_budgets` sees every Stage 13 call:** `BgBotAnalyzer.post_move_analytics` and `record_paths`
+  emitted no event. `post_move_analytics` now reports the opponent's cube decision (`cube_decision_1ply` or
+  `cube_decision_nply`), and both report `rollout_evaluate` in rollouts.
 
 ### Changed
 
