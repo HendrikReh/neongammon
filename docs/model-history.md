@@ -1598,7 +1598,8 @@ Janowski comparisons, and NeonGammonSuite benchmarking.
 ### Architecture & What Was Ported vs. Skipped
 
 - **Ported:** Clean v6.3-only `DirectCubefulEngine` (`cpp/include/bgbot/direct_cubeful.h`,
-  `dcfn_v6_routed.h`, `dcfn_v6_features.h`) loading the single packed binary
+  `dcfn_v6_routed.h`, `dcfn_v6_features.h`; since split into `cpp/src/direct_cubeful*.cpp`
+  and `cpp/src/dcfn_v6_*.cpp`) loading the single packed binary
   `models/sl_s13_cubeful.dcfn` (22.9 MB, SHA-256 pinned). Includes 78-way
   settled-cube outcome analytics (`1..32+`), cubeless probability head, 1P–4P
   search, 1T–3T/full rollouts with paired cube gap SE (`equity_double_gap_se`),
