@@ -19,6 +19,18 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stage 13 rollouts honor `target_se` and `max_batches`:** `BgBotAnalyzer(eval_level="rollout", target_se=...)`
+  ignored both and always ran one batch of `n_trials`. It now adds batches until both reported standard errors
+  reach the target or `max_batches` have run. `DirectCubefulAnalyzer` accepts the same options. Rollouts without
+  `target_se` are unchanged.
+- **Stage 13 rejects `prefilter_threshold`:** an explicit value was ignored and now raises `ValueError`.
+
+### Upgrade notes
+
+- **Rebuild `bgbot_cpp` in source checkouts:** the native extension ABI is now `5`.
+
 ## [6.0.0] - 2026-12-19
 
 ### Upgrade notes

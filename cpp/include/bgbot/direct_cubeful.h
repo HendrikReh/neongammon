@@ -1294,15 +1294,20 @@ public:
     DirectCubeDecision analyze_cube_rollout(
         const Board& b, const CubeInfo& ci, int level, int trials, uint32_t seed,
         int threads, int depth = -1, int decision = -1, int late = -1, int threshold = -1,
-        int leaf = -1, int cube = -1, int cube_late = -1, RolloutHooks* hooks = nullptr) const
+        int leaf = -1, int cube = -1, int cube_late = -1, RolloutHooks* hooks = nullptr,
+        double target_se = 0.0, int max_batches = 1) const
     {
         return evaluate_cube_rollout(b, ci, level, trials, seed, threads, depth, decision, late,
-                                     threshold, leaf, cube, cube_late, hooks);
+                                     threshold, leaf, cube, cube_late, hooks, target_se, max_batches);
     }
 
     // =========================================================================
     // 1T, 2T, 3T & Full Rollouts (Direct Cubeful + VR + Monte-Carlo Outcomes!)
     // =========================================================================
+    // With target_se > 0, runs batches of n_trials until both reported standard
+    // errors (no double and double/take) are at most target_se, or max_batches
+    // have run. Trials continue one numbered sequence, so k batches of a
+    // multiple of 36 trials equal one rollout of k * n_trials.
     DirectCubeDecision evaluate_cube_rollout(
         const Board& roller_board,
         const CubeInfo& roller_ci,
@@ -1317,7 +1322,9 @@ public:
         int leaf_ply_override = -1,
         int cube_ply_override = -1,
         int cube_late_ply_override = -1,
-        RolloutHooks* hooks = nullptr) const
+        RolloutHooks* hooks = nullptr,
+        double target_se = 0.0,
+        int max_batches = 1) const
     {
         const int award = dcfn_detail::exact_board_award(roller_board);
         if (award != 0) return evaluate_cube_1ply(roller_board, roller_ci, true);
@@ -1347,10 +1354,20 @@ public:
         int cube_late_ply = (cube_ply_override > 0 || level_code == 2) ? cube_ply : late_ply;
         if (cube_late_ply_override > 0) cube_late_ply = cube_late_ply_override;
 
-        return rollout_cube_fused_v6(
-            roller_board, roller_ci, n_trials, trunc_depth,
-            dec_ply, late_ply, late_thresh, leaf_ply, cube_ply, cube_late_ply,
-            seed, n_inner_threads, hooks, nullptr);
+        RolloutWalk walk;
+        const int batch_limit = target_se > 0.0 ? std::max(1, max_batches) : 1;
+        for (int batch = 1;; ++batch) {
+            const auto cd = rollout_cube_fused_v6(
+                roller_board, roller_ci, n_trials, trunc_depth,
+                dec_ply, late_ply, late_thresh, leaf_ply, cube_ply, cube_late_ply,
+                seed, n_inner_threads, hooks, &walk);
+            // One trial has no error estimate, so it never meets the target.
+            const bool converged = walk.trials > 1 &&
+                cd.equity_nd_se <= target_se && cd.equity_dt_se <= target_se;
+            if (batch >= batch_limit || converged || is_cancelled() ||
+                walk.trials > std::numeric_limits<int>::max() - n_trials) return cd;
+            if (hooks) hooks->add_total(rollout_trial_units(roller_board, roller_ci, level_code, n_trials_override));
+        }
     }
 
     static int rollout_n_trials(int level_code, int n_trials_override) {
@@ -1379,7 +1396,9 @@ public:
         int cube_ply_override = -1,
         int cube_late_ply_override = -1,
         const std::vector<Board>* force_boards = nullptr,
-        RolloutHooks* hooks = nullptr) const
+        RolloutHooks* hooks = nullptr,
+        double target_se = 0.0,
+        int max_batches = 1) const
     {
         const int screen_ply = (level_code >= 2 || level_code == 0) ? 2 : 1;
         auto moves = evaluate_checker_nply(mover_board, die1, die2, mover_ci, screen_ply, 8, 0.16f, true, nullptr, n_inner_threads);
@@ -1441,7 +1460,7 @@ public:
             const auto cd = evaluate_cube_rollout(
                 opp_b, opp_ci, level_code, n_trials_override, seed, n_inner_threads,
                 trunc_depth_override, dec_ply_override, late_ply_override, late_thresh_override, leaf_ply_override,
-                cube_ply_override, cube_late_ply_override, hooks);
+                cube_ply_override, cube_late_ply_override, hooks, target_se, max_batches);
             moves[idx].equity = -cd.optimal_equity;
             moves[idx].outcomes = dcfn_detail::flip_outcomes(cd.outcomes_optimal);
             moves[idx].std_error = (!cd.should_double) ? cd.equity_nd_se : (cd.should_take ? cd.equity_dt_se : 0.0f);
@@ -4238,6 +4257,36 @@ private:
         }
     };
 
+    struct Move1Entry {
+        std::atomic<uint8_t> state{0}; // 0=empty, 1=filling, 2=ready
+        Board b1{};
+        GameResult over1 = GameResult::NOT_OVER;
+        bool settled_pass[2]{false, false};
+        double pass_raw_sp[2]{0.0, 0.0};
+        CubefulOutcomes pass_out[2]{};
+        std::array<float, 5> pass_cl{};
+        CubeInfo ci_after[2]{};
+        double mean_unit[2]{0.0, 0.0};
+        float roll_eq[2][21]{};
+        Board chosen_pb[21]{};
+        uint8_t has_mv[21]{};
+    };
+
+    // Totals of a rollout that can be continued: each call to
+    // rollout_cube_fused_v6 with the same walk adds trials to these totals.
+    struct RolloutWalk {
+        int trials = 0;
+        RolloutMoments branch[2], take_gap, beaver_gap;
+        double out78[2][dcfn_detail::OUT_CLASSES]{};
+        double cl5[5]{};
+        Board first_moves[21]{};
+        uint8_t first_has_mv[21]{};
+        Move1Entry m1_cache[21]{};
+        // Capped beaver only: its own walk and the per-trial values to pair.
+        std::unique_ptr<RolloutWalk> beaver;
+        std::vector<double> nd_trials, beaver_trials;
+    };
+
     static float gap_se_in_equity(double se, const CubeInfo& ci) {
         if (ci.is_money()) return static_cast<float>(se);
         // Both trial values are MWC. The affine offset cancels in DT - ND.
@@ -4253,6 +4302,8 @@ private:
     //   3. Zero-redundancy VR -> Top-2 move handoff at Step >= 2 (eliminates redundant 1P calls in 2P/3P play!).
     //   4. Tight -0.025 cube escalation + shared-tree multi-branch 2P/3P cube & leaf truncation!
     //   5. Exact 2-roll stratified dice + persistent MultiPlyThreadPool dynamic work-stealing!
+    // Runs n_trials trials after those already in `walk` and returns the
+    // decision over all of them.
     DirectCubeDecision rollout_cube_fused_v6(
         const Board& start_board,
         const CubeInfo& roller_ci,
@@ -4266,15 +4317,19 @@ private:
         int cube_late_ply,
         uint32_t seed,
         int n_inner_threads,
-        RolloutHooks* hooks = nullptr,
-        double* fixed_trials = nullptr, bool blend_responses = false) const
+        RolloutHooks* hooks,
+        RolloutWalk* walk,
+        double* fixed_trials = nullptr) const
     {
         const bool is_money = roller_ci.is_money();
         const bool legal_root = can_double(roller_ci);
         // A capped beaver is a separate walk with the same seed. Only this
         // case needs trial-indexed storage to pair the two worker pools.
         const bool capped_beaver = legal_root && roller_ci.max_cube_value > 0 && can_beaver(roller_ci);
-        std::vector<double> nd_trials(capped_beaver ? n_trials : 0);
+        const int first_trial = walk->trials;
+        const int end_trial = first_trial + n_trials;
+        auto& nd_trials = walk->nd_trials;
+        if (capped_beaver) nd_trials.resize(static_cast<size_t>(end_trial));
         const int n_branches = legal_root ? 2 : 1;
         const bool want_cl = has_cubeless_head();
         const uint64_t cur_gen = cache_gen_.load(std::memory_order_relaxed);
@@ -4317,27 +4372,13 @@ private:
 
         // Step-0 + Step-1 Move1Cache[21]: on-demand lock-free CAS inside the SINGLE trial dispatch!
         // Eliminates the idle barrier between Step-1 prefill and trials (matches Stage 12!).
-        struct Move1Entry {
-            std::atomic<uint8_t> state{0}; // 0=empty, 1=filling, 2=ready
-            Board b1{};
-            GameResult over1 = GameResult::NOT_OVER;
-            bool settled_pass[2]{false, false};
-            double pass_raw_sp[2]{0.0, 0.0};
-            CubefulOutcomes pass_out[2]{};
-            std::array<float, 5> pass_cl{};
-            CubeInfo ci_after[2]{};
-            double mean_unit[2]{0.0, 0.0};
-            float roll_eq[2][21]{};
-            Board chosen_pb[21]{};
-            uint8_t has_mv[21]{};
-        };
 
-        Board first_moves[21]{};
-        uint8_t first_has_mv[21]{};
-        Move1Entry m1_cache[21]{};
+        auto& first_moves = walk->first_moves;
+        auto& first_has_mv = walk->first_has_mv;
+        auto& m1_cache = walk->m1_cache;
 
         // Step 0 when dec_ply <= 1: one tiny fused 21-roll pass (~0.25ms!)
-        if (dec_ply <= 1) {
+        if (dec_ply <= 1 && first_trial == 0) {
             float s0_eq[1][21]{};
             float s0_mean[1]{};
             eval_v6_21rolls_multi_ctx(start_board, &init_ci[0], 1, /*sel_ctx=*/0, s0_eq, s0_mean,
@@ -4441,10 +4482,11 @@ private:
         // Only the incomplete stratum needs randomization. Preserve the
         // existing paired dice streams for all complete blocks.
         const int complete = n_trials - n_trials % 36;
+        const bool stratified = complete == n_trials;
         std::array<int, 36> tail{};
         if (complete < n_trials) {
             for (int j = 0; j < 36; ++j) tail[j] = j;
-            std::mt19937 tail_rng(seed ^ 0x51ED270Bu);
+            std::mt19937 tail_rng((seed ^ 0x51ED270Bu) + static_cast<uint32_t>(first_trial));
             std::shuffle(tail.begin(), tail.end(), tail_rng);
         }
 
@@ -4478,7 +4520,7 @@ private:
 
         const int nt = std::max(1, std::min({eff_threads, n_trials, 16}));
         const int chunk_sz = 1;
-        std::atomic<int> next_tr{0};
+        std::atomic<int> next_tr{first_trial};
         std::atomic<int> worker_slot_gen{0};
 
         struct WorkerAcc {
@@ -4500,14 +4542,15 @@ private:
             uint8_t vr_has_loc[21];
 
             for (int tr0 = next_tr.fetch_add(chunk_sz, std::memory_order_relaxed);
-                 tr0 < n_trials;
+                 tr0 < end_trial;
                  tr0 = next_tr.fetch_add(chunk_sz, std::memory_order_relaxed))
             {
                 if (is_cancelled()) break;
-                const int tr1 = std::min(n_trials, tr0 + chunk_sz);
+                const int tr1 = std::min(end_trial, tr0 + chunk_sz);
                 for (int tr = tr0; tr < tr1; ++tr) {
                     std::mt19937 rng(seed + static_cast<uint32_t>(tr) * 2654435761u);
-                    const int i36_0 = tr < complete ? tr % 36 : tail[tr - complete];
+                    const int batch_tr = tr - first_trial;
+                    const int i36_0 = batch_tr < complete ? batch_tr % 36 : tail[batch_tr - complete];
                     const int r0 = dice.first(i36_0);
                     const int r1 = dice.second(i36_0, tr);
                     const auto& e1 = ensure_move1_entry(r0);
@@ -4684,7 +4727,7 @@ private:
                                 }
                             }
 
-                            const bool use_vr_cache = (!vr_hit && step == 2 && n_trials >= 288);
+                            const bool use_vr_cache = (!vr_hit && step == 2 && end_trial >= 288);
                             uint64_t vk = 0;
                             FusedVrSlot* vslot = nullptr;
                             if (use_vr_cache) {
@@ -4892,9 +4935,12 @@ private:
             multipy_parallel_run(nt, worker_body);
         }
 
-        RolloutMoments branch[2], take_gap, beaver_gap;
-        double tot_out78[2][dcfn_detail::OUT_CLASSES]{};
-        double tot_cl5[5]{};
+        auto& branch = walk->branch;
+        auto& take_gap = walk->take_gap;
+        auto& beaver_gap = walk->beaver_gap;
+        auto& tot_out78 = walk->out78;
+        auto& tot_cl5 = walk->cl5;
+        walk->trials = end_trial;
         for (int t = 0; t < nt; ++t) {
             const auto& acc = w_acc[static_cast<size_t>(t)];
             take_gap.merge(acc.take_gap);
@@ -4908,7 +4954,7 @@ private:
             for (int k = 0; k < 5; ++k) tot_cl5[k] += w_acc[static_cast<size_t>(t)].cl5[k];
         }
 
-        const double inv_n = 1.0 / static_cast<double>(n_trials);
+        const double inv_n = 1.0 / static_cast<double>(end_trial);
         CubefulOutcomes outs_b[2]{};
         float eq_b[2]{0.0f, 0.0f};
         float se_b[2]{0.0f, 0.0f};
@@ -4919,7 +4965,7 @@ private:
                 outs_b[b].p[k] = static_cast<float>(tot_out78[b][k] * inv_n);
             }
             const double mean_d = branch[b].sum * inv_n;
-            const double se_d = branch[b].se(n_trials, complete == n_trials, trunc_depth);
+            const double se_d = branch[b].se(end_trial, stratified, trunc_depth);
             if (is_money) {
                 eq_b[b] = static_cast<float>(mean_d);
                 se_b[b] = static_cast<float>(se_d);
@@ -4953,17 +4999,21 @@ private:
         DirectCubeDecision bv{};
         float bv_eq = std::numeric_limits<float>::infinity();
         if (capped_beaver && !is_cancelled()) {
-            std::vector<double> bv_trials(n_trials);
+            if (!walk->beaver) walk->beaver = std::make_unique<RolloutWalk>();
+            auto& bv_trials = walk->beaver_trials;
+            bv_trials.resize(static_cast<size_t>(end_trial));
             CubeInfo bc = init_ci[1];
             bc.cube_value *= 2;
             // A beaver leaves the opponent owning the cube, so this call
             // has one fixed branch and cannot recursively offer a double.
             bv = rollout_cube_fused_v6(start_board, bc, n_trials, trunc_depth,
                 dec_ply, late_ply, late_thresh, leaf_ply, cube_ply, cube_late_ply,
-                seed, n_inner_threads, hooks, bv_trials.data());
+                seed, n_inner_threads, hooks, walk->beaver.get(), bv_trials.data());
             bv_eq = 4.0f * bv.equity_nd;
             if (bv_eq < 2.0f * eq_b[1]) {
-                for (int tr = 0; tr < n_trials; ++tr) {
+                // The mean decides whether to beaver, so pair all trials again.
+                beaver_gap = {};
+                for (int tr = 0; tr < end_trial; ++tr) {
                     // Incomplete blocks use the unstratified estimator.
                     beaver_gap.add(4.0 * bv_trials[tr] - nd_trials[tr], dice.first(tr % 36));
                 }
@@ -4980,7 +5030,7 @@ private:
             cd.equity_double_gap_se = cd.equity_nd_se;
         } else {
             cd.equity_double_gap_se = gap_se_in_equity(
-                gap.se(n_trials, complete == n_trials, trunc_depth), roller_ci);
+                gap.se(end_trial, stratified, trunc_depth), roller_ci);
             if (is_money) {
                 const float take_se = (cd.is_beaver && roller_ci.max_cube_value > 0) ? bv.equity_nd_se : se_b[1];
                 cd.equity_dt_se = (cd.is_beaver ? 4.0f : 2.0f) * take_se;

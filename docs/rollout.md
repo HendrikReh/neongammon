@@ -1503,7 +1503,9 @@ contamination.
 
 Step 2 has two modes, selected by the Python-side `prefilter_threshold`
 parameter on `BgBotAnalyzer` / `_RolloutAnalyzer`. This is a Python-layer
-option only — the C++ `RolloutConfig` is unaware of it.
+option only — the C++ `RolloutConfig` is unaware of it. It applies to Stage 11R;
+Stage 13 screens candidates with a fixed 2-ply filter and raises `ValueError` for an
+explicit value.
 
 **Single-stage (`prefilter_threshold = 0`)** — the legacy filter, used by
 1T and by user-configured truncated rollouts (`eval_level="rollout"` with
@@ -1634,3 +1636,14 @@ override the per-level default by passing `prefilter_threshold=...` to
 `target_se` (default `0.0`, disabled) and `max_batches` (default `50`). When
 `target_se > 0`, rollout evaluation runs in batches until the equity standard error
 reaches `target_se` or `max_batches` batches have completed.
+
+- **Stage 13** stops when both reported errors (`equity_nd_se` and `equity_dt_se`)
+  are at most `target_se`. Trials continue one numbered sequence, so *k* batches of a
+  multiple of 36 trials give the same result as one rollout of *k* × `n_trials`.
+  The progress total grows by one batch each time another is needed.
+- **Stage 11R** stops on the raw no-double and double/take branch errors, before the
+  double/take error is scaled to the reported cube basis. Progress restarts for
+  each batch.
+
+Checker play applies the target to every candidate it rolls out. The `truncated1/2/3`
+presets reject both options.

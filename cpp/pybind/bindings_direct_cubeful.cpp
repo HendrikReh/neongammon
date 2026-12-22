@@ -1404,7 +1404,9 @@ void bind_direct_cubeful(py::module_& m) {
                                       int truncation_ply,
                                       int cube_ply,
                                       int cube_late_ply,
-                                      const py::object& progress) {
+                                      const py::object& progress,
+                                      double target_se,
+                                      int max_batches) {
             struct Req { Board b; CubeInfo ci; };
             const size_t n = py::len(positions);
             std::vector<Req> reqs(n);
@@ -1425,7 +1427,8 @@ void bind_direct_cubeful(py::module_& m) {
                     res[0] = eng.analyze_cube_rollout(
                         reqs[0].b, reqs[0].ci, level_code, n_trials_override, seed, tot_t,
                         truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                        cube_ply, cube_late_ply, hooks.progress ? &hooks : nullptr);
+                        cube_ply, cube_late_ply, hooks.progress ? &hooks : nullptr,
+                        target_se, max_batches);
                 } else if (n > 1) {
                     const int nw = std::max(1, std::min(static_cast<int>(n), tot_t));
                     const int inner_t = std::max(1, tot_t / nw);
@@ -1435,7 +1438,7 @@ void bind_direct_cubeful(py::module_& m) {
                             res[i] = eng.analyze_cube_rollout(
                                 reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, inner_t,
                                 truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                cube_ply, cube_late_ply);
+                                cube_ply, cube_late_ply, nullptr, target_se, max_batches);
                         }
                     } else {
                         multipy_parallel_run(nw, [&]() {
@@ -1445,7 +1448,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 res[i] = eng.analyze_cube_rollout(
                                     reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, inner_t,
                                     truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                    cube_ply, cube_late_ply);
+                                    cube_ply, cube_late_ply, nullptr, target_se, max_batches);
                             }
                         });
                     }
@@ -1462,7 +1465,8 @@ void bind_direct_cubeful(py::module_& m) {
            py::arg("max_cube_value") = 0, py::arg("truncation_depth") = -1, py::arg("decision_ply") = -1,
            py::arg("late_ply") = -1, py::arg("late_threshold") = -1, py::arg("truncation_ply") = -1,
            py::arg("cube_ply") = -1, py::arg("cube_late_ply") = -1,
-           py::arg("progress") = py::none())
+           py::arg("progress") = py::none(),
+           py::arg("target_se") = 0.0, py::arg("max_batches") = 1)
         .def("batch_rollout_checker", [](const DirectCubefulEngine& eng,
                                          const py::list& positions,
                                          int level_code,
@@ -1482,7 +1486,9 @@ void bind_direct_cubeful(py::module_& m) {
                                          int cube_ply,
                                          int cube_late_ply,
                                          const py::object& force_boards_obj,
-                                         const py::object& progress) {
+                                         const py::object& progress,
+                                         double target_se,
+                                         int max_batches) {
             struct Req { Board b; int d1; int d2; CubeInfo ci; };
             const size_t n = py::len(positions);
             std::vector<Req> reqs(n);
@@ -1514,7 +1520,7 @@ void bind_direct_cubeful(py::module_& m) {
                         truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
                         cube_ply, cube_late_ply,
                         fb_vec.empty() ? nullptr : &fb_vec,
-                        hooks.progress ? &hooks : nullptr);
+                        hooks.progress ? &hooks : nullptr, target_se, max_batches);
                 } else if (n > 1) {
                     const int nw = std::max(1, std::min(static_cast<int>(n), tot_t));
                     const int inner_t = std::max(1, tot_t / nw);
@@ -1526,7 +1532,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 filter_max_moves, filter_threshold, inner_t,
                                 truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
                                 cube_ply, cube_late_ply,
-                                fb_vec.empty() ? nullptr : &fb_vec);
+                                fb_vec.empty() ? nullptr : &fb_vec, nullptr, target_se, max_batches);
                         }
                     } else {
                         multipy_parallel_run(nw, [&]() {
@@ -1538,7 +1544,7 @@ void bind_direct_cubeful(py::module_& m) {
                                     filter_max_moves, filter_threshold, inner_t,
                                     truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
                                     cube_ply, cube_late_ply,
-                                    fb_vec.empty() ? nullptr : &fb_vec);
+                                    fb_vec.empty() ? nullptr : &fb_vec, nullptr, target_se, max_batches);
                             }
                         });
                     }
@@ -1556,7 +1562,8 @@ void bind_direct_cubeful(py::module_& m) {
            py::arg("truncation_depth") = -1, py::arg("decision_ply") = -1,
            py::arg("late_ply") = -1, py::arg("late_threshold") = -1, py::arg("truncation_ply") = -1,
            py::arg("cube_ply") = -1, py::arg("cube_late_ply") = -1,
-           py::arg("force_boards") = py::none(), py::arg("progress") = py::none())
+           py::arg("force_boards") = py::none(), py::arg("progress") = py::none(),
+           py::arg("target_se") = 0.0, py::arg("max_batches") = 1)
         .def("cancel", &DirectCubefulEngine::cancel,
              "Stop an in-progress rollout (thread-safe); it raises RolloutCancelled. "
              "Stays set until reset_cancel().")

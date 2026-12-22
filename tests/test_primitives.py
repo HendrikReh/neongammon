@@ -219,7 +219,7 @@ class NativeRolloutCancelled(Exception):
     pass
 
 stub = types.ModuleType("bgbot_cpp")
-stub.ABI_VERSION = 4
+stub.ABI_VERSION = 5
 stub.ACCELERATE_ENABLED = False
 stub.CubefulOutcomes = object
 stub.DCFN_SIMD_BACKEND = "scalar"

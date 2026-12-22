@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import math
 import struct
 from typing import Any
 
@@ -594,13 +595,20 @@ class DirectCubefulAnalyzer:
         seed: int = 42,
         cube_ply: int = -1,
         cube_late_ply: int = -1,
+        target_se: float = 0.0,
+        max_batches: int = 50,
         engine: Any = None,
     ):
         """``cube_ply`` / ``cube_late_ply`` set the depth of the cube decisions made
         inside a full rollout's trials, before and after ``late_threshold``
         (-1 = the engine's default: ``cube_ply`` follows ``decision_ply``, and
         ``cube_late_ply`` follows ``cube_ply`` when that is set, else ``late_ply``).
-        They apply to ``eval_level="rollout"`` only; 1T-3T use their fixed settings."""
+        They apply to ``eval_level="rollout"`` only; 1T-3T use their fixed settings.
+
+        ``target_se`` > 0 makes a full rollout add batches of ``n_trials`` until the
+        reported no-double and double/take standard errors are both at most
+        ``target_se``, or ``max_batches`` batches have run. Checker play applies this
+        to every candidate it rolls out. 0 runs one batch."""
         key = eval_level.strip().lower()
         if key not in LEVEL_ALIASES:
             raise ValueError(
@@ -620,6 +628,12 @@ class DirectCubefulAnalyzer:
         self._late_threshold = int(late_threshold)
         self._cube_ply = int(cube_ply)
         self._cube_late_ply = int(cube_late_ply)
+        self._target_se = float(target_se)
+        if not (math.isfinite(self._target_se) and self._target_se >= 0.0):
+            raise ValueError(f"target_se must be finite and >= 0, got {target_se!r}")
+        if isinstance(max_batches, bool) or int(max_batches) != max_batches or max_batches < 1:
+            raise ValueError(f"max_batches must be an integer >= 1, got {max_batches!r}")
+        self._max_batches = int(max_batches)
         self._seed = int(seed)
         if engine is not None:
             self._engine = engine
@@ -648,7 +662,7 @@ class DirectCubefulAnalyzer:
     def set_seed(self, seed: int) -> None:
         self._seed = int(seed)
 
-    def _rollout_overrides(self, n_trials_override: int) -> dict[str, int]:
+    def _rollout_overrides(self, n_trials_override: int) -> dict[str, Any]:
         if self._code == 0:
             nt = n_trials_override if n_trials_override > 0 else self._n_trials
             return dict(
@@ -660,6 +674,8 @@ class DirectCubefulAnalyzer:
                 truncation_ply=self._truncation_ply if self._truncation_ply > 0 else self._decision_ply,
                 cube_ply=self._cube_ply if self._cube_ply > 0 else -1,
                 cube_late_ply=self._cube_late_ply if self._cube_late_ply > 0 else -1,
+                target_se=self._target_se,
+                max_batches=self._max_batches,
             )
         return dict(
             n_trials_override=n_trials_override,

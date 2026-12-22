@@ -393,6 +393,13 @@ class BgBotAnalyzer:
             (eval_level="rollout" with truncation_depth=0); 0.0 (legacy
             single-stage 1-ply TINY) for truncated1 and user-configured
             truncated rollouts. Pass an explicit value to override.
+            Stage 11R only: Stage 13 screens candidates with its own fixed
+            2-ply filter and raises ``ValueError`` for an explicit value.
+        target_se: Adaptive stopping for ``eval_level='rollout'``. When > 0,
+            batches of ``n_trials`` are added until the standard error reaches
+            this value (default 0.0: one batch). On Stage 13 both the reported
+            no-double and double/take errors must reach it.
+        max_batches: Most batches to run when ``target_se`` > 0 (default 50).
     """
 
     def __init__(
@@ -519,6 +526,12 @@ class BgBotAnalyzer:
                 raise ValueError(
                     "direct_cubeful models (stage13) model cubeful equity directly and do not support cubeful=False"
                 )
+            if prefilter_threshold is not None:
+                raise ValueError(
+                    "prefilter_threshold is not supported by direct_cubeful models (stage13), "
+                    "which screen rollout candidates with a fixed 2-ply filter; use "
+                    "filter_max_moves and filter_threshold with eval_level='rollout'"
+                )
             self._prefilter_threshold = 0.0
             self._cubeful_trial_moves = True
             self._cubeful_late_threshold = 0
@@ -548,6 +561,8 @@ class BgBotAnalyzer:
                 truncation_depth=truncation_depth,
                 late_threshold=late_threshold,
                 seed=seed,
+                target_se=target_se,
+                max_batches=max_batches,
                 engine=shared_engine,
                 **plies,
             )
