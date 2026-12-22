@@ -445,7 +445,7 @@ py::list batch_evaluate_post_move_impl(
             bool race = is_race(inp.board);
             out.probs = strategy.evaluate_probs(inp.board, inp.board);
             clamp_probs_to_board(out.probs, inp.board);
-            out.cubeless_equity = NeuralNetwork::compute_equity(out.probs);
+            out.cubeless_equity = compute_equity(out.probs);
 
             // Cubeful equity via Janowski (unified money/match; cl2cf handles dead cubes)
             const bool money = inp.match.is_money();

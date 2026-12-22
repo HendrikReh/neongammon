@@ -153,7 +153,7 @@ static std::vector<ScoredMove> score_checker_1ply(
         clamp_probs_to_board(probs, candidates[j]);
         std::array<double, NUM_OUTPUTS> p;
         std::copy(probs.begin(), probs.end(), p.begin());
-        const double cl = NeuralNetwork::compute_equity(probs);
+        const double cl = compute_equity(probs);
         double cf;
         if (dead_cube) {
             cf = money
@@ -178,9 +178,7 @@ static std::vector<ScoredMove> score_checker_1ply(
 static void apply_cube_tree(ScoredMove& m, const CubefulProbsAndEquity& r) {
     const auto& o = r.probs;
     m.probs = {1.0 - o[0], o[3], o[4], o[1], o[2]};
-    m.cubeless_equity = 2.0 * m.probs[0] - 1.0
-                        + m.probs[1] - m.probs[3]
-                        + m.probs[2] - m.probs[4];
+    m.cubeless_equity = equity_from_probs<double>(m.probs);
     m.cubeful_equity = -r.equity;
     m.searched = true;
 }
@@ -323,7 +321,7 @@ std::vector<ScoredMove> AnalyzerSession::score_checker_position(
     std::vector<Cubeless> cubeless(out.size());
     auto nply_equity = [&](size_t j) {
         if (check_budget) check_budget();
-        return NeuralNetwork::compute_equity(
+        return compute_equity(
             strategy_nply.evaluate_probs(out[j].board, pos.board));
     };
     auto forced = [&](size_t j) {

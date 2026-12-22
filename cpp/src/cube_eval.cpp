@@ -617,21 +617,7 @@ void accumulate_terminal(
             arCfLocal[i] = 0.0f;
             continue;
         }
-        if (cube_is_dead(aci[i])) {
-            arCfLocal[i] = weight * cubeless_value(tp, aci[i]);
-            continue;
-        }
-        if (aci[i].is_money()) {
-            if (aci[i].jacoby_active()) {
-                arCfLocal[i] = weight * (2.0f * tp[0] - 1.0f);
-            } else {
-                arCfLocal[i] = weight * cubeless_equity(tp);
-            }
-        } else {
-            arCfLocal[i] = weight * cubeless_mwc(tp,
-                aci[i].match.away1, aci[i].match.away2,
-                aci[i].cube_value, aci[i].match.is_crawford);
-        }
+        arCfLocal[i] = weight * terminal_value(tp, aci[i]);
     }
 }
 
@@ -1163,17 +1149,7 @@ void eval_pre_roll_1ply_multi(
     for (int i = 0; i < n_cubes; ++i) {
         const CubeInfo& cube = cubes[i];
         if (terminal) {
-            if (cube_is_dead(cube)) {
-                out_raw[i] = cubeless_value(pre_roll_probs, cube);
-            } else if (cube.is_money()) {
-                out_raw[i] = cube.jacoby_active()
-                    ? (2.0f * pre_roll_probs[0] - 1.0f)
-                    : cubeless_equity(pre_roll_probs);
-            } else {
-                out_raw[i] = cubeless_mwc(pre_roll_probs,
-                    cube.match.away1, cube.match.away2,
-                    cube.cube_value, cube.match.is_crawford);
-            }
+            out_raw[i] = terminal_value(pre_roll_probs, cube);
             continue;
         }
         if (cube_is_dead(cube)) {
@@ -1234,40 +1210,27 @@ static void cubeful_equity_nply_multi_impl(
     }
     const int pinned = root_board ? strategy.root_pin_for(*root_board) : -1;
 
+    float raw[EVAL_MAX_CCI];  // money equity / match MWC per cube
     if (n_plies <= 1) {
-        float raw[EVAL_MAX_CCI];
         eval_pre_roll_1ply_multi(board, cubes, n_cubes, strategy, raw, probs_out, pinned);
-        for (int i = 0; i < n_cubes; ++i) {
-            if (cubes[i].is_money()) {
-                out[i] = raw[i];
-            } else {
-                out[i] = mwc2eq(raw[i], cubes[i].match.away1, cubes[i].match.away2,
-                                cubes[i].cube_value, cubes[i].match.is_crawford);
-            }
-        }
-        return;
+    } else {
+        CubeInfo aciCubePos[EVAL_MAX_CCI];
+        std::copy_n(cubes, n_cubes, aciCubePos);
+
+        EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
+        ctx.options = options;
+        ctx.pinned_nn = pinned;
+        ctx.check_budget = check_budget ? &check_budget : nullptr;
+        ctx.checker = checker;
+        cubeful_eval_recursive(board, aciCubePos, n_cubes, ctx, n_plies, fTop,
+                               raw, probs_out, /*allow_parallel=*/n_threads > 1);
     }
 
-    CubeInfo aciCubePos[EVAL_MAX_CCI];
-    for (int i = 0; i < n_cubes; ++i) aciCubePos[i] = cubes[i];
-
-    EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
-    ctx.options = options;
-    ctx.pinned_nn = pinned;
-    ctx.check_budget = check_budget ? &check_budget : nullptr;
-    ctx.checker = checker;
-    const bool allow_parallel = n_threads > 1 && n_plies >= 2;
-    float arCubeful[EVAL_MAX_CCI];
-    cubeful_eval_recursive(board, aciCubePos, n_cubes, ctx, n_plies, fTop,
-                   arCubeful, probs_out, allow_parallel);
-
     for (int i = 0; i < n_cubes; ++i) {
-        if (cubes[i].is_money()) {
-            out[i] = arCubeful[i];
-        } else {
-            out[i] = mwc2eq(arCubeful[i], cubes[i].match.away1, cubes[i].match.away2,
-                            cubes[i].cube_value, cubes[i].match.is_crawford);
-        }
+        out[i] = cubes[i].is_money()
+            ? raw[i]
+            : mwc2eq(raw[i], cubes[i].match.away1, cubes[i].match.away2,
+                     cubes[i].cube_value, cubes[i].match.is_crawford);
     }
 }
 

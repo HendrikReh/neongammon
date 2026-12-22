@@ -96,7 +96,7 @@ possible_boards(board, die1, die2, candidates);
 RoutedStrategy strat(weight_paths, hidden_sizes, stage11r_routing());
 for (auto& c : candidates) {
     auto probs = strat.evaluate_probs(c, board);
-    double eq = NeuralNetwork::compute_equity(probs);
+    double eq = compute_equity(probs);
 }
 // Sort by equity descending.
 ```
@@ -137,7 +137,7 @@ for r in results:
 RoutedStrategy strat(weight_paths, hidden_sizes, stage11r_routing());
 bool race = is_race(board);
 auto probs = strat.evaluate_probs(board, race);
-float cl_eq = NeuralNetwork::compute_equity(probs);
+float cl_eq = compute_equity(probs);
 float x = cube_efficiency(board, race);
 float cf_eq = cl2cf_money(probs, owner, x);
 ```

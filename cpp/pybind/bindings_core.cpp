@@ -99,7 +99,7 @@ py::dict evaluate_board_dict(const Strategy& strat,
         probs = strat.evaluate_probs(b, pmb);
         clamp_probs_to_board(probs, b);
     }
-    double eq = NeuralNetwork::compute_equity(probs);
+    double eq = compute_equity(probs);
     py::dict result;
     result["probs"] = probs;
     result["equity"] = eq;
@@ -166,7 +166,7 @@ void bind_core(py::module_& m) {
             std::copy(output_weights.begin(), output_weights.end(), output.mutable_data());
             return py::make_tuple(hidden, output);
         })
-        .def_static("compute_equity", &NeuralNetwork::compute_equity);
+        .def_static("compute_equity", &compute_equity);
 
     // --- NNStrategy ---
     py::class_<NNStrategy>(m, "NNStrategy")
@@ -569,7 +569,7 @@ void bind_core(py::module_& m) {
                 auto pmb = list_to_board(pre_move_board);
                 probs = self.evaluate_probs(b, pmb);
                 clamp_probs_to_board(probs, b);
-                eq = NeuralNetwork::compute_equity(probs);
+                eq = compute_equity(probs);
             }
             py::dict result;
             result["probs"] = probs;

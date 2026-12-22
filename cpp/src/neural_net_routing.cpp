@@ -14,15 +14,7 @@
 namespace bgbot {
 
 static double terminal_equity(GameResult result) {
-    switch (result) {
-        case GameResult::WIN_SINGLE:      return  1.0;
-        case GameResult::WIN_GAMMON:       return  2.0;
-        case GameResult::WIN_BACKGAMMON:   return  3.0;
-        case GameResult::LOSS_SINGLE:      return -1.0;
-        case GameResult::LOSS_GAMMON:      return -2.0;
-        case GameResult::LOSS_BACKGAMMON:  return -3.0;
-        default: return 0.0;
-    }
+    return compute_equity(terminal_probs(result));
 }
 
 // ======================== NNStrategy ========================
@@ -48,11 +40,11 @@ double NNStrategy::evaluate(const Board& board, bool /*pre_move_is_race*/) const
     if (nn_->n_inputs() == EXTENDED_CONTACT_INPUTS) {
         auto inputs = compute_extended_contact_inputs(board);
         auto outputs = nn_->forward(inputs.data());
-        return NeuralNetwork::compute_equity(outputs);
+        return compute_equity(outputs);
     } else {
         auto inputs = compute_tesauro_inputs(board);
         auto outputs = nn_->forward(inputs.data());
-        return NeuralNetwork::compute_equity(outputs);
+        return compute_equity(outputs);
     }
 }
 
@@ -134,7 +126,7 @@ int NNStrategy::best_move_index(const std::vector<Board>& candidates,
         nn_->forward_batch(inputs_flat.data(), outputs_buf, n_to_eval);
 
         for (int j = 0; j < n_to_eval; ++j) {
-            double val = NeuralNetwork::compute_equity(outputs_buf[j]);
+            double val = compute_equity(outputs_buf[j]);
             if (val > best_val) {
                 best_val = val;
                 best_idx = eval_idx_buf[j];
@@ -455,11 +447,11 @@ double RoutedStrategy::evaluate_with_nn(const Board& board, int nn_idx) const {
     if (nn_idx == 0) {
         auto inputs = compute_tesauro_inputs(board);
         auto outputs = nn.forward(inputs.data());
-        return NeuralNetwork::compute_equity(outputs);
+        return compute_equity(outputs);
     } else {
         auto inputs = compute_extended_contact_inputs(board);
         auto outputs = nn.forward(inputs.data());
-        return NeuralNetwork::compute_equity(outputs);
+        return compute_equity(outputs);
     }
 }
 
@@ -596,7 +588,7 @@ int RoutedStrategy::score_candidate_batch(
             record(0, terminal_equity(result), terminal_probs(result));
         } else {
             const auto probs = probs_with_nn(candidates[0], index);
-            record(0, NeuralNetwork::compute_equity(probs), probs);
+            record(0, compute_equity(probs), probs);
         }
     } else {
         thread_local std::vector<int> indices;
@@ -620,7 +612,7 @@ int RoutedStrategy::score_candidate_batch(
                                  indices.data(), group_size, probabilities.data());
             for (int j = 0; j < group_size; ++j) {
                 const auto& probs = probabilities[j];
-                record(indices[j], NeuralNetwork::compute_equity(probs), probs);
+                record(indices[j], compute_equity(probs), probs);
             }
         }
     }

@@ -40,7 +40,7 @@ public:
     explicit ConstantStrategy(std::array<float, NUM_OUTPUTS> probs) : probs_(probs) {}
 
     double evaluate(const Board&, bool) const override {
-        return NeuralNetwork::compute_equity(probs_);
+        return compute_equity(probs_);
     }
 
     std::array<float, NUM_OUTPUTS> evaluate_probs(const Board&, bool) const override {

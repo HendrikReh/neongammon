@@ -83,18 +83,12 @@ struct ContactAux56Meta {
     int front_in_opp_view = 0; // 25 - smallest point > 0 with player checker (0 if none)
 };
 
-ContactAux56Meta compute_contact_aux_56(
-    const Board& board, float* out56, bool save_checker_tactics = false);
-ContactAux56Meta compute_contact_aux_56_delta(
-    const Board& board, const Board& base, uint32_t changed_mask24,
-    const float* saved_aux56, int base_front_in_opp_view,
-    float* out56, bool save_checker_tactics = false);
 ContactAux56Meta compute_contact_aux_bg80(
-    const Board& board, float* out80, bool save_checker_tactics = false);
+    const Board& board, float* out80);
 ContactAux56Meta compute_contact_aux_bg80_delta(
     const Board& board, const Board& base, uint32_t changed_mask24,
     const float* saved_aux80, int base_front_in_opp_view,
-    float* out80, bool save_checker_tactics = false);
+    float* out80);
 
 // --- Helper functions for extended encoding ---
 // These are exposed for testing/validation.

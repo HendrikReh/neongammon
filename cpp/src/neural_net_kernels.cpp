@@ -1268,10 +1268,6 @@ void NeuralNetwork::build_transposed_weights() const {
     }
 }
 
-// ======================== Equity ========================
-// NeuralNetwork::compute_equity is now inlined in neural_net.h,
-// delegating to the free function compute_equity() in strategy.h.
-
 // ======================== Forward with gradient caching ========================
 
 std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_gradients(const float* inputs) {

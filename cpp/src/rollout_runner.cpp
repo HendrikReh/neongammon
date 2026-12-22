@@ -11,6 +11,31 @@ namespace bgbot {
 
 using namespace rollout_detail;
 
+// ======================== Shared Setup ========================
+
+const std::vector<std::vector<std::pair<int, int>>>& RolloutStrategy::base_seed_dice(
+    int max_moves) const
+{
+    if (cached_dice_.empty() || static_cast<int>(cached_dice_.size()) != config_.n_trials ||
+        cached_max_moves_ != max_moves) {
+        cached_dice_.clear();
+        cached_max_moves_ = max_moves;
+        generate_stratified_dice(config_.n_trials, max_moves, config_.seed, cached_dice_);
+    }
+    return cached_dice_;
+}
+
+SharedPosCache* RolloutStrategy::shared_cache_with_room() const {
+    if (!shared_pos_cache_) {
+        shared_pos_cache_ = std::make_unique<SharedPosCache>();
+    }
+    if (shared_pos_cache_->inserts.load(std::memory_order_relaxed) >=
+        (SharedPosCache::CAPACITY * 3) / 4) {
+        shared_pos_cache_->clear();
+    }
+    return shared_pos_cache_.get();
+}
+
 // ======================== Parallel Trial Execution (Cubeless) ========================
 
 RolloutResult RolloutStrategy::run_trials_parallel(
@@ -21,17 +46,8 @@ RolloutResult RolloutStrategy::run_trials_parallel(
     clear_cubeful_eval_cache();
 
     const int n_trials = config_.n_trials;
-    const int max_moves = (config_.truncation_depth > 0)
-        ? config_.truncation_depth + 10
-        : 200;
-
-    if (cached_dice_.empty() || static_cast<int>(cached_dice_.size()) != n_trials ||
-        cached_max_moves_ != max_moves) {
-        cached_dice_.clear();
-        cached_max_moves_ = max_moves;
-        generate_stratified_dice(n_trials, max_moves, config_.seed, cached_dice_);
-    }
-    const auto& all_dice = cached_dice_;
+    const int max_moves = max_trial_moves(config_.truncation_depth);
+    const auto& all_dice = base_seed_dice(max_moves);
 
     const int n_threads = rollout_thread_count(n_trials);
     const int chunk_size = trial_chunk_size(config_.truncation_depth, n_trials, n_threads);
@@ -67,14 +83,7 @@ RolloutResult RolloutStrategy::run_trials_parallel(
 
     std::vector<TrialResult> trial_results(n_trials);
     {
-        if (!shared_pos_cache_) {
-            shared_pos_cache_ = std::make_unique<SharedPosCache>();
-        }
-        if (shared_pos_cache_->inserts.load(std::memory_order_relaxed) >=
-            (SharedPosCache::CAPACITY * 3) / 4) {
-            shared_pos_cache_->clear();
-        }
-        SharedPosCache* shared_cache = shared_pos_cache_.get();
+        SharedPosCache* shared_cache = shared_cache_with_room();
         std::atomic<int> next_trial{0};
         MonotonicProgressReporter progress_reporter(progress, n_trials, report_interval, chunk_size);
 
@@ -129,17 +138,11 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     clear_cubeful_eval_cache();
 
     const int n_trials = config_.n_trials;
-    const int max_moves = (config_.truncation_depth > 0)
-        ? config_.truncation_depth + 10 : 200;
+    const int max_moves = max_trial_moves(config_.truncation_depth);
     const int batch_limit = std::max(1, max_batches);
 
-    // Reuse cached stratified dice for batch 0 (seed == config_.seed).
-    if (cached_dice_.empty() || static_cast<int>(cached_dice_.size()) != n_trials ||
-        cached_max_moves_ != max_moves) {
-        cached_dice_.clear();
-        cached_max_moves_ = max_moves;
-        generate_stratified_dice(n_trials, max_moves, config_.seed, cached_dice_);
-    }
+    // Batch 0 uses the cached dice (seed == config_.seed).
+    const auto& first_batch_dice = base_seed_dice(max_moves);
 
     // Branch templates
     CubefulBranch nd_template{};
@@ -191,14 +194,7 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
 
     SharedPosCache* shared_cache = nullptr;
     if (n_threads > 1) {
-        if (!shared_pos_cache_) {
-            shared_pos_cache_ = std::make_unique<SharedPosCache>();
-        }
-        if (shared_pos_cache_->inserts.load(std::memory_order_relaxed) >=
-            (SharedPosCache::CAPACITY * 3) / 4) {
-            shared_pos_cache_->clear();
-        }
-        shared_cache = shared_pos_cache_.get();
+        shared_cache = shared_cache_with_room();
 
         // Reserve every scheduled entry before any batch-0 worker can start a
         // trial, preventing early trials from racing prefill writers.
@@ -239,7 +235,7 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
     std::vector<std::vector<std::pair<int, int>>> extra_batch_dice;
 
     for (int b = 0; b < batch_limit; ++b) {
-        const std::vector<std::vector<std::pair<int, int>>>* dice_ptr = &cached_dice_;
+        const std::vector<std::vector<std::pair<int, int>>>* dice_ptr = &first_batch_dice;
         if (b > 0) {
             const uint32_t batch_seed =
                 config_.seed + static_cast<uint32_t>(b) * 0x9E3779B9u;
@@ -403,17 +399,11 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
         if (gr_term != GameResult::NOT_OVER) {
             auto t_probs = terminal_probs(gr_term);
             CubefulPositionResult tr;
-            if (cube.is_money()) {
-                tr.cubeful_equity = (!cube_is_dead(cube) && cube.jacoby_active())
-                    ? (2.0 * static_cast<double>(t_probs[0]) - 1.0)
-                    : static_cast<double>(cubeless_equity(t_probs));
-            } else {
-                float mwc = cubeless_mwc(t_probs, cube.match.away1, cube.match.away2,
-                                         cube.cube_value, cube.match.is_crawford);
-                tr.cubeful_equity = static_cast<double>(
-                    mwc2eq(mwc, cube.match.away1, cube.match.away2,
-                           cube.cube_value, cube.match.is_crawford));
-            }
+            const float value = terminal_value(t_probs, cube);
+            tr.cubeful_equity = cube.is_money()
+                ? value
+                : mwc2eq(value, cube.match.away1, cube.match.away2,
+                         cube.cube_value, cube.match.is_crawford);
             tr.cubeful_se = 0.0;
             tr.cubeless.mean_probs = t_probs;
             tr.cubeless.equity = static_cast<double>(cubeless_equity(t_probs));

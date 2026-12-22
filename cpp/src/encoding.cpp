@@ -916,18 +916,58 @@ static void contact_half(const Board& board, const ContactPointMasks& side, unsi
     out[20] = entry_loss / (36.0f * (49.0f / 6.0f));
 }
 
-static void contact_aux(const Board& board, float* p_aux, float* o_aux,
-                        const float* saved_opponent = nullptr, int previous_front_in_opponent_view = -1) {
-    const Board flipped = flip(board);
+// Encodes both 26-feature halves and returns the player's and opponent's
+// point masks. `flipped` must be flip(board).
+static std::pair<ContactPointMasks, ContactPointMasks> contact_aux(
+    const Board& board, const Board& flipped, float* p_aux, float* o_aux,
+    const float* saved_opponent = nullptr, int previous_front_in_opponent_view = -1) {
 #if defined(__AVX2__)
-    const auto [player, opponent] = both_contact_point_masks(board);
+    const auto masks = both_contact_point_masks(board);
 #else
-    const auto player = contact_point_masks(board);
-    const auto opponent = contact_point_masks(flipped);
+    const std::pair masks{contact_point_masks(board), contact_point_masks(flipped)};
 #endif
+    const auto& [player, opponent] = masks;
     init_escape_tables();
     contact_half(board, player, opponent.made, p_aux);
     contact_half(flipped, opponent, player.made, o_aux, saved_opponent, previous_front_in_opponent_view);
+    return masks;
+}
+
+// Bit i is set when point i + 1 differs.
+static unsigned changed_points(const Board& board, const Board& base) {
+    unsigned changed = 0;
+    for (int i = 0; i < 24; ++i)
+        changed |= static_cast<unsigned>(board[i + 1] != base[i + 1]) << i;
+    return changed;
+}
+
+// True when every opponent checker, on the points and the bar, stayed put.
+static bool same_opponent_checkers(const Board& board, const Board& base, unsigned changed) {
+    if (board[0] != base[0]) return false;
+    for (unsigned bits = changed; bits; bits &= bits - 1) {
+        const int point = highest_set_point(bits & (0u - bits));
+        if (board[point] < 0 || base[point] < 0) return false;
+    }
+    return true;
+}
+
+// contact_aux() that reuses the opponent half of the base board's full
+// encoding when no opponent checker moved.
+static void contact_aux_from_base(const Board& board, const Board& base, unsigned changed,
+                                  const float* saved_inputs, float* p_aux, float* o_aux) {
+    constexpr int opponent_aux_offset = EXTENDED_CONTACT_INPUTS / 2 + 24 * 4;
+    const float* saved_opponent = nullptr;
+    int previous_front = 0;
+    if (same_opponent_checkers(board, base, changed)) {
+        saved_opponent = saved_inputs + opponent_aux_offset;
+        for (int point = 1; point <= 24; ++point) {
+            if (base[point] > 0) {
+                previous_front = 25 - point;
+                break;
+            }
+        }
+    }
+    contact_aux(board, flip(board), p_aux, o_aux, saved_opponent, previous_front);
 }
 
 std::array<float, EXTENDED_CONTACT_INPUTS> compute_extended_contact_inputs(const Board& board) {
@@ -955,15 +995,13 @@ std::array<float, EXTENDED_CONTACT_INPUTS> compute_extended_contact_inputs(const
         inputs[p1 + 3] = m_feat[3];
     }
 
-    contact_aux(board, inputs.data() + 96, inputs.data() + P2_OFFSET + 96);
+    contact_aux(board, flip(board), inputs.data() + 96, inputs.data() + P2_OFFSET + 96);
     return inputs;
 }
 
 int board_input_deltas(const Board& board, const Board& base, const float* saved_inputs,
                        bool tesauro, int* indices, float* values) {
-    unsigned changed = 0;
-    for (int i = 0; i < 24; ++i)
-        changed |= static_cast<unsigned>(board[i + 1] != base[i + 1]) << i;
+    const unsigned changed = changed_points(board, base);
 
     float p_aux[26], o_aux[26];
     if (tesauro) {
@@ -972,23 +1010,7 @@ int board_input_deltas(const Board& board, const Board& base, const float* saved
         o_aux[0] = board[0] / 2.0f;
         o_aux[1] = opponent_borne_off(board) / 15.0f;
     } else {
-        bool same_opponent = board[0] == base[0];
-        for (unsigned bits = changed; same_opponent && bits; bits &= bits - 1) {
-            const int point = highest_set_point(bits & (0u - bits));
-            same_opponent = board[point] >= 0 && base[point] >= 0;
-        }
-        int previous_front = 0;
-        if (same_opponent) {
-            for (int point = 1; point <= 24; ++point) {
-                if (base[point] > 0) {
-                    previous_front = 25 - point;
-                    break;
-                }
-            }
-        }
-        constexpr int opponent_aux_offset = EXTENDED_CONTACT_INPUTS / 2 + 24 * 4;
-        contact_aux(board, p_aux, o_aux, same_opponent ? saved_inputs + opponent_aux_offset : nullptr,
-                    previous_front);
+        contact_aux_from_base(board, base, changed, saved_inputs, p_aux, o_aux);
     }
     int count = 0;
     auto append = [&](int index, float current) {
@@ -1021,9 +1043,7 @@ void encode_board_from_base(const Board& board, const Board& base, const float* 
     const int width = tesauro ? TESAURO_INPUTS : EXTENDED_CONTACT_INPUTS;
     std::memcpy(out, saved_inputs, width * sizeof(float));
 
-    unsigned changed = 0;
-    for (int i = 0; i < 24; ++i)
-        changed |= static_cast<unsigned>(board[i + 1] != base[i + 1]) << i;
+    const unsigned changed = changed_points(board, base);
 
     const int aux_count = tesauro ? 2 : 26;
     for (int side = 0; side < 2; ++side) {
@@ -1049,24 +1069,8 @@ void encode_board_from_base(const Board& board, const Board& base, const float* 
         out[194] = board[0] / 2.0f;
         out[195] = opponent_borne_off(board) / 15.0f;
     } else {
-        bool same_opponent = board[0] == base[0];
-        for (unsigned bits = changed; same_opponent && bits; bits &= bits - 1) {
-            const int point = highest_set_point(bits & (0u - bits));
-            same_opponent = board[point] >= 0 && base[point] >= 0;
-        }
-        int previous_front = 0;
-        if (same_opponent) {
-            for (int point = 1; point <= 24; ++point) {
-                if (base[point] > 0) {
-                    previous_front = 25 - point;
-                    break;
-                }
-            }
-        }
-        constexpr int opponent_aux_offset = EXTENDED_CONTACT_INPUTS / 2 + 24 * 4;
-        contact_aux(board, out + 96, out + opponent_aux_offset,
-                    same_opponent ? saved_inputs + opponent_aux_offset : nullptr,
-                    previous_front);
+        contact_aux_from_base(board, base, changed, saved_inputs,
+                              out + 96, out + EXTENDED_CONTACT_INPUTS / 2 + 96);
     }
 }
 
@@ -1283,94 +1287,33 @@ inline void compute_bg12_side(const Board& b, int p_pips, int o_pips, float* __r
     out12[10] = blot_strip;
     out12[11] = build_timing;
 }
-} // namespace
 
-ContactAux56Meta compute_contact_aux_56(
-    const Board& board, float* out56, bool /*save_checker_tactics*/)
-{
+ContactAux56Meta contact_aux_bg80(const Board& board, float* out80,
+                                  const float* saved_opponent, int previous_front) {
     const Board flipped = flip(board);
-#if defined(__AVX2__)
-    const auto [player, opponent] = both_contact_point_masks(board);
-#else
-    const auto player = contact_point_masks(board);
-    const auto opponent = contact_point_masks(flipped);
-#endif
-    init_escape_tables();
-    contact_half(board, player, opponent.made, out56);
-    contact_half(flipped, opponent, player.made, out56 + 26);
-    return fill_ext56_tail_and_meta(board, player, opponent, out56);
-}
-
-ContactAux56Meta compute_contact_aux_56_delta(
-    const Board& board, const Board& base, uint32_t changed_mask24,
-    const float* saved_aux56, int base_front_in_opp_view,
-    float* out56, bool /*save_checker_tactics*/)
-{
-    bool same_opponent = (board[0] == base[0]);
-    for (unsigned bits = changed_mask24; same_opponent && bits; bits &= bits - 1) {
-        const int point = highest_set_point(bits & (0u - bits));
-        same_opponent = (board[point] >= 0 && base[point] >= 0);
-    }
-    const Board flipped = flip(board);
-#if defined(__AVX2__)
-    const auto [player, opponent] = both_contact_point_masks(board);
-#else
-    const auto player = contact_point_masks(board);
-    const auto opponent = contact_point_masks(flipped);
-#endif
-    init_escape_tables();
-    contact_half(board, player, opponent.made, out56);
-    contact_half(flipped, opponent, player.made, out56 + 26,
-                 same_opponent ? (saved_aux56 + 26) : nullptr,
-                 base_front_in_opp_view);
-    return fill_ext56_tail_and_meta(board, player, opponent, out56);
-}
-
-ContactAux56Meta compute_contact_aux_bg80(
-    const Board& board, float* out80, bool /*save_checker_tactics*/)
-{
-    const Board flipped = flip(board);
-#if defined(__AVX2__)
-    const auto [player, opponent] = both_contact_point_masks(board);
-#else
-    const auto player = contact_point_masks(board);
-    const auto opponent = contact_point_masks(flipped);
-#endif
-    init_escape_tables();
-    contact_half(board, player, opponent.made, out80);
-    contact_half(flipped, opponent, player.made, out80 + 26);
+    const auto [player, opponent] =
+        contact_aux(board, flipped, out80, out80 + 26, saved_opponent, previous_front);
     const auto meta = fill_ext56_tail_and_meta(board, player, opponent, out80);
     compute_bg12_side(board, meta.p_pips, meta.o_pips, out80 + 56);
     compute_bg12_side(flipped, meta.o_pips, meta.p_pips, out80 + 68);
     return meta;
+}
+} // namespace
+
+ContactAux56Meta compute_contact_aux_bg80(
+    const Board& board, float* out80)
+{
+    return contact_aux_bg80(board, out80, nullptr, -1);
 }
 
 ContactAux56Meta compute_contact_aux_bg80_delta(
     const Board& board, const Board& base, uint32_t changed_mask24,
     const float* saved_aux80, int base_front_in_opp_view,
-    float* out80, bool /*save_checker_tactics*/)
+    float* out80)
 {
-    bool same_opponent = (board[0] == base[0]);
-    for (unsigned bits = changed_mask24; same_opponent && bits; bits &= bits - 1) {
-        const int point = highest_set_point(bits & (0u - bits));
-        same_opponent = (board[point] >= 0 && base[point] >= 0);
-    }
-    const Board flipped = flip(board);
-#if defined(__AVX2__)
-    const auto [player, opponent] = both_contact_point_masks(board);
-#else
-    const auto player = contact_point_masks(board);
-    const auto opponent = contact_point_masks(flipped);
-#endif
-    init_escape_tables();
-    contact_half(board, player, opponent.made, out80);
-    contact_half(flipped, opponent, player.made, out80 + 26,
-                 same_opponent ? (saved_aux80 + 26) : nullptr,
-                 base_front_in_opp_view);
-    const auto meta = fill_ext56_tail_and_meta(board, player, opponent, out80);
-    compute_bg12_side(board, meta.p_pips, meta.o_pips, out80 + 56);
-    compute_bg12_side(flipped, meta.o_pips, meta.p_pips, out80 + 68);
-    return meta;
+    const bool reuse = same_opponent_checkers(board, base, changed_mask24);
+    return contact_aux_bg80(board, out80,
+                            reuse ? saved_aux80 + 26 : nullptr, base_front_in_opp_view);
 }
 
 } // namespace bgbot

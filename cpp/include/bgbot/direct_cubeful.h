@@ -894,7 +894,7 @@ inline void clamp_cubeless_probs(std::array<float, 5>& p) {
 inline float cubeless_equity_from_probs(const std::array<float, 5>& p, const CubeInfo& ci) {
     if (ci.is_money()) {
         if (ci.singles_only()) return 2.0f * p[0] - 1.0f;
-        return 2.0f * p[0] - 1.0f + p[1] + p[2] - p[3] - p[4];
+        return cubeless_equity(p);
     }
     const float mwc = cubeless_mwc(p, ci.match.away1, ci.match.away2, ci.cube_value, ci.match.is_crawford);
     return mwc2eq(mwc, ci.match.away1, ci.match.away2, ci.cube_value, ci.match.is_crawford);

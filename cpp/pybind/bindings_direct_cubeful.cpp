@@ -1,62 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Mark Higgins
 #include "bindings_common.h"
+#include "progress_bridge.h"
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <exception>
-#include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "bgbot/direct_cubeful.h"
 
 namespace bgbot::python {
 namespace {
-
-class ProgressBridge {
-public:
-    ProgressBridge(py::object cb, std::function<void()> cancel)
-        : cb_(std::move(cb)), cancel_(std::move(cancel)) {}
-    ProgressBridge(const ProgressBridge&) = delete;
-    ProgressBridge& operator=(const ProgressBridge&) = delete;
-
-    RolloutProgressCallback callback() {
-        if (cb_.is_none()) return nullptr;
-        return [this](int completed, int total) {
-            if (failed_.load(std::memory_order_acquire)) return;
-            py::gil_scoped_acquire acquire;
-            try {
-                cb_(completed, total);
-            } catch (...) {
-                std::lock_guard<std::mutex> lock(mu_);
-                if (!err_) err_ = std::current_exception();
-                failed_.store(true, std::memory_order_release);
-                if (cancel_) cancel_();
-            }
-        };
-    }
-
-    bool failed() const { return failed_.load(std::memory_order_acquire); }
-
-    void rethrow_if_failed() const {
-        if (err_) std::rethrow_exception(err_);
-    }
-
-private:
-    py::object cb_;
-    std::function<void()> cancel_;
-    std::atomic<bool> failed_{false};
-    std::mutex mu_;
-    std::exception_ptr err_;
-};
 
 // Accepts centered/player/opponent in any case, 0/1/2, or a CubeOwner.
 // Anything else raises ValueError.
@@ -231,6 +193,127 @@ CubeInfo parse_dict_ci(const py::dict& d,
     const bool bev = d.contains("beaver") ? py::cast<bool>(d["beaver"]) : default_beaver;
     const int gmode = d.contains("gammonless") ? py::cast<int>(d["gammonless"]) : 0;
     return make_direct_ci(cv, ow, a1, a2, cr, jac, bev, cap, gmode);
+}
+
+struct CubeRequest { Board b; CubeInfo ci; };
+struct CheckerRequest { Board b; int d1; int d2; CubeInfo ci; };
+
+// Reads a list of position dicts. Cube settings missing from a dict take the
+// given defaults.
+template <typename Request>
+std::vector<Request> parse_requests(const py::list& positions, bool jacoby, bool beaver,
+                                    int max_cube_value) {
+    const size_t n = py::len(positions);
+    std::vector<Request> reqs(n);
+    for (size_t i = 0; i < n; ++i) {
+        const py::dict d = py::cast<py::dict>(positions[i]);
+        reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
+        if constexpr (std::is_same_v<Request, CheckerRequest>) {
+            reqs[i].d1 = py::cast<int>(d["die1"]);
+            reqs[i].d2 = py::cast<int>(d["die2"]);
+        }
+        reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
+    }
+    return reqs;
+}
+
+int resolve_thread_count(int n_threads) {
+    return n_threads > 0
+        ? n_threads
+        : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+}
+
+// Calls fn(begin, end) for consecutive chunks of [0, n) on up to n_workers
+// threads. A single worker stays on the calling thread.
+template <typename Fn>
+void for_each_chunk(size_t n, size_t chunk, int n_workers, const Fn& fn) {
+    if (n_workers <= 1) {
+        for (size_t i = 0; i < n; i += chunk) fn(i, std::min(n, i + chunk));
+        return;
+    }
+    const int n_chunks = static_cast<int>((n + chunk - 1) / chunk);
+    std::atomic<size_t> cursor{0};
+    multipy_parallel_run(std::min(n_workers, std::max(1, n_chunks)), [&]() {
+        while (true) {
+            const size_t i = cursor.fetch_add(chunk, std::memory_order_relaxed);
+            if (i >= n) break;
+            fn(i, std::min(n, i + chunk));
+        }
+    });
+}
+
+// N-ply batch without the GIL: one_ply(begin, end) scores a whole chunk at
+// 1-ply, deeper(i, threads) one position. A single worker gives deeper()
+// every thread.
+template <typename OnePly, typename Deeper>
+void run_nply_batch(size_t n, int n_plies, int n_threads, size_t one_ply_chunk,
+                    const OnePly& one_ply, const Deeper& deeper) {
+    py::gil_scoped_release release;
+    const int threads = resolve_thread_count(n_threads);
+    const int workers = std::max(1, std::min(static_cast<int>(n), threads));
+    if (n_plies <= 1) {
+        for_each_chunk(n, one_ply_chunk, workers, one_ply);
+        return;
+    }
+    const int inner_threads = workers <= 1 ? threads : 1;
+    for_each_chunk(n, n_plies >= 3 ? 1 : 2, workers, [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) deeper(i, inner_threads);
+    });
+}
+
+std::vector<std::vector<DirectMoveEval>> run_checker_batch(
+    const DirectCubefulEngine& eng, const py::list& positions, int n_plies, int n_threads,
+    bool jacoby, bool beaver, int max_cube_value, int filter_max_moves,
+    float filter_threshold, bool with_outcomes) {
+    const auto reqs = parse_requests<CheckerRequest>(positions, jacoby, beaver, max_cube_value);
+    std::vector<std::vector<DirectMoveEval>> res(reqs.size());
+    run_nply_batch(reqs.size(), n_plies, n_threads, 16,
+        [&](size_t begin, size_t end) {
+            eng.eval_checker_1ply_chunk_v6(&reqs[begin], end - begin, with_outcomes, &res[begin]);
+        },
+        [&](size_t i, int threads) {
+            const auto& r = reqs[i];
+            res[i] = eng.analyze_checker_nply(r.b, r.d1, r.d2, r.ci, n_plies, filter_max_moves,
+                                              filter_threshold, with_outcomes, nullptr, threads);
+        });
+    return res;
+}
+
+// Runs fn(hooks) without the GIL and forwards progress to Python. An
+// exception from the callback cancels the engine and is rethrown here.
+template <typename Fn>
+void run_rollout_with_progress(const DirectCubefulEngine& eng, const py::object& progress,
+                               const Fn& fn) {
+    ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
+    DirectCubefulEngine::RolloutHooks hooks;
+    hooks.progress = bridge.callback();
+    {
+        py::gil_scoped_release release;
+        fn(hooks);
+    }
+    if (bridge.failed()) {
+        eng.reset_cancel();
+        bridge.rethrow_if_failed();
+    }
+    if (eng.is_cancelled()) throw RolloutCancelled();
+}
+
+// Rolls out n positions with fn(i, threads, hooks). Only a single position
+// reports progress; several share the threads between them.
+template <typename Fn>
+void run_rollout_batch(const DirectCubefulEngine& eng, const py::object& progress,
+                       size_t n, int n_threads, const Fn& fn) {
+    run_rollout_with_progress(eng, progress, [&](DirectCubefulEngine::RolloutHooks& hooks) {
+        const int threads = resolve_thread_count(n_threads);
+        if (n == 1) {
+            fn(size_t{0}, threads, hooks.progress ? &hooks : nullptr);
+            return;
+        }
+        const int workers = std::max(1, std::min(static_cast<int>(n), threads));
+        for_each_chunk(n, 1, workers, [&](size_t i, size_t) {
+            fn(i, std::max(1, threads / workers), nullptr);
+        });
+    });
 }
 
 py::dict recorded_paths_to_dict(const RolloutStrategy::RecordedPaths& rp) {
@@ -1117,118 +1200,21 @@ void bind_direct_cubeful(py::module_& m) {
                                      bool beaver,
                                      int max_cube_value,
                                      bool with_outcomes) {
-            struct Req { Board b; CubeInfo ci; };
-            const size_t n = py::len(positions);
-            std::vector<Req> reqs(n);
-            for (size_t i = 0; i < n; ++i) {
-                py::dict d = py::cast<py::dict>(positions[i]);
-                reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
-            }
-            std::vector<DirectCubeDecision> res(n);
-            {
-                py::gil_scoped_release release;
-                const int hw_t = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-                const int req_t = (n_threads <= 0) ? hw_t : n_threads;
-                const int nw = std::max(1, std::min(static_cast<int>(std::max<size_t>(1, n)), req_t));
-                const bool use_v6_chunk = (n_plies <= 1);
-                const size_t chunk_sz = use_v6_chunk ? 24 : ((n_plies >= 3) ? 1 : 2);
-                if (nw <= 1) {
-                    if (use_v6_chunk) {
-                        for (size_t i = 0; i < n; i += chunk_sz) {
-                            eng.eval_cube_1ply_chunk_v6(&reqs[i], std::min(chunk_sz, n - i), with_outcomes, &res[i]);
-                        }
-                    } else {
-                        for (size_t i = 0; i < n; ++i) {
-                            res[i] = eng.analyze_cube_nply(reqs[i].b, reqs[i].ci, n_plies, with_outcomes, req_t);
-                        }
-                    }
-                } else {
-                    const int n_chunks = static_cast<int>((n + chunk_sz - 1) / chunk_sz);
-                    std::atomic<size_t> cursor{0};
-                    multipy_parallel_run(std::min(nw, std::max(1, n_chunks)), [&]() {
-                        while (true) {
-                            const size_t i = cursor.fetch_add(chunk_sz, std::memory_order_relaxed);
-                            if (i >= n) break;
-                            const size_t end = std::min(n, i + chunk_sz);
-                            if (use_v6_chunk) {
-                                eng.eval_cube_1ply_chunk_v6(&reqs[i], end - i, with_outcomes, &res[i]);
-                            } else {
-                                for (size_t k = i; k < end; ++k) {
-                                    res[k] = eng.analyze_cube_nply(reqs[k].b, reqs[k].ci, n_plies, with_outcomes, 1);
-                                }
-                            }
-                        }
-                    });
-                }
-            }
+            const auto reqs = parse_requests<CubeRequest>(positions, jacoby, beaver, max_cube_value);
+            std::vector<DirectCubeDecision> res(reqs.size());
+            run_nply_batch(reqs.size(), n_plies, n_threads, 24,
+                [&](size_t begin, size_t end) {
+                    eng.eval_cube_1ply_chunk_v6(&reqs[begin], end - begin, with_outcomes, &res[begin]);
+                },
+                [&](size_t i, int threads) {
+                    res[i] = eng.analyze_cube_nply(reqs[i].b, reqs[i].ci, n_plies, with_outcomes, threads);
+                });
             return res;
         }, py::arg("positions"), py::arg("n_plies") = 1, py::arg("n_threads") = 0,
            py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("max_cube_value") = 0,
            py::arg("with_outcomes") = true)
-        .def("batch_checker_play", [](const DirectCubefulEngine& eng,
-                                      const py::list& positions,
-                                      int n_plies,
-                                      int n_threads,
-                                      bool jacoby,
-                                      bool beaver,
-                                      int max_cube_value,
-                                      int filter_max_moves,
-                                      float filter_threshold,
-                                      bool with_outcomes) {
-            struct Req { Board b; int d1; int d2; CubeInfo ci; };
-            const size_t n = py::len(positions);
-            std::vector<Req> reqs(n);
-            for (size_t i = 0; i < n; ++i) {
-                py::dict d = py::cast<py::dict>(positions[i]);
-                reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].d1 = py::cast<int>(d["die1"]);
-                reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
-            }
-            std::vector<std::vector<DirectMoveEval>> res(n);
-            {
-                py::gil_scoped_release release;
-                const int hw_t = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-                const int req_t = (n_threads <= 0) ? hw_t : n_threads;
-                const int nw = std::max(1, std::min(static_cast<int>(std::max<size_t>(1, n)), req_t));
-                const bool use_v6_chunk = (n_plies <= 1);
-                const size_t chunk_sz = use_v6_chunk ? 16 : ((n_plies >= 3) ? 1 : 2);
-                if (nw <= 1) {
-                    if (use_v6_chunk) {
-                        for (size_t i = 0; i < n; i += chunk_sz) {
-                            eng.eval_checker_1ply_chunk_v6(&reqs[i], std::min(chunk_sz, n - i), with_outcomes, &res[i]);
-                        }
-                    } else {
-                        for (size_t i = 0; i < n; ++i) {
-                            res[i] = eng.analyze_checker_nply(
-                                reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci,
-                                n_plies, filter_max_moves, filter_threshold, with_outcomes, nullptr, req_t);
-                        }
-                    }
-                } else {
-                    const int n_chunks = static_cast<int>((n + chunk_sz - 1) / chunk_sz);
-                    std::atomic<size_t> cursor{0};
-                    multipy_parallel_run(std::min(nw, std::max(1, n_chunks)), [&]() {
-                        while (true) {
-                            const size_t i = cursor.fetch_add(chunk_sz, std::memory_order_relaxed);
-                            if (i >= n) break;
-                            const size_t end = std::min(n, i + chunk_sz);
-                            if (use_v6_chunk) {
-                                eng.eval_checker_1ply_chunk_v6(&reqs[i], end - i, with_outcomes, &res[i]);
-                            } else {
-                                for (size_t k = i; k < end; ++k) {
-                                    res[k] = eng.analyze_checker_nply(
-                                        reqs[k].b, reqs[k].d1, reqs[k].d2, reqs[k].ci,
-                                        n_plies, filter_max_moves, filter_threshold, with_outcomes, nullptr, 1);
-                                }
-                            }
-                        }
-                    });
-                }
-            }
-            return res;
-        }, py::arg("positions"), py::arg("n_plies") = 1, py::arg("n_threads") = 0,
+        .def("batch_checker_play", &run_checker_batch,
+           py::arg("positions"), py::arg("n_plies") = 1, py::arg("n_threads") = 0,
            py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("max_cube_value") = 0,
            py::arg("filter_max_moves") = 5, py::arg("filter_threshold") = 0.08f,
            py::arg("with_outcomes") = true)
@@ -1242,57 +1228,10 @@ void bind_direct_cubeful(py::module_& m) {
                                              int filter_max_moves,
                                              float filter_threshold,
                                              bool with_outcomes) {
-            struct Req { Board b; int d1; int d2; CubeInfo ci; };
-            const size_t n = py::len(positions);
-            std::vector<Req> reqs(n);
-            for (size_t i = 0; i < n; ++i) {
-                py::dict d = py::cast<py::dict>(positions[i]);
-                reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].d1 = py::cast<int>(d["die1"]);
-                reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
-            }
-            std::vector<std::vector<DirectMoveEval>> res(n);
-            {
-                py::gil_scoped_release release;
-                const int hw_t = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-                const int req_t = (n_threads <= 0) ? hw_t : n_threads;
-                const int nw = std::max(1, std::min(static_cast<int>(std::max<size_t>(1, n)), req_t));
-                const bool use_v6_chunk = (n_plies <= 1);
-                const size_t chunk_sz = use_v6_chunk ? 16 : ((n_plies >= 3) ? 1 : 2);
-                if (nw <= 1) {
-                    if (use_v6_chunk) {
-                        for (size_t i = 0; i < n; i += chunk_sz) {
-                            eng.eval_checker_1ply_chunk_v6(&reqs[i], std::min(chunk_sz, n - i), with_outcomes, &res[i]);
-                        }
-                    } else {
-                        for (size_t i = 0; i < n; ++i) {
-                            res[i] = eng.analyze_checker_nply(
-                                reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci,
-                                n_plies, filter_max_moves, filter_threshold, with_outcomes, nullptr, req_t);
-                        }
-                    }
-                } else {
-                    const int n_chunks = static_cast<int>((n + chunk_sz - 1) / chunk_sz);
-                    std::atomic<size_t> cursor{0};
-                    multipy_parallel_run(std::min(nw, std::max(1, n_chunks)), [&]() {
-                        while (true) {
-                            const size_t i = cursor.fetch_add(chunk_sz, std::memory_order_relaxed);
-                            if (i >= n) break;
-                            const size_t end = std::min(n, i + chunk_sz);
-                            if (use_v6_chunk) {
-                                eng.eval_checker_1ply_chunk_v6(&reqs[i], end - i, with_outcomes, &res[i]);
-                            } else {
-                                for (size_t k = i; k < end; ++k) {
-                                    res[k] = eng.analyze_checker_nply(
-                                        reqs[k].b, reqs[k].d1, reqs[k].d2, reqs[k].ci,
-                                        n_plies, filter_max_moves, filter_threshold, with_outcomes, nullptr, 1);
-                                }
-                            }
-                        }
-                    });
-                }
-            }
+            const auto res = run_checker_batch(eng, positions, n_plies, n_threads, jacoby, beaver,
+                                               max_cube_value, filter_max_moves, filter_threshold,
+                                               with_outcomes);
+            const size_t n = res.size();
 
             size_t tot_m = 0;
             for (size_t i = 0; i < n; ++i) tot_m += res[i].size();
@@ -1368,20 +1307,11 @@ void bind_direct_cubeful(py::module_& m) {
             const Board board = list_to_board(checkers);
             const CubeInfo ci = make_direct_ci(cv, parse_owner(owner), a1, a2, crawford, jacoby, beaver, cap,
                                                gammonless);
-            ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
-            DirectCubefulEngine::RolloutHooks hooks;
-            hooks.progress = bridge.callback();
             RolloutStrategy::RecordedPaths paths;
-            {
-                py::gil_scoped_release release;
+            run_rollout_with_progress(eng, progress, [&](DirectCubefulEngine::RolloutHooks& hooks) {
                 paths = eng.record_paths(board, ci, basis, trials, seed, threads, checker, late,
                                          threshold, cube, cube_late, leaf, hooks);
-            }
-            if (bridge.failed()) {
-                eng.reset_cancel();
-                bridge.rethrow_if_failed();
-            }
-            if (eng.is_cancelled()) throw RolloutCancelled();
+            });
             return recorded_paths_to_dict(paths);
         }, py::arg("board"), py::arg("cube_value"), py::arg("cube_owner"), py::arg("away1"),
            py::arg("away2"), py::arg("is_crawford"), py::arg("jacoby"), py::arg("beaver"),
@@ -1408,58 +1338,15 @@ void bind_direct_cubeful(py::module_& m) {
                                       const py::object& progress,
                                       double target_se,
                                       int max_batches) {
-            struct Req { Board b; CubeInfo ci; };
-            const size_t n = py::len(positions);
-            std::vector<Req> reqs(n);
-            for (size_t i = 0; i < n; ++i) {
-                py::dict d = py::cast<py::dict>(positions[i]);
-                reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
-            }
-            std::vector<DirectCubeDecision> res(n);
-            ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
-            DirectCubefulEngine::RolloutHooks hooks;
-            hooks.progress = bridge.callback();
-            {
-                py::gil_scoped_release release;
-                const int tot_t = n_threads > 0 ? n_threads
-                    : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-                if (n == 1) {
-                    res[0] = eng.analyze_cube_rollout(
-                        reqs[0].b, reqs[0].ci, level_code, n_trials_override, seed, tot_t,
+            const auto reqs = parse_requests<CubeRequest>(positions, jacoby, beaver, max_cube_value);
+            std::vector<DirectCubeDecision> res(reqs.size());
+            run_rollout_batch(eng, progress, reqs.size(), n_threads,
+                [&](size_t i, int threads, DirectCubefulEngine::RolloutHooks* hooks) {
+                    res[i] = eng.analyze_cube_rollout(
+                        reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, threads,
                         truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                        cube_ply, cube_late_ply, hooks.progress ? &hooks : nullptr,
-                        target_se, max_batches);
-                } else if (n > 1) {
-                    const int nw = std::max(1, std::min(static_cast<int>(n), tot_t));
-                    const int inner_t = std::max(1, tot_t / nw);
-                    std::atomic<size_t> cursor{0};
-                    if (nw <= 1) {
-                        for (size_t i = 0; i < n; ++i) {
-                            res[i] = eng.analyze_cube_rollout(
-                                reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, inner_t,
-                                truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                cube_ply, cube_late_ply, nullptr, target_se, max_batches);
-                        }
-                    } else {
-                        multipy_parallel_run(nw, [&]() {
-                            while (true) {
-                                const size_t i = cursor.fetch_add(1, std::memory_order_relaxed);
-                                if (i >= n) break;
-                                res[i] = eng.analyze_cube_rollout(
-                                    reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, inner_t,
-                                    truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                    cube_ply, cube_late_ply, nullptr, target_se, max_batches);
-                            }
-                        });
-                    }
-                }
-            }
-            if (bridge.failed()) {
-                eng.reset_cancel();
-                bridge.rethrow_if_failed();
-            }
-            if (eng.is_cancelled()) throw RolloutCancelled();
+                        cube_ply, cube_late_ply, hooks, target_se, max_batches);
+                });
             return res;
         }, py::arg("positions"), py::arg("level_code") = 1, py::arg("n_trials_override") = 0,
            py::arg("n_threads") = 0, py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("seed") = 42,
@@ -1490,72 +1377,23 @@ void bind_direct_cubeful(py::module_& m) {
                                          const py::object& progress,
                                          double target_se,
                                          int max_batches) {
-            struct Req { Board b; int d1; int d2; CubeInfo ci; };
-            const size_t n = py::len(positions);
-            std::vector<Req> reqs(n);
-            for (size_t i = 0; i < n; ++i) {
-                py::dict d = py::cast<py::dict>(positions[i]);
-                reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].d1 = py::cast<int>(d["die1"]);
-                reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
-            }
+            const auto reqs = parse_requests<CheckerRequest>(positions, jacoby, beaver, max_cube_value);
             std::vector<Board> fb_vec;
             if (!force_boards_obj.is_none()) {
                 for (auto item : py::cast<py::sequence>(force_boards_obj)) {
                     fb_vec.push_back(list_to_board(py::cast<std::vector<int>>(item)));
                 }
             }
-            std::vector<std::vector<DirectMoveEval>> res(n);
-            ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
-            DirectCubefulEngine::RolloutHooks hooks;
-            hooks.progress = bridge.callback();
-            {
-                py::gil_scoped_release release;
-                const int tot_t = n_threads > 0 ? n_threads
-                    : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-                if (n == 1) {
-                    res[0] = eng.evaluate_checker_rollout(
-                        reqs[0].b, reqs[0].d1, reqs[0].d2, reqs[0].ci, level_code, n_trials_override, seed,
-                        filter_max_moves, filter_threshold, tot_t,
+            std::vector<std::vector<DirectMoveEval>> res(reqs.size());
+            run_rollout_batch(eng, progress, reqs.size(), n_threads,
+                [&](size_t i, int threads, DirectCubefulEngine::RolloutHooks* hooks) {
+                    res[i] = eng.evaluate_checker_rollout(
+                        reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci, level_code, n_trials_override, seed,
+                        filter_max_moves, filter_threshold, threads,
                         truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
                         cube_ply, cube_late_ply,
-                        fb_vec.empty() ? nullptr : &fb_vec,
-                        hooks.progress ? &hooks : nullptr, target_se, max_batches);
-                } else if (n > 1) {
-                    const int nw = std::max(1, std::min(static_cast<int>(n), tot_t));
-                    const int inner_t = std::max(1, tot_t / nw);
-                    std::atomic<size_t> cursor{0};
-                    if (nw <= 1) {
-                        for (size_t i = 0; i < n; ++i) {
-                            res[i] = eng.evaluate_checker_rollout(
-                                reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci, level_code, n_trials_override, seed,
-                                filter_max_moves, filter_threshold, inner_t,
-                                truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                cube_ply, cube_late_ply,
-                                fb_vec.empty() ? nullptr : &fb_vec, nullptr, target_se, max_batches);
-                        }
-                    } else {
-                        multipy_parallel_run(nw, [&]() {
-                            while (true) {
-                                const size_t i = cursor.fetch_add(1, std::memory_order_relaxed);
-                                if (i >= n) break;
-                                res[i] = eng.evaluate_checker_rollout(
-                                    reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci, level_code, n_trials_override, seed,
-                                    filter_max_moves, filter_threshold, inner_t,
-                                    truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
-                                    cube_ply, cube_late_ply,
-                                    fb_vec.empty() ? nullptr : &fb_vec, nullptr, target_se, max_batches);
-                            }
-                        });
-                    }
-                }
-            }
-            if (bridge.failed()) {
-                eng.reset_cancel();
-                bridge.rethrow_if_failed();
-            }
-            if (eng.is_cancelled()) throw RolloutCancelled();
+                        fb_vec.empty() ? nullptr : &fb_vec, hooks, target_se, max_batches);
+                });
             return res;
         }, py::arg("positions"), py::arg("level_code") = 1, py::arg("n_trials_override") = 0,
            py::arg("n_threads") = 0, py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("seed") = 42,

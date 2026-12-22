@@ -260,7 +260,7 @@ double score_equity_benchmark(
     double total_err = 0.0;
     for (const auto& e : bench) {
         auto probs = strat.evaluate_probs(e.board, false);
-        double eq = NeuralNetwork::compute_equity(probs);
+        double eq = compute_equity(probs);
         total_err += std::abs(eq - static_cast<double>(e.target_equity));
     }
     return (total_err / bench.size()) * 1000.0;
