@@ -35,6 +35,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   evaluated as another cube, or raised `KeyError` in rollouts. They now raise `ValueError` everywhere. Names in any
   case, `CubeOwner` values and the codes 0-2 work on every path; `DirectCubefulEngine.cube_action` and `checker_play`
   no longer read `"Opponent"` as centered. `BgBotAnalyzer` already checked owners and is unchanged.
+- **Stage 13 results behave like plain dataclasses:** `pickle`, `copy.deepcopy`, `dataclasses.replace`, `==` and `repr`
+  now work on every cube, checker and outcome result, so results can cross a `ProcessPoolExecutor`. Equal results from
+  two analyzers, or from the scalar and batch APIs, compare equal.
 
 ### Upgrade notes
 

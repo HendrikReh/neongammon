@@ -57,10 +57,10 @@ from ._primitives import (
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .direct_cubeful import (
     IntuitiveCubefulAnalytics,
-    _ArrayLazyIntuitiveCubefulAnalytics,
     _eval_ply_to_label,
     _flip_owner_str,
     _gammonless_mode,
+    _lazy_probs78,
     resolve_direct_weights,
 )
 from .facade import BgBotAnalyzer, _optimal_action
@@ -1120,7 +1120,7 @@ def batch_checker_play(
                         probs=p_obj,
                         equity_diff=diff_list[k],
                         eval_level=lbl,
-                        outcomes=_ArrayLazyIntuitiveCubefulAnalytics(p78_arr, k, sc_list[k], so_list[k]),
+                        outcomes=_lazy_probs78(p78_arr, k, sc_list[k], so_list[k]),
                     )
                 )
         else:
@@ -1132,7 +1132,7 @@ def batch_checker_play(
                     probs=None,
                     equity_diff=diff_list[k],
                     eval_level=(ply_tbl[ply_list[k]] if 0 <= ply_list[k] < 5 else _eval_ply_to_label(ply_list[k])),
-                    outcomes=_ArrayLazyIntuitiveCubefulAnalytics(p78_arr, k, sc_list[k], so_list[k]),
+                    outcomes=_lazy_probs78(p78_arr, k, sc_list[k], so_list[k]),
                 )
                 for k in range(len(eq_list))
             ]
