@@ -148,6 +148,16 @@ def _direct_progress(progress_callback):
     return lambda completed, total: progress_callback(completed, total, [])
 
 
+def _notify_direct_budget(da: DirectCubefulAnalyzer, operation: str) -> None:
+    """Report the threads of a Stage 13 call: ``operation`` at N-ply, or a rollout."""
+    if da._mode != "ply":
+        _notify_thread_budget("rollout_evaluate", da._threads, cubeful=True)
+    elif da._code == 1:
+        _notify_thread_budget(operation + "_1ply", 1, plies=1, cubeful=True)
+    else:
+        _notify_thread_budget(operation + "_nply", da._threads, plies=da._code, cubeful=True)
+
+
 def _direct_rollout_plies(
     eval_level, decision_ply, late_ply, truncation_ply,
     checker, checker_late, cube, cube_late,
@@ -885,14 +895,7 @@ class BgBotAnalyzer:
             raise ValueError("gammonless requires unlimited play")
         if self._direct_analyzer is not None:
             da = self._direct_analyzer
-            if da._mode == "ply":
-                _notify_thread_budget(
-                    "checker_play_1ply" if da._code == 1 else "checker_play_nply",
-                    1 if da._code == 1 else da._threads,
-                    plies=da._code, cubeful=True,
-                )
-            else:
-                _notify_thread_budget("rollout_evaluate", da._threads, cubeful=True)
+            _notify_direct_budget(da, "checker_play")
             if da._mode == "ply" and not include_game_plans and not gammonless:
                 return da._engine.bgbot_checker_play_fast(
                     board, die1, die2, cube_value, cube_owner, away1, away2, is_crawford,
@@ -1098,6 +1101,8 @@ class BgBotAnalyzer:
         if gammonless and (away1 > 0 or away2 > 0):
             raise ValueError("gammonless requires unlimited play")
         if self._direct_analyzer is not None:
+            # Evaluated as the opponent's cube decision.
+            _notify_direct_budget(self._direct_analyzer, "cube_decision")
             try:
                 dpm = self._direct_analyzer.post_move_analytics(
                     board,
@@ -1264,14 +1269,7 @@ class BgBotAnalyzer:
             raise ValueError("gammonless requires unlimited play")
         if self._direct_analyzer is not None:
             da = self._direct_analyzer
-            if da._mode == "ply":
-                _notify_thread_budget(
-                    "cube_decision_1ply" if da._code == 1 else "cube_decision_nply",
-                    1 if da._code == 1 else da._threads,
-                    plies=da._code, cubeful=True,
-                )
-            else:
-                _notify_thread_budget("rollout_evaluate", da._threads, cubeful=True)
+            _notify_direct_budget(da, "cube_decision")
             if da._mode == "ply" and not incl_2ply_details and not gammonless:
                 return da._engine.bgbot_cube_action_fast(
                     board, cube_value, cube_owner, away1, away2, is_crawford,
@@ -1463,6 +1461,7 @@ class BgBotAnalyzer:
         basis = int(cube_value if basis_cube_value is None else basis_cube_value)
         mode = _gammonless_mode(gammonless)
         eff_jac = False if mode else jacoby
+        _notify_direct_budget(direct, "record_paths")
         try:
             return direct.engine.record_paths(
                 board, int(cube_value), resolve_owner(cube_owner),
