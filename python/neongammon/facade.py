@@ -366,7 +366,7 @@ class _UnsetType:
 
 
 _UNSET: Any = _UnsetType()
-#: Half-moves after which a Stage 13 rollout trial ends (``trunc_depth`` in direct_cubeful.h).
+#: Half-moves after which a Stage 13 rollout trial ends (``trunc_depth`` in direct_cubeful_rollout.cpp).
 _DIRECT_MAX_TRIAL_STEPS = 200
 
 

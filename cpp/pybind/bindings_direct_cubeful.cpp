@@ -195,8 +195,8 @@ CubeInfo parse_dict_ci(const py::dict& d,
     return make_direct_ci(cv, ow, a1, a2, cr, jac, bev, cap, gmode);
 }
 
-struct CubeRequest { Board b; CubeInfo ci; };
-struct CheckerRequest { Board b; int d1; int d2; CubeInfo ci; };
+using CubeRequest = DirectCubefulEngine::CubeRequest;
+using CheckerRequest = DirectCubefulEngine::CheckerRequest;
 
 // Reads a list of position dicts. Cube settings missing from a dict take the
 // given defaults.

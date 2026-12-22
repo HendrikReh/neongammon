@@ -60,6 +60,18 @@ add_library(bgbot_lib STATIC
     ${BGBOT_CPU_ROOT}/src/match_equity.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
     ${BGBOT_CPU_ROOT}/src/bearoff_strategy.cpp
+    ${BGBOT_CPU_ROOT}/src/dcfn_v6_load.cpp
+    ${BGBOT_CPU_ROOT}/src/dcfn_v6_routing.cpp
+    ${BGBOT_CPU_ROOT}/src/dcfn_v6_stem.cpp
+    ${BGBOT_CPU_ROOT}/src/dcfn_v6_forward.cpp
+    ${BGBOT_CPU_ROOT}/src/dcfn_v6_readout.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_rules.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_1ply.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_2ply.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_nply.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_rolls.cpp
+    ${BGBOT_CPU_ROOT}/src/direct_cubeful_rollout.cpp
 )
 target_include_directories(bgbot_lib PUBLIC ${BGBOT_CPU_ROOT}/include)
 target_compile_options(bgbot_lib PRIVATE ${BGBOT_OPT_FLAGS})
@@ -87,6 +99,18 @@ else()
         ${BGBOT_CPU_ROOT}/src/cube_eval.cpp
         ${BGBOT_CPU_ROOT}/src/match_equity.cpp
         ${BGBOT_CPU_ROOT}/src/bearoff_db.cpp
+        ${BGBOT_CPU_ROOT}/src/dcfn_v6_load.cpp
+        ${BGBOT_CPU_ROOT}/src/dcfn_v6_routing.cpp
+        ${BGBOT_CPU_ROOT}/src/dcfn_v6_stem.cpp
+        ${BGBOT_CPU_ROOT}/src/dcfn_v6_forward.cpp
+        ${BGBOT_CPU_ROOT}/src/dcfn_v6_readout.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_rules.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_1ply.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_2ply.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_nply.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_rolls.cpp
+        ${BGBOT_CPU_ROOT}/src/direct_cubeful_rollout.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-rtti"
     )
 endif()
