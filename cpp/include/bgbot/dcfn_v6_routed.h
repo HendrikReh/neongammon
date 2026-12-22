@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <vector>
 
 #if defined(BGBOT_DCFN_AVX2) && defined(__GNUC__) && !defined(__clang__) && !defined(__AVXVNNI__)
@@ -1626,6 +1627,20 @@ struct SharedStemFp16 {
     }
 };
 
+// Fixed-size array whose copies share one block of elements.
+template <class T>
+class SharedArray {
+public:
+    void resize(size_t n) { data_.reset(new T[n]()); }
+    void clear() { data_.reset(); }
+    T& operator[](size_t i) { return data_[i]; }
+    const T& operator[](size_t i) const { return data_[i]; }
+
+private:
+    std::shared_ptr<T[]> data_;
+};
+
+// A copy shares the weights and must not be written to once loaded.
 struct UnifiedDcfnV6 {
     DcfnV6Header hdr{};
     bool has_outcomes78 = true;
@@ -1650,10 +1665,10 @@ struct UnifiedDcfnV6 {
     int Rh = 48;
     int head_out = 144;
 
-    std::vector<SharedStemFp16> cont_stems;
-    std::vector<SharedStemFp16> race_stems;
-    std::vector<SharedStemFp16> deep_cube_stems;
-    std::vector<SpecialistV6> specs;
+    SharedArray<SharedStemFp16> cont_stems;
+    SharedArray<SharedStemFp16> race_stems;
+    SharedArray<SharedStemFp16> deep_cube_stems;
+    SharedArray<SpecialistV6> specs;
 
     inline int cont_stem_for_spec(int spec_id) const {
         if (n_cont_stems <= 1) return 0;

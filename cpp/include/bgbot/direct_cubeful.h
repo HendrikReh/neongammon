@@ -28,15 +28,20 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace bgbot {
@@ -988,12 +993,64 @@ struct SharedCacheSlot {
     float vals[16]{};
 };
 
+inline constexpr uint32_t DCFN_MAGIC = 0x4E464344u;
+
+inline std::shared_ptr<const dcfn_v6::UnifiedDcfnV6> read_weights(const std::string& dcfn_path) {
+    std::ifstream f(dcfn_path, std::ios::binary);
+    if (!f) throw std::runtime_error("Cannot open DCFN file: " + dcfn_path);
+
+    uint32_t peek_hdr[2]{};
+    f.read(reinterpret_cast<char*>(peek_hdr), sizeof(peek_hdr));
+    if (!f || peek_hdr[0] != DCFN_MAGIC) {
+        throw std::runtime_error("Invalid DCFN magic in " + dcfn_path);
+    }
+    if (peek_hdr[1] != 6) {
+        throw std::runtime_error("Unsupported DCFN version (expected v6 / Stage 13) in " + dcfn_path);
+    }
+    f.seekg(0, std::ios::beg);
+
+    DcfnV6Header h6{};
+    f.read(reinterpret_cast<char*>(&h6), sizeof(DcfnV6Header));
+    if (!f) throw std::runtime_error("Truncated DCFN v6 header in " + dcfn_path);
+    auto weights = std::make_shared<dcfn_v6::UnifiedDcfnV6>();
+    weights->load_from_stream(f, h6);
+    return weights;
+}
+
+// The weights in dcfn_path, read once while any engine uses them. A file that
+// was replaced or rewritten since is read again.
+inline std::shared_ptr<const dcfn_v6::UnifiedDcfnV6> shared_weights(const std::string& dcfn_path) {
+    namespace fs = std::filesystem;
+    using Key = std::tuple<std::string, std::uintmax_t, fs::file_time_type>;
+    static std::mutex mutex;
+    static std::map<Key, std::weak_ptr<const dcfn_v6::UnifiedDcfnV6>> loaded;
+
+    std::error_code ec;
+    const fs::path path = fs::canonical(dcfn_path, ec);
+    if (ec) throw std::runtime_error("Cannot open DCFN file: " + dcfn_path);
+    const auto size = fs::file_size(path, ec);
+    if (ec) throw std::runtime_error("Cannot open DCFN file: " + dcfn_path);
+    const auto mtime = fs::last_write_time(path, ec);
+    if (ec) throw std::runtime_error("Cannot open DCFN file: " + dcfn_path);
+
+    // Held while reading, so engines created at the same time read the file once.
+    std::lock_guard<std::mutex> guard(mutex);
+    for (auto it = loaded.begin(); it != loaded.end();) {
+        it = it->second.expired() ? loaded.erase(it) : std::next(it);
+    }
+    auto& entry = loaded[Key{path.string(), size, mtime}];
+    auto weights = entry.lock();
+    if (!weights) {
+        weights = read_weights(dcfn_path);
+        entry = weights;
+    }
+    return weights;
+}
+
 } // namespace dcfn_detail
 
 class DirectCubefulEngine {
 public:
-    static constexpr uint32_t DCFN_MAGIC = 0x4E464344u;
-
     DirectCubefulEngine() = default;
     explicit DirectCubefulEngine(const std::string& dcfn_path) {
         load("", "", dcfn_path);
@@ -1058,24 +1115,8 @@ public:
               const std::string& dcfn_path)
     {
         init_escape_tables();
-
-        std::ifstream f(dcfn_path, std::ios::binary);
-        if (!f) throw std::runtime_error("Cannot open DCFN file: " + dcfn_path);
-
-        uint32_t peek_hdr[2]{};
-        f.read(reinterpret_cast<char*>(peek_hdr), sizeof(peek_hdr));
-        if (!f || peek_hdr[0] != DCFN_MAGIC) {
-            throw std::runtime_error("Invalid DCFN magic in " + dcfn_path);
-        }
-        if (peek_hdr[1] != 6) {
-            throw std::runtime_error("Unsupported DCFN version (expected v6 / Stage 13) in " + dcfn_path);
-        }
-        f.seekg(0, std::ios::beg);
-
-        DcfnV6Header h6{};
-        f.read(reinterpret_cast<char*>(&h6), sizeof(DcfnV6Header));
-        if (!f) throw std::runtime_error("Truncated DCFN v6 header in " + dcfn_path);
-        v6_.load_from_stream(f, h6);
+        weights_ = dcfn_detail::shared_weights(dcfn_path);
+        v6_ = *weights_;
         canonical_1ply_ = true;
         engine_id_ = next_id_.fetch_add(1, std::memory_order_relaxed);
         clear_search_cache();
@@ -1518,7 +1559,8 @@ private:
     int bif_policy_ = 1;
     float bif_margin_ = 0.005f;
 
-    dcfn_v6::UnifiedDcfnV6 v6_{};
+    std::shared_ptr<const dcfn_v6::UnifiedDcfnV6> weights_;  // Keeps the shared_weights() entry alive.
+    dcfn_v6::UnifiedDcfnV6 v6_{};                            // Shares the arrays of *weights_.
     mutable std::vector<dcfn_detail::SharedCacheSlot> shared_tt_;
     mutable std::once_flag tt_once_;
     void ensure_search_cache() const {

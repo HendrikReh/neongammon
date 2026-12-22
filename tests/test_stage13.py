@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import pickle
 import platform
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +42,7 @@ from neongammon import (
     simulate_game,
     simulate_match,
 )
+from neongammon.direct_cubeful import resolve_direct_weights
 
 CONTACT = [0, -1, 0, 0, 3, -2, 3, 3, 2, 0, 2, 0, 0, 0, 0, 0, 2, -1, -1, -2, -2, -3, -2, 0, -1, 0]
 RACE = [0, 6, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -2, 0, -2, 0, 0, 0, -1, -5, -5, 0, 0, 0, 0, 0]
@@ -876,3 +878,66 @@ def test_stage13_results_cross_a_process_pool():
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(1, mp_context=context) as pool:
         assert pool.submit(_cube_in_worker, "1ply").result() == _cube_in_worker("1ply")
+
+
+@pytest.fixture
+def weights_copy(tmp_path):
+    source = resolve_direct_weights()[2]
+    return shutil.copyfile(source, tmp_path / "copy.dcfn")
+
+
+def _overwrite(path, data: bytes) -> None:
+    """Change the contents but keep the size and modification time."""
+    before = os.stat(path)
+    assert len(data) == before.st_size
+    path.write_bytes(data)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def test_stage13_engines_share_loaded_weights(weights_copy):
+    path = str(weights_copy)
+    first = bgbot_cpp.DirectCubefulEngine(path)
+    expected = first.cube_action(CONTACT).equity_nd
+    _overwrite(weights_copy, bytes(weights_copy.stat().st_size))
+    # The file is unreadable now, so this engine can only work from the shared weights.
+    second = bgbot_cpp.DirectCubefulEngine(path)
+    del first
+    assert second.cube_action(CONTACT).equity_nd == expected
+    third = bgbot_cpp.DirectCubefulEngine(path)
+    del second, third
+    with pytest.raises(RuntimeError, match="Invalid DCFN magic"):
+        bgbot_cpp.DirectCubefulEngine(path)
+
+
+def test_stage13_replaced_weights_file_is_read_again(weights_copy):
+    path = str(weights_copy)
+    engine = bgbot_cpp.DirectCubefulEngine(path)
+    expected = engine.cube_action(CONTACT).equity_nd
+    weights_copy.write_bytes(b"not a model")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="Invalid DCFN magic"):
+            bgbot_cpp.DirectCubefulEngine(path)
+    with pytest.raises(RuntimeError, match="Invalid DCFN magic"):
+        engine.load("", "", path)
+    assert engine.cube_action(CONTACT).equity_nd == expected
+    weights_copy.unlink()
+    with pytest.raises(RuntimeError, match="Cannot open DCFN file"):
+        bgbot_cpp.DirectCubefulEngine(path)
+
+
+def test_stage13_analyzers_sharing_weights_keep_their_own_state():
+    kw = dict(eval_level="rollout", n_trials=36, truncation_depth=2)
+    a, b = DirectCubefulAnalyzer(**kw), DirectCubefulAnalyzer(**kw)
+    expected = b.cube_action(CONTACT)
+    a.engine.set_bifurcation_policy(0)
+    assert b.engine.bifurcation_policy() == 1
+    a.cancel()
+    with pytest.raises(bgbot_cpp.RolloutCancelled):
+        a.cube_action(CONTACT)
+    assert b.cube_action(CONTACT) == expected
+
+
+def test_stage13_engines_created_from_many_threads(weights_copy):
+    with ThreadPoolExecutor(8) as pool:
+        engines = list(pool.map(lambda _: bgbot_cpp.DirectCubefulEngine(str(weights_copy)), range(16)))
+        assert len(set(pool.map(lambda e: e.cube_action(CONTACT).equity_nd, engines))) == 1
