@@ -22,17 +22,13 @@ from ._native import load_native
 from .board import STARTING_BOARD, flip_board
 from .facade import BgBotAnalyzer
 from .gnubg import GNUBG_PLIES_BY_LEVEL, GnuBgPolicy, gnubg_version, resolve_gnubg_cli
+from .runtime import _EVAL_LEVELS, _LEVEL_ALIASES
 from .simulation import GameConfig, SimulationLimitExceeded, simulate_game
 from .weights import MODELS, PRODUCTION_MODEL, WeightConfig, is_direct_cubeful_model
 
 bgbot_cpp = load_native()
 
 
-_LEVEL_ALIASES = {
-    "1p": "1ply", "2p": "2ply", "3p": "3ply", "4p": "4ply",
-    "1t": "truncated1", "2t": "truncated2", "3t": "truncated3",
-    "r": "rollout",
-}
 _BOT_NAMES = ("sage", "gnubg", "puretd")
 _ROLLS = {(lo, hi) for hi in range(1, 7) for lo in range(1, hi + 1)}
 _OPENING_ROLLS = sorted((lo, hi) for lo, hi in _ROLLS if lo != hi)
@@ -387,7 +383,7 @@ def run_head_to_head(
     for bot, level, model in ((bot_a, player_a, model_a), (bot_b, player_b, model_b)):
         if bot not in _BOT_NAMES:
             raise ValueError(f"Unknown bot {bot!r}. Choose Sage, GNUbg or PureTD.")
-        if level not in _LEVEL_ALIASES.values():
+        if level not in _EVAL_LEVELS:
             raise ValueError("Choose an evaluation level from 1P–4P, 1T–3T, or R")
         if model is not None:
             if bot != "sage":
@@ -490,7 +486,7 @@ def run_head_to_head(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    levels = tuple(_LEVEL_ALIASES.values())
+    levels = _EVAL_LEVELS
     parser.add_argument("--a", dest="player_a", type=_level_name, choices=levels, default="1ply",
                         help="evaluation level for A, whose perspective is reported")
     parser.add_argument("--b", dest="player_b", type=_level_name, choices=levels, default="2ply",
