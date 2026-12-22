@@ -64,7 +64,7 @@ from .direct_cubeful import (
     resolve_direct_weights,
 )
 from .facade import BgBotAnalyzer, _optimal_action
-from .runtime import _notify_thread_budget
+from .runtime import _FIXED_DEPTH_LEVELS, _notify_thread_budget
 from .strategies import (
     _extension_constant, contact_cube_life, contact_cube_slope,
     _normalize_cube_context, _resolved_thread_budget, _validate_cube_limit,
@@ -75,7 +75,6 @@ bgbot_cpp = load_native()
 from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, MoveAnalysis, PostMoveAnalysis, Probabilities
 from .weights import WeightConfig, bearoff_db_path, default_weights
 
-_LEVELS = ("1ply", "2ply", "3ply", "4ply")
 _PLY_LABEL_TABLE: tuple[str, ...] = ("Rollout", "1-ply", "2-ply", "3-ply", "4-ply")
 
 _DIRECT_ENGINE_CACHE: dict[tuple[str, ...], Any] = {}
@@ -159,7 +158,7 @@ def _group_by_rule_key(
 
 def _check_level(eval_level: str) -> int:
     """The depth of a batch evaluation level; raises ValueError for any other."""
-    if eval_level not in _LEVELS:
+    if eval_level not in _FIXED_DEPTH_LEVELS:
         raise ValueError(
             f"Unsupported eval_level for batch: {eval_level!r}. "
             f"Use '1ply', '2ply', '3ply', or '4ply'."

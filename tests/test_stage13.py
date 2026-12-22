@@ -1075,3 +1075,50 @@ def test_stage13_fast_paths_survive_failed_allocations(tmp_path):
     assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
     cube, checker, raw_cube, raw_checker = map(int, run.stdout.split())
     assert min(cube, raw_cube) >= 1 and min(checker, raw_checker) >= 50
+
+
+_LEVEL_SPELLINGS = [
+    (name, level)
+    for level, names in {
+        "1ply": ("1p", "1P", "1PLY", " 1ply "), "2ply": ("2p", "2P"), "3ply": ("3p",), "4ply": ("4p",),
+        "truncated1": ("1t", "1T", "Truncated1"), "truncated2": ("2t",), "truncated3": ("3t",),
+        "rollout": ("r", "R", "ROLLOUT"),
+    }.items()
+    for name in (level, *names)
+]
+
+
+@pytest.mark.parametrize("model", ["stage13", "stage11r"])
+@pytest.mark.parametrize(("name", "level"), _LEVEL_SPELLINGS)
+def test_level_aliases_act_like_the_full_name(model, name, level):
+    weights = WeightConfig.from_model(model)
+
+    def outcome(spelling, **options):
+        try:
+            return BgBotAnalyzer(weights, spelling, **options)._eval_level
+        except ValueError as error:
+            return str(error)
+
+    assert BgBotAnalyzer(weights, name)._eval_level == level
+    for options in ({"n_trials": 36}, {"target_se": 0.01}, {"filter_max_moves": 3}, {"prefilter_threshold": 0.1}):
+        assert outcome(name, **options) == outcome(level, **options), options
+    if level != "rollout":
+        assert "does not accept" in outcome(name, n_trials=36)
+
+
+def test_level_aliases_share_the_cached_engine_and_give_equal_results():
+    for name, level in (("2p", "2ply"), ("3P", "3ply")):
+        a, b = (BgBotAnalyzer(eval_level=n, parallel_threads=1) for n in (name, level))
+        assert a._direct_analyzer.engine is b._direct_analyzer.engine
+        assert a.cube_action(CONTACT) == b.cube_action(CONTACT)
+    kw = dict(n_trials=36, truncation_depth=2, decision_ply=1, truncation_ply=2, parallel_threads=1)
+    for cls in (BgBotAnalyzer, DirectCubefulAnalyzer):
+        assert cls(eval_level="R", **kw).cube_action(CONTACT) == cls(eval_level="rollout", **kw).cube_action(CONTACT)
+
+
+@pytest.mark.parametrize("level", ["", "5ply", "2-ply", "truncated4", "t", None, 2])
+def test_unknown_levels_raise_value_error(level):
+    for make in (BgBotAnalyzer, DirectCubefulAnalyzer, lambda eval_level: BgBotAnalyzer(
+            WeightConfig.from_model("stage11r"), eval_level)):
+        with pytest.raises(ValueError, match="Unsupported eval_level"):
+            make(eval_level=level)

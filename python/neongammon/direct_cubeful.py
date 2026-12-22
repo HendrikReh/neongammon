@@ -29,6 +29,7 @@ from typing import Any
 
 from ._native import load_native
 from ._primitives import resolve_owner
+from .runtime import _canonical_eval_level
 from .strategies import _default_parallel_threads, _validate_thread_count
 from .types import Probabilities
 from .weights import WeightConfig
@@ -44,22 +45,15 @@ _ROLLS_21: tuple[tuple[int, int, int], ...] = (
     (4, 6, 2), (5, 6, 2), (6, 6, 1),
 )
 
-LEVEL_ALIASES: dict[str, tuple[str, int, str]] = {
-    "1p": ("ply", 1, "1-ply"),
+#: Mode, native level code and label of each evaluation level.
+_LEVEL_MODES: dict[str, tuple[str, int, str]] = {
     "1ply": ("ply", 1, "1-ply"),
-    "2p": ("ply", 2, "2-ply"),
     "2ply": ("ply", 2, "2-ply"),
-    "3p": ("ply", 3, "3-ply"),
     "3ply": ("ply", 3, "3-ply"),
-    "4p": ("ply", 4, "4-ply"),
     "4ply": ("ply", 4, "4-ply"),
-    "1t": ("rollout", 1, "Rollout"),
     "truncated1": ("rollout", 1, "Rollout"),
-    "2t": ("rollout", 2, "Rollout"),
     "truncated2": ("rollout", 2, "Rollout"),
-    "3t": ("rollout", 3, "Rollout"),
     "truncated3": ("rollout", 3, "Rollout"),
-    "r": ("rollout", 0, "Rollout"),
     "rollout": ("rollout", 0, "Rollout"),
 }
 
@@ -556,14 +550,9 @@ class DirectCubefulAnalyzer:
         reported no-double and double/take standard errors are both at most
         ``target_se``, or ``max_batches`` batches have run. Checker play applies this
         to every candidate it rolls out. 0 runs one batch."""
-        key = eval_level.strip().lower()
-        if key not in LEVEL_ALIASES:
-            raise ValueError(
-                f"Unsupported eval_level={eval_level!r}; expected one of "
-                f"1ply..4ply (1P..4P), truncated1..3 (1T..3T), or rollout"
-            )
+        level = _canonical_eval_level(eval_level)
         parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
-        self._mode, self._code, self._level_label = LEVEL_ALIASES[key]
+        self._mode, self._code, self._level_label = _LEVEL_MODES[level]
         self._filter_max_moves = int(filter_max_moves)
         self._filter_threshold = float(filter_threshold)
         self._threads = int(parallel_threads) if parallel_threads > 0 else max(1, _default_parallel_threads())

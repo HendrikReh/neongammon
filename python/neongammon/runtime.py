@@ -25,6 +25,23 @@ from .weights import MODELS, PRODUCTION_MODEL, available_models, bearoff_db_path
 _FIXED_DEPTH_LEVELS: tuple[str, ...] = ("1ply", "2ply", "3ply", "4ply")
 _ROLLOUT_PRESET_LEVELS: tuple[str, ...] = ("truncated1", "truncated2", "truncated3")
 _EVAL_LEVELS: tuple[str, ...] = (*_FIXED_DEPTH_LEVELS, *_ROLLOUT_PRESET_LEVELS, "rollout")
+_LEVEL_ALIASES: dict[str, str] = {
+    "1p": "1ply", "2p": "2ply", "3p": "3ply", "4p": "4ply",
+    "1t": "truncated1", "2t": "truncated2", "3t": "truncated3",
+    "r": "rollout",
+}
+
+
+def _canonical_eval_level(eval_level: str) -> str:
+    """The full name of a level given by name or alias, in any case."""
+    key = eval_level.strip().lower() if isinstance(eval_level, str) else ""
+    level = _LEVEL_ALIASES.get(key, key)
+    if level not in _EVAL_LEVELS:
+        raise ValueError(
+            f"Unsupported eval_level={eval_level!r}; expected one of "
+            f"1ply..4ply (1P..4P), truncated1..3 (1T..3T), or rollout (R)"
+        )
+    return level
 
 
 @dataclass(frozen=True)

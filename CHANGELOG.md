@@ -43,6 +43,10 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   `ValueError`; a bad index in `materialize_v6_move_outcome` raised `IndexError` before. Running out of memory in
   the fast cube and checker paths raises an exception instead of crashing. Raw engine calls reject board values that
   do not fit in 32 bits, which were silently cut down. Valid calls are unaffected.
+- **Short level names follow the same rules as full ones:** on Stage 13, `BgBotAnalyzer(eval_level="2p", n_trials=36)`
+  was accepted and the option ignored, while `"2ply"` raised `ValueError`. Short names (`1p`-`4p`, `1t`-`3t`, `r`) and
+  names in any case now act exactly like the full name, including on Stage 11R, which used to reject them.
+  A level that is not a string raises `ValueError`.
 
 ### Changed
 

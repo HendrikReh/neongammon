@@ -15,11 +15,9 @@ from typing import Sequence
 from . import __version__
 from ._primitives import STARTING_BOARD, _normalize_cube_context, validate_board
 from .data import board_from_gnubg_position_string
-from .runtime import observe_thread_budgets, runtime_info
+from .runtime import _FIXED_DEPTH_LEVELS, observe_thread_budgets, runtime_info
 from .text_export import compute_move_notation
 from .weights import available_models
-
-_PROBE_LEVELS: tuple[str, ...] = ("1ply", "2ply", "3ply", "4ply")
 
 
 class _CliUsageError(ValueError):
@@ -280,7 +278,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_probe.add_argument(
         "--level",
         default="1ply",
-        choices=_PROBE_LEVELS,
+        choices=_FIXED_DEPTH_LEVELS,
         help="Evaluation level to probe (default: 1ply).",
     )
     p_probe.add_argument("--threads", type=int, default=1, help="Thread budget (default: 1).")

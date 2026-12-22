@@ -35,7 +35,12 @@ from .direct_cubeful import (
 )
 from .luck import roll_luck as _roll_luck
 from .rollout import RolloutCancelled, _RolloutAnalyzer
-from .runtime import _notify_thread_budget
+from .runtime import (
+    _FIXED_DEPTH_LEVELS,
+    _ROLLOUT_PRESET_LEVELS,
+    _canonical_eval_level,
+    _notify_thread_budget,
+)
 
 bgbot_cpp = load_native()
 from .strategies import (
@@ -156,7 +161,7 @@ def _direct_rollout_plies(
       ``cube``, else the same late fallback;
     * truncation: ``truncation_ply``, else ``decision_ply``.
     """
-    if str(eval_level).strip().lower() not in ("rollout", "r"):
+    if eval_level != "rollout":
         return dict(decision_ply=decision_ply, late_ply=late_ply, truncation_ply=truncation_ply)
 
     def ply_of(cfg, name):
@@ -359,8 +364,6 @@ class _UnsetType:
 
 
 _UNSET: Any = _UnsetType()
-_FIXED_DEPTH_LEVELS: frozenset[str] = frozenset(("1ply", "2ply", "3ply", "4ply"))
-_TRUNCATED_PRESET_LEVELS: frozenset[str] = frozenset(("truncated1", "truncated2", "truncated3"))
 #: Half-moves after which a Stage 13 rollout trial ends (``trunc_depth`` in direct_cubeful.h).
 _DIRECT_MAX_TRIAL_STEPS = 200
 
@@ -376,7 +379,9 @@ class BgBotAnalyzer:
     Args:
         weights: Weight file configuration (defaults to production model).
         eval_level: ``'1ply'``, ``'2ply'``, ``'3ply'``, ``'4ply'``,
-            ``'truncated1'``, ``'truncated2'``, ``'truncated3'``, or ``'rollout'``.
+            ``'truncated1'``, ``'truncated2'``, ``'truncated3'``, or ``'rollout'``,
+            in any case, or the short names ``'1p'``-``'4p'``, ``'1t'``-``'3t'``
+            and ``'r'``.
         cubeful: If True, compute cubeful equities via Janowski.
         filter_max_moves: Candidate-selection filter width for
             ``eval_level='rollout'`` checker play — how many of the top
@@ -457,6 +462,7 @@ class BgBotAnalyzer:
     ):
         from .batch import _resolve_models
 
+        eval_level = _canonical_eval_level(eval_level)
         parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
         rollout_only_args = {
             "n_trials": n_trials,
@@ -473,7 +479,7 @@ class BgBotAnalyzer:
             "target_se": target_se,
             "max_batches": max_batches,
         }
-        if eval_level in _TRUNCATED_PRESET_LEVELS:
+        if eval_level in _ROLLOUT_PRESET_LEVELS:
             disallowed = {
                 **rollout_only_args,
                 "filter_max_moves": filter_max_moves,
@@ -707,7 +713,7 @@ class BgBotAnalyzer:
                 cubeful_late_threshold=self._cubeful_late_threshold,
                 prefilter_threshold=self._prefilter_threshold,
             )
-        elif eval_level == "rollout":
+        else:  # "rollout"
             inner = _RolloutAnalyzer(
                 self._models,
                 n_trials=n_trials,
@@ -730,8 +736,6 @@ class BgBotAnalyzer:
                 filter_max_moves=filter_max_moves,
                 filter_threshold=filter_threshold,
             )
-        else:
-            raise ValueError(f"Unknown eval_level: {eval_level!r}")
 
         # Set bearoff DB on inner analyzer and its C++ strategies
         if self._bearoff_db is not None:
