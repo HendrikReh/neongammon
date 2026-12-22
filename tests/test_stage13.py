@@ -708,3 +708,72 @@ def test_stage13_truncated_presets_reject_prefilter_threshold():
     for level in ("truncated2", "truncated3"):
         with pytest.raises(ValueError, match="prefilter_threshold"):
             BgBotAnalyzer(weights=_w13(), eval_level=level, prefilter_threshold=0.2)
+
+
+@pytest.fixture(scope="module")
+def owner_paths() -> dict:
+    """Calls that pass a cube owner to DirectCubefulAnalyzer and its engine."""
+    one = DirectCubefulAnalyzer(eval_level="1ply")
+    eng = one.engine
+    two = DirectCubefulAnalyzer(eval_level="2ply", engine=eng)
+    ro = DirectCubefulAnalyzer(eval_level="rollout", n_trials=36, truncation_depth=2, engine=eng)
+    row = lambda o: dict(board=CONTACT, cube_value=2, cube_owner=o)
+    play = lambda o: dict(row(o), die1=3, die2=1)
+    paths = {"1ply choose": lambda o: one.choose_move(CONTACT, 3, 1, 2, o)}
+    for name, az in (("1ply", one), ("2ply", two), ("rollout", ro)):
+        paths[f"{name} cube"] = lambda o, az=az: az.cube_action(CONTACT, 2, o).equity_nd
+        paths[f"{name} checker"] = lambda o, az=az: az.checker_play(CONTACT, 3, 1, 2, o)[0].equity
+        paths[f"{name} post-move"] = lambda o, az=az: az.post_move_analytics(CONTACT, o, 2).cubeful_equity
+    paths["2ply details"] = lambda o: two.cube_action(CONTACT, 2, o, incl_2ply_details=True).equity_nd
+    ctx = (0, 0, False, True, True, 0)
+    paths.update({
+        "raw choose_move_1ply": lambda o: eng.choose_move_1ply(CONTACT, 3, 1, 2, o, True, True, 0),
+        "raw cube_action": lambda o: eng.cube_action(CONTACT, 2, o).equity_nd,
+        "raw cube_action_fast": lambda o: eng.cube_action_fast(CONTACT, 2, o, *ctx, 1, 1, 0)[0],
+        "raw checker_play": lambda o: eng.checker_play(CONTACT, 3, 1, 2, o)[0].equity,
+        "raw checker_play_fast": lambda o: eng.checker_play_fast(
+            CONTACT, 3, 1, 2, o, *ctx, 1, 5, 0.08, None, 1, 0)[0][0][1],
+        "raw record_paths": lambda o: eng.record_paths(
+            CONTACT, 2, o, *ctx, 2, 36, 42, 1, 1, 1, 20, 1, 1, 1)["final_owner"].tolist(),
+        "raw batch_cube_action": lambda o: eng.batch_cube_action([row(o)], n_plies=1)[0].equity_nd,
+        "raw batch_checker_play": lambda o: eng.batch_checker_play([play(o)], n_plies=1)[0][0].equity,
+        "raw batch_rollout_cube": lambda o: eng.batch_rollout_cube([row(o)], level_code=1)[0].equity_nd,
+        "raw batch_rollout_checker": lambda o: eng.batch_rollout_checker([play(o)], level_code=1)[0][0].equity,
+    })
+    return paths
+
+
+_OWNER_PATHS = (
+    "1ply choose", "1ply cube", "1ply checker", "1ply post-move", "2ply cube", "2ply checker", "2ply post-move",
+    "2ply details", "rollout cube", "rollout checker", "rollout post-move", "raw choose_move_1ply",
+    "raw cube_action", "raw cube_action_fast", "raw checker_play", "raw checker_play_fast", "raw record_paths",
+    "raw batch_cube_action", "raw batch_checker_play", "raw batch_rollout_cube", "raw batch_rollout_checker",
+)
+
+
+def test_direct_cube_owner_paths_are_all_listed(owner_paths):
+    assert set(owner_paths) == set(_OWNER_PATHS)
+
+
+@pytest.mark.parametrize("path", _OWNER_PATHS)
+def test_direct_cube_owner_is_validated_on_every_path(owner_paths, path):
+    call = owner_paths[path]
+    for bad in ("pizza", "xyz", "", "p", "o", "center", "player ", "pl\udc80yer", "ｐlayer",
+                3, -1, 2**80, True, 1.0, None, b"player", bgbot_cpp.CubeOwner(7)):
+        with pytest.raises(ValueError, match="Invalid cube owner.*centered, player, or opponent"):
+            call(bad)
+    owners = bgbot_cpp.CubeOwner
+    for code, (name, native) in enumerate((
+        ("centered", owners.CENTERED), ("player", owners.PLAYER), ("opponent", owners.OPPONENT),
+    )):
+        expected = call(name)
+        for same in (name.upper(), name.title(), native, code):
+            assert call(same) == expected, same
+
+
+def test_direct_cube_owner_changes_the_result(owner_paths):
+    # Guards the equality checks above: the three owners must not evaluate alike.
+    for path in _OWNER_PATHS:
+        if "choose" not in path:
+            values = [owner_paths[path](o) for o in ("centered", "player", "opponent")]
+            assert len({str(v) for v in values}) == 3, path
