@@ -20,7 +20,8 @@ vs ``bearoff``), and realized game multiplier (``single``, ``gammon-only``,
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, fields
 from pathlib import Path
 import math
 import struct
@@ -261,13 +262,13 @@ class IntuitiveCubefulAnalytics:
 
     @classmethod
     def from_cpp(cls, o: Any) -> "IntuitiveCubefulAnalytics":
-        return _LazyIntuitiveCubefulAnalytics(o)
+        return _LazyIntuitiveCubefulAnalytics(cls._eager_from_cpp, o)
 
     @classmethod
     def from_probs78_array(
         cls, p78_arr: Any, row_idx: int, start_cube: int, start_owner: int
     ) -> "IntuitiveCubefulAnalytics":
-        return _ArrayLazyIntuitiveCubefulAnalytics(p78_arr, row_idx, start_cube, start_owner)
+        return _lazy_probs78(p78_arr, row_idx, start_cube, start_owner)
 
     def flip_perspective(self) -> "IntuitiveCubefulAnalytics":
         """Exact 78-way perspective inversion (player <-> opponent, matching C++ flip_outcomes)."""
@@ -387,77 +388,53 @@ class IntuitiveCubefulAnalytics:
         return "\n".join(lines)
 
 
+def _as_plain(obj: Any, cls: type) -> tuple[type, tuple[Any, ...]]:
+    """``__reduce__`` value that copies and pickles ``obj`` as the plain dataclass ``cls``."""
+    return cls, tuple(getattr(obj, f.name) for f in fields(cls))
+
+
 class _LazyIntuitiveCubefulAnalytics(IntuitiveCubefulAnalytics):
-    """Zero-cost lazy proxy over C++ CubefulOutcomes that materializes all 31 IntuitiveCubefulAnalytics
-    fields into ``__dict__`` on first attribute/repr/eq access.
+    """Computes the fields as ``load(*args)`` on first access.
+
+    It reports the plain dataclass as its ``__class__``, so the inherited ``==``
+    and ``repr`` and ``dataclasses.replace`` treat both kinds alike.
     """
 
-    def __init__(self, cpp_outcomes: Any):
-        object.__setattr__(self, "_cpp_outcomes", cpp_outcomes)
-        object.__setattr__(self, "_materialized", False)
+    __class__ = property(lambda self: IntuitiveCubefulAnalytics)  # type: ignore[assignment]
 
-    def _materialize(self) -> None:
-        if object.__getattribute__(self, "_materialized"):
-            return
-        real = IntuitiveCubefulAnalytics._eager_from_cpp(object.__getattribute__(self, "_cpp_outcomes"))
-        for k, v in real.__dict__.items():
-            object.__setattr__(self, k, v)
-        object.__setattr__(self, "_materialized", True)
+    def __init__(self, load: Callable[..., IntuitiveCubefulAnalytics], *args: Any):
+        self.__dict__["_raw"] = (load, args)
 
     def __getattr__(self, name: str) -> Any:
+        # Runs only for names not in __dict__, so never once the fields are filled in.
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
-        self._materialize()
+        d = self.__dict__
+        raw = d.get("_raw")
+        if raw is not None:
+            load, args = raw
+            d.update(load(*args).__dict__)
+            # Last, so a concurrent reader finds either the source or the fields.
+            d.pop("_raw", None)
         return object.__getattribute__(self, name)
 
-    def __repr__(self) -> str:
-        self._materialize()
-        return super().__repr__()
-
-    def __eq__(self, other: object) -> bool:
-        self._materialize()
-        if isinstance(other, (_LazyIntuitiveCubefulAnalytics, _ArrayLazyIntuitiveCubefulAnalytics)):
-            other._materialize()
-        return super().__eq__(other)
+    def __reduce__(self):
+        return _as_plain(self, IntuitiveCubefulAnalytics)
 
 
-class _ArrayLazyIntuitiveCubefulAnalytics(IntuitiveCubefulAnalytics):
-    """Zero-pybind-copy lazy proxy backed by a shared ``bytes`` buffer (``cube_action_fast`` / ``checker_play_fast``)
-    or shared ``float32[M, 78]`` NumPy array (``batch_checker_play_arrays``).
-    """
+def _load_probs78(p78: Any, row_idx: int, start_cube: int, start_owner: int) -> IntuitiveCubefulAnalytics:
+    if isinstance(p78, (bytes, bytearray, memoryview)):
+        vals78 = list(struct.unpack_from("<78f", p78, row_idx * 312))
+    else:
+        vals78 = p78[row_idx]
+    return IntuitiveCubefulAnalytics._eager_from_cpp(
+        bgbot_cpp.CubefulOutcomes.from_probs78(vals78, start_cube, start_owner)
+    )
 
-    def __init__(self, p78_arr: Any, row_idx: int, start_cube: int, start_owner: int):
-        object.__getattribute__(self, "__dict__")["_raw"] = (p78_arr, row_idx, start_cube, start_owner)
 
-    def _materialize(self) -> None:
-        d = object.__getattribute__(self, "__dict__")
-        raw = d.pop("_raw", None)
-        if raw is None:
-            return
-        p78_src, r_idx, sc, so = raw
-        if isinstance(p78_src, (bytes, bytearray, memoryview)):
-            vals78 = list(struct.unpack_from("<78f", p78_src, r_idx * 312))
-        else:
-            vals78 = p78_src[r_idx]
-        cpp_o = bgbot_cpp.CubefulOutcomes.from_probs78(vals78, sc, so)
-        real = IntuitiveCubefulAnalytics._eager_from_cpp(cpp_o)
-        d.update(real.__dict__)
-
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
-        self._materialize()
-        return object.__getattribute__(self, name)
-
-    def __repr__(self) -> str:
-        self._materialize()
-        return super().__repr__()
-
-    def __eq__(self, other: object) -> bool:
-        self._materialize()
-        if isinstance(other, (_LazyIntuitiveCubefulAnalytics, _ArrayLazyIntuitiveCubefulAnalytics)):
-            other._materialize()
-        return super().__eq__(other)
+def _lazy_probs78(p78: Any, row_idx: int, start_cube: int, start_owner: int) -> IntuitiveCubefulAnalytics:
+    """Lazy outcomes from row ``row_idx`` of a ``float32[M, 78]`` array or its raw bytes."""
+    return _LazyIntuitiveCubefulAnalytics(_load_probs78, p78, row_idx, start_cube, start_owner)
 
 
 @dataclass(frozen=True)
@@ -804,9 +781,9 @@ class DirectCubefulAnalyzer:
                 should_double=dbl,
                 should_take=tak,
                 is_beaver=is_bev,
-                outcomes_nd=_ArrayLazyIntuitiveCubefulAnalytics(p78, 0, sc_nd, so_nd),
-                outcomes_dt=_ArrayLazyIntuitiveCubefulAnalytics(p78, 1, sc_dt, so_dt),
-                outcomes_optimal=_ArrayLazyIntuitiveCubefulAnalytics(p78, 2, sc_op, so_op),
+                outcomes_nd=_lazy_probs78(p78, 0, sc_nd, so_nd),
+                outcomes_dt=_lazy_probs78(p78, 1, sc_dt, so_dt),
+                outcomes_optimal=_lazy_probs78(p78, 2, sc_op, so_op),
                 eval_level=self._level_label,
                 equity_nd_se=None,
                 equity_dt_se=None,
@@ -971,7 +948,7 @@ class DirectCubefulAnalyzer:
                     board=b_py,
                     equity=eq,
                     equity_diff=eq_diff,
-                    outcomes=_ArrayLazyIntuitiveCubefulAnalytics(p78, idx, sc, so),
+                    outcomes=_lazy_probs78(p78, idx, sc, so),
                     eval_level=_eval_ply_to_label(eply),
                     std_error=None,
                     probs=(Probabilities(*p_tup) if has_cl else None),

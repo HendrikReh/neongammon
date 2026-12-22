@@ -3,7 +3,12 @@
 """Tests for Stage 13 (DCFN v6.3 Direct Cubeful Engine, 78-way 1..32+ outcomes)."""
 from __future__ import annotations
 
+import copy
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import asdict, fields, replace
+import multiprocessing
 import os
+import pickle
 import platform
 from pathlib import Path
 
@@ -18,8 +23,10 @@ from neongammon import (
     STARTING_BOARD,
     BatchModels,
     BgBotAnalyzer,
+    CubeActionResult,
     DirectCubefulAnalyzer,
     IntuitiveCubefulAnalytics,
+    MoveAnalysis,
     Probabilities,
     RolloutCancelled,
     TrialEvalConfig,
@@ -777,3 +784,95 @@ def test_direct_cube_owner_changes_the_result(owner_paths):
         if "choose" not in path:
             values = [owner_paths[path](o) for o in ("centered", "player", "opponent")]
             assert len({str(v) for v in values}) == 3, path
+
+
+def _results(level: str) -> dict:
+    """One result of every kind, from fresh analyzers and engines."""
+    kw = dict(n_trials=36, truncation_depth=2) if level == "rollout" else {}
+    out = {}
+    for name, cls in (("facade", BgBotAnalyzer), ("direct", DirectCubefulAnalyzer)):
+        az = cls(eval_level=level, **kw)
+        play = az.checker_play(CONTACT, 3, 1)
+        out[f"{name} checker"] = play
+        out[f"{name} move"] = (play if isinstance(play, list) else play.moves)[1]
+        out[f"{name} outcomes"] = out[f"{name} move"].outcomes
+        out[f"{name} cube"] = az.cube_action(CONTACT)
+        out[f"{name} match cube"] = az.cube_action(CONTACT, away1=3, away2=5)
+        out[f"{name} post-move"] = az.post_move_analytics(CONTACT)
+    if level != "rollout":
+        out["batch cube"] = batch_cube_action_nply([dict(board=CONTACT)], eval_level=level)[0]
+        out["batch checker"] = batch_checker_play([dict(board=CONTACT, die1=3, die2=1)], eval_level=level)[0]
+    if level == "1ply":
+        out["batch eval"] = batch_evaluate([dict(board=CONTACT)])[0]
+        out["batch post-move"] = batch_post_move_evaluate([dict(board=CONTACT)])[0]
+    return out
+
+
+@pytest.mark.parametrize("level", ["1ply", "2ply", "rollout"])
+def test_stage13_results_behave_like_plain_dataclasses(level):
+    # The second set stays unread until each check, so both lazy and read results are covered.
+    first, second = _results(level), _results(level)
+    for name, a in first.items():
+        b = second[name]
+        text = repr(a)
+        assert "_Fast" not in text and "_Lazy" not in text and "<locals>" not in text, name
+        assert text == repr(copy.copy(b)), name
+        assert a == b and not a != b, name
+        for source in (a, second[name]):
+            for clone in (pickle.loads(pickle.dumps(source)), copy.deepcopy(source)):
+                assert clone == source and source == clone, name
+                assert repr(clone) == text, name
+        if not isinstance(a, list):
+            changed = fields(a)[0].name
+            c = replace(a, **{changed: "changed"})
+            assert getattr(c, changed) == "changed" and c != a, name
+            assert {**asdict(c), changed: None} == {**asdict(a), changed: None}, name
+
+
+def test_stage13_pickled_results_are_the_public_types():
+    az = BgBotAnalyzer(eval_level="2ply")
+    cube, move = az.cube_action(CONTACT), az.checker_play(CONTACT, 3, 1).moves[0]
+    for result, public in ((cube, CubeActionResult), (move, MoveAnalysis), (move.outcomes, IntuitiveCubefulAnalytics)):
+        assert isinstance(result, public)
+        assert type(pickle.loads(pickle.dumps(result))) is public
+        assert type(replace(result)) is public
+
+
+@pytest.mark.parametrize("level", ["1ply", "2ply"])
+def test_stage13_scalar_and_batch_results_compare_equal(level):
+    az = BgBotAnalyzer(eval_level=level)
+    assert az.checker_play(CONTACT, 3, 1) == batch_checker_play(
+        [dict(board=CONTACT, die1=3, die2=1)], eval_level=level)[0]
+    assert az.cube_action(CONTACT) == batch_cube_action_nply([dict(board=CONTACT)], eval_level=level)[0]
+
+
+def test_stage13_outcomes_compare_by_value():
+    out = BgBotAnalyzer(eval_level="1ply").cube_action(CONTACT).outcomes_nd
+    raw = DirectCubefulAnalyzer(eval_level="1ply").engine.cube_action(CONTACT).outcomes_nd
+    from_cpp = IntuitiveCubefulAnalytics.from_cpp(raw)
+    from_array = IntuitiveCubefulAnalytics.from_probs78_array(
+        np.asarray([raw.probs78], dtype=np.float32), 0, raw.start_cube, raw.start_owner)
+    eager = IntuitiveCubefulAnalytics._eager_from_cpp(raw)
+    twice = out.flip_perspective().flip_perspective()
+    kinds = [out, from_cpp, from_array, eager, twice]
+    assert all(a == b for a in kinds for b in kinds)
+    assert out != out.flip_perspective() and eager != "outcomes"
+
+
+def test_stage13_outcomes_first_read_from_many_threads():
+    az = BgBotAnalyzer(eval_level="1ply")
+    expected = az.cube_action(CONTACT).outcomes_nd.win
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(100):
+            lazy = az.cube_action(CONTACT).outcomes_nd
+            assert set(pool.map(lambda _, o=lazy: o.win, range(16))) == {expected}
+
+
+def _cube_in_worker(level: str):
+    return BgBotAnalyzer(eval_level=level, parallel_threads=1).cube_action(CONTACT)
+
+
+def test_stage13_results_cross_a_process_pool():
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(1, mp_context=context) as pool:
+        assert pool.submit(_cube_in_worker, "1ply").result() == _cube_in_worker("1ply")
