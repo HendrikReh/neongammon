@@ -68,6 +68,7 @@ for _p in (_NEONGAMMON_PYTHON, _BUILD_DIR):
         sys.path.insert(0, sp)
 
 
+from neongammon import TrialEvalConfig  # noqa: E402
 from neongammon.board import flip_board  # noqa: E402
 from neongammon.xg_compare import (  # noqa: E402
     _is_trivial_take_pass,
@@ -93,15 +94,13 @@ _RE_EVAL_LEVEL_CHOICES = ["truncated2", "truncated3"]
 _RE_EVAL_LEVEL = _DEFAULT_RE_EVAL_LEVEL
 _TWO_T_EVAL_LEVEL = _DEFAULT_RE_EVAL_LEVEL
 _RE_EVAL_TRUNC_DEPTH: int | None = None
-_RE_EVAL_ULTRA_LATE: int | None = None
 
+# The Stage 13 presets as custom rollout settings, so one of them can be overridden.
 _NAMED_TRUNC_PARAMS = {
     "truncated2": dict(n_trials=360, truncation_depth=7, decision_ply=2,
-                       late_ply=1, late_threshold=2, ultra_late_threshold=2,
-                       prefilter_threshold=0.15),
+                       late_ply=1, late_threshold=1, cube=TrialEvalConfig(ply=2)),
     "truncated3": dict(n_trials=360, truncation_depth=7, decision_ply=3,
-                       late_ply=2, late_threshold=2, ultra_late_threshold=9999,
-                       prefilter_threshold=0.15),
+                       late_ply=2, late_threshold=2),
 }
 
 _DEFAULT_THRESHOLD_BREAKDOWN: tuple[float, ...] = (
@@ -128,17 +127,13 @@ def _get_re_eval_analyzer(n_threads: int = 0):
     if _re_eval_analyzer is None:
         from neongammon import BgBotAnalyzer
         level = _RE_EVAL_LEVEL
-        if _RE_EVAL_TRUNC_DEPTH is None and _RE_EVAL_ULTRA_LATE is None:
+        if _RE_EVAL_TRUNC_DEPTH is None:
             _re_eval_analyzer = BgBotAnalyzer(
                 eval_level=level, cubeful=True, parallel_threads=n_threads,
             )
         else:
-            params = dict(_NAMED_TRUNC_PARAMS[level])
-            if _RE_EVAL_TRUNC_DEPTH is not None:
-                params["truncation_depth"] = _RE_EVAL_TRUNC_DEPTH
-            if _RE_EVAL_ULTRA_LATE is not None:
-                params["ultra_late_threshold"] = _RE_EVAL_ULTRA_LATE
-            print(f"  [re-eval] custom rollout from {level}: {params}", flush=True)
+            params = dict(_NAMED_TRUNC_PARAMS[level], truncation_depth=_RE_EVAL_TRUNC_DEPTH)
+            print(f"  [re-eval] {level} with truncation_depth={_RE_EVAL_TRUNC_DEPTH}", flush=True)
             _re_eval_analyzer = BgBotAnalyzer(
                 eval_level="rollout", cubeful=True,
                 parallel_threads=n_threads, **params,
@@ -1215,10 +1210,6 @@ def _build_parser(default_mode: str = "money") -> argparse.ArgumentParser:
         help="Override the re-eval rollout's truncation_depth.",
     )
     parser.add_argument(
-        "--re-eval-ultra-late", type=int, default=None,
-        help="Override the re-eval rollout's ultra_late_threshold.",
-    )
-    parser.add_argument(
         "--re-eval-cache-file", "--two-t-cache-file",
         dest="re_eval_cache_file", type=Path, default=None,
         help="Path to the re-analysis cache JSONL (default: <folder>/sage_<level>_cache.jsonl).",
@@ -1246,12 +1237,11 @@ def main(argv: list[str] | None = None, *, default_mode: str = "money") -> None:
     if args.folder is None:
         args.folder = _DEFAULT_MATCH_DIR if match_mode else _DEFAULT_MONEY_DIR
 
-    global _RE_EVAL_LEVEL, _TWO_T_EVAL_LEVEL, _RE_EVAL_TRUNC_DEPTH, _RE_EVAL_ULTRA_LATE
+    global _RE_EVAL_LEVEL, _TWO_T_EVAL_LEVEL, _RE_EVAL_TRUNC_DEPTH
     global _re_eval_analyzer
     _RE_EVAL_LEVEL = args.re_eval_level
     _TWO_T_EVAL_LEVEL = args.re_eval_level
     _RE_EVAL_TRUNC_DEPTH = args.re_eval_trunc_depth
-    _RE_EVAL_ULTRA_LATE = args.re_eval_ultra_late
     _re_eval_analyzer = None
 
     xg_files = sorted(args.folder.glob(args.pattern), key=_seed_sort_key)

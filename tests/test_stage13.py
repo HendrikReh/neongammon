@@ -667,6 +667,43 @@ def test_stage13_rejects_bad_rollout_settings(kw):
         _full(**kw)
 
 
+@pytest.mark.parametrize("kw", [
+    dict(ultra_late_threshold=2), dict(ultra_late_threshold=199),
+    dict(cubeful_late_threshold=2), dict(cubeful_late_threshold=-1), dict(cubeful_trial_moves=False),
+])
+def test_stage13_rejects_trial_policies_it_does_not_have(kw):
+    with pytest.raises(ValueError, match=next(iter(kw))):
+        _full(**kw)
+
+
+def test_stage13_accepts_values_that_ask_for_what_it_does():
+    kw = dict(ultra_late_threshold=9999, cubeful_late_threshold=0, cubeful_trial_moves=True)
+    explicit = _full(n_trials=36, **kw).cube_action(CONTACT)
+    assert _cube_values(explicit) == _cube_values(_full(n_trials=36).cube_action(CONTACT))
+    _full(ultra_late_threshold=200, cubeful_late_threshold=200)
+
+
+def test_stage13_truncated_presets_reject_cubeless_trial_moves():
+    # These two are not in the fixed-preset check, so they reach the Stage 13 one.
+    for kw in (dict(cubeful_trial_moves=False), dict(cubeful_late_threshold=2)):
+        with pytest.raises(ValueError, match=next(iter(kw))):
+            BgBotAnalyzer(weights=_w13(), eval_level="truncated2", **kw)
+
+
+@pytest.mark.parametrize("level", ["truncated2", "truncated3"])
+def test_aggregate_xg_pr_overrides_start_from_the_preset(level, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent.parent / "scripts"))
+    import aggregate_xg_pr as agg
+
+    preset = BgBotAnalyzer(eval_level=level).cube_action(CONTACT)
+    monkeypatch.setattr(agg, "_re_eval_analyzer", None)
+    monkeypatch.setattr(agg, "_RE_EVAL_LEVEL", level)
+    monkeypatch.setattr(agg, "_RE_EVAL_TRUNC_DEPTH", 7)  # the presets' own depth
+    custom = agg._get_re_eval_analyzer()
+    assert custom._eval_level == "rollout"
+    assert _cube_values(custom.cube_action(CONTACT)) == pytest.approx(_cube_values(preset), abs=1e-6)
+
+
 def test_stage13_truncated_presets_reject_prefilter_threshold():
     for level in ("truncated2", "truncated3"):
         with pytest.raises(ValueError, match="prefilter_threshold"):

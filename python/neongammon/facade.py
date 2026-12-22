@@ -349,6 +349,8 @@ class _UnsetType:
 _UNSET: Any = _UnsetType()
 _FIXED_DEPTH_LEVELS: frozenset[str] = frozenset(("1ply", "2ply", "3ply", "4ply"))
 _TRUNCATED_PRESET_LEVELS: frozenset[str] = frozenset(("truncated1", "truncated2", "truncated3"))
+#: Half-moves after which a Stage 13 rollout trial ends (``trunc_depth`` in direct_cubeful.h).
+_DIRECT_MAX_TRIAL_STEPS = 200
 
 
 class BgBotAnalyzer:
@@ -385,6 +387,15 @@ class BgBotAnalyzer:
         checker: TrialEvalConfig for checker play during rollout trials.
         checker_late: TrialEvalConfig for late-game checker play.
         cube: TrialEvalConfig for cube decisions during rollout trials.
+        ultra_late_threshold: Half-move where trial checker play drops to 1-ply
+            (default 9999: never). Stage 13 has no such drop and raises
+            ``ValueError`` below 200, the longest trial it plays; use
+            ``late_ply`` and ``late_threshold`` there.
+        cubeful_trial_moves: Pick trial moves by cubeful equity (default True).
+            Stage 13 always does and raises ``ValueError`` for False.
+        cubeful_late_threshold: Half-move where trial moves switch to cubeless
+            selection (default 0: follow ``ultra_late_threshold``). Stage 13
+            raises ``ValueError`` unless it is 0 or at least 200.
         prefilter_threshold: Two-stage checker_play filter for rollout levels.
             When > 0, stage 1 culls candidates with > prefilter_threshold
             1-ply equity error from best (no count cap), then stage 2 applies
@@ -532,6 +543,24 @@ class BgBotAnalyzer:
                     "which screen rollout candidates with a fixed 2-ply filter; use "
                     "filter_max_moves and filter_threshold with eval_level='rollout'"
                 )
+            # Stage 13 trials pick every move by cubeful equity at the configured
+            # plies. Accept only values that ask for that.
+            if ultra_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
+                raise ValueError(
+                    f"ultra_late_threshold={ultra_late_threshold!r} is not supported by direct_cubeful "
+                    "models (stage13), which have no late drop to 1-ply; use late_ply and "
+                    f"late_threshold, or a value >= {_DIRECT_MAX_TRIAL_STEPS} for no drop"
+                )
+            if cubeful_late_threshold != 0 and cubeful_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
+                raise ValueError(
+                    f"cubeful_late_threshold={cubeful_late_threshold!r} is not supported by direct_cubeful "
+                    "models (stage13), which always pick trial moves by cubeful equity; use 0"
+                )
+            if not cubeful_trial_moves:
+                raise ValueError(
+                    "cubeful_trial_moves=False is not supported by direct_cubeful models (stage13), "
+                    "which always pick trial moves by cubeful equity"
+                )
             self._prefilter_threshold = 0.0
             self._cubeful_trial_moves = True
             self._cubeful_late_threshold = 0
@@ -539,11 +568,6 @@ class BgBotAnalyzer:
             # Stage 13 never consults the bearoff DB for evaluations.
             # Keep the resolved path available on demand for standalone epc().
             self._epc_db_path = self._models._db_path
-            self._record_full_depth = (
-                ultra_late_threshold >= 200
-                and (cubeful_late_threshold == 0 or cubeful_late_threshold >= 200)
-                and cubeful_trial_moves
-            )
             self._analyzer = None
             plies = _direct_rollout_plies(
                 eval_level, decision_ply, late_ply, truncation_ply,
@@ -1402,8 +1426,8 @@ class BgBotAnalyzer:
     ) -> dict:
         """Play ``n_trials`` games of one cubeful branch out and return them as flat numpy arrays.
 
-        Requires a full rollout (``eval_level='rollout'``, ``truncation_depth=0``),
-        a positive multiple of 36 trials, and cube-aware trial moves through step 200.
+        Requires a full rollout (``eval_level='rollout'``, ``truncation_depth=0``)
+        and a positive multiple of 36 trials.
         """
         board = _validate_analysis_board(board)
         jacoby, beaver = _normalize_analyzer_cube_context(
@@ -1420,8 +1444,6 @@ class BgBotAnalyzer:
             raise ValueError("record_paths requires eval_level='rollout'")
         if direct._truncation_depth != 0:
             raise ValueError("record_paths requires truncation_depth=0")
-        if not self._record_full_depth:
-            raise ValueError("record_paths requires cube-aware trial moves through step 200")
         basis = int(cube_value if basis_cube_value is None else basis_cube_value)
         mode = _gammonless_mode(gammonless)
         eff_jac = False if mode else jacoby

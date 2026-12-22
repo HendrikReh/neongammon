@@ -1622,6 +1622,11 @@ For full rollouts (`truncation_depth = 0`), `ultra_late_threshold` is set high
 The C++ `RolloutConfig.ultra_late_threshold` default of 2 is appropriate for
 truncated rollouts; full-rollout callers must override it.
 
+`ultra_late_threshold`, `cubeful_late_threshold` and `cubeful_trial_moves` configure
+Stage 11R. Stage 13 always picks trial moves by cubeful equity at the configured
+plies, so `BgBotAnalyzer` raises `ValueError` there for values that ask for anything
+else. `ultra_late_threshold=9999` is accepted.
+
 `prefilter` is the Python-side `prefilter_threshold` parameter on
 `BgBotAnalyzer` / `_RolloutAnalyzer`. When > 0 it enables the two-stage
 checker-play candidate filter (1-ply loose cull → 2-ply TINY) described in

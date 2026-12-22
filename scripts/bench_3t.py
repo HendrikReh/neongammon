@@ -57,8 +57,6 @@ TRUNCATED3 = dict(
     decision_ply=3,
     late_ply=2,
     late_threshold=2,
-    ultra_late_threshold=9999,
-    cubeful_late_threshold=0,
 )
 
 
@@ -71,8 +69,6 @@ def build_analyzer(args) -> BgBotAnalyzer:
     if args.decision_ply is not None:    cfg["decision_ply"] = args.decision_ply
     if args.late_ply is not None:        cfg["late_ply"] = args.late_ply
     if args.late_threshold is not None:  cfg["late_threshold"] = args.late_threshold
-    if args.ultra_late is not None:      cfg["ultra_late_threshold"] = args.ultra_late
-    if args.cubeful_late is not None:    cfg["cubeful_late_threshold"] = args.cubeful_late
     if args.checker_ply is not None:
         cfg["checker"] = bgbot_cpp.TrialEvalConfig(ply=args.checker_ply)
     if args.cube_ply is not None:
@@ -223,8 +219,6 @@ def main() -> None:
     parser.add_argument("--decision-ply", type=int, default=None)
     parser.add_argument("--late-ply", type=int, default=None)
     parser.add_argument("--late-threshold", type=int, default=None)
-    parser.add_argument("--ultra-late", type=int, default=None)
-    parser.add_argument("--cubeful-late", type=int, default=None)
     parser.add_argument("--checker-ply", type=int, default=None)
     parser.add_argument("--cube-ply", type=int, default=None)
     args = parser.parse_args()
