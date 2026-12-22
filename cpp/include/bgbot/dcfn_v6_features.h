@@ -21,7 +21,7 @@
 #include <stdexcept>
 
 #if !defined(BGBOT_DCFN_FORCE_SCALAR)
-#if defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
+#if defined(__AVX2__) && defined(__FMA__)
 #include <immintrin.h>
 #define BGBOT_DCFN_AVX2 1
 #elif defined(__aarch64__) && defined(__ARM_NEON)
@@ -89,11 +89,7 @@ inline int certain_next_award(const Board& board, int off) {
 namespace hnfl_detail {
 
 inline int popcnt32(uint32_t x) {
-#if defined(_MSC_VER)
-    return static_cast<int>(__popcnt(x));
-#else
     return __builtin_popcount(x);
-#endif
 }
 
 inline uint32_t reverse24(uint32_t m) {
@@ -325,8 +321,6 @@ static constexpr int PW          = 16;
 static constexpr int OUT_CLASSES = 78;
 static constexpr int OUT_PADDED  = 80;
 static constexpr int CL_CLASSES  = 6;
-static constexpr int CL_PADDED   = 8;
-static constexpr int IN_CTX_DIM  = 23;
 
 template <typename T>
 struct AlignedPodBuf {
@@ -356,13 +350,9 @@ struct AlignedPodBuf {
         reset();
         if (n == 0) return;
         const size_t bytes = ((n * sizeof(T) + 63u) / 64u) * 64u;
-#if defined(_MSC_VER)
-        ptr = static_cast<T*>(_aligned_malloc(bytes, 64));
-#else
         void* p = nullptr;
         if (posix_memalign(&p, 64, bytes) != 0) p = nullptr;
         ptr = static_cast<T*>(p);
-#endif
         if (!ptr) throw std::bad_alloc();
         std::memset(ptr, 0, bytes);
         count = n;
@@ -370,11 +360,7 @@ struct AlignedPodBuf {
 
     void reset() {
         if (ptr) {
-#if defined(_MSC_VER)
-            _aligned_free(ptr);
-#else
             std::free(ptr);
-#endif
             ptr = nullptr;
             count = 0;
         }
@@ -387,13 +373,7 @@ using AlignedBufI8  = AlignedPodBuf<int8_t>;
 using AlignedBufI32 = AlignedPodBuf<int32_t>;
 
 inline int ctz32(uint32_t mask) {
-#if defined(_MSC_VER)
-    unsigned long idx = 0;
-    _BitScanForward(&idx, mask);
-    return static_cast<int>(idx);
-#else
     return __builtin_ctz(mask);
-#endif
 }
 
 inline uint32_t board_diff_mask24(const Board& b, const Board& base) {

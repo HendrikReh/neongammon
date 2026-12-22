@@ -422,7 +422,7 @@ void RolloutStrategy::run_phase3_vr_mean(
 
 Board RolloutStrategy::run_phase4_select_move(
     const Board& board, int move_num, int actual_idx,
-    bool do_vr, bool using_base, bool can_reuse_vr_idx,
+    bool do_vr, bool using_base,
     bool use_cubeful_select_now, float cube_x,
     const Strategy& current_strat,
     const CubefulBranch branches[], int n_branches,
@@ -516,7 +516,7 @@ Board RolloutStrategy::run_phase4_select_move(
         } else if (candidates.size() == 1) {
             chosen = candidates[0];
         } else if (using_base) {
-            if (can_reuse_vr_idx && best_candidate_idx[actual_idx] >= 0 &&
+            if (do_vr && best_candidate_idx[actual_idx] >= 0 &&
                 best_candidate_idx[actual_idx] < static_cast<int>(candidates.size())) {
                 chosen = candidates[best_candidate_idx[actual_idx]];
             } else {
@@ -912,7 +912,6 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
             (move_num >= config_.ultra_late_threshold ? effective_base
                 : (is_late ? *checker_late_strat_ : *checker_strat_));
         const bool using_base = (&current_strat == &effective_base);
-        const bool can_reuse_vr_idx = do_vr;
 
         if (cube_active && !cube_x_ready) {
             if (move1_entry) {
@@ -924,7 +923,6 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
                 auto [pp, op] = pip_counts(board);
                 cube_x = resolve_cube_x(dummy_probs, ref_cube, race, pp, op);
             }
-            cube_x_ready = true;
         }
 
         // Phase 3: VR mean
@@ -943,7 +941,7 @@ RolloutStrategy::TrialResult RolloutStrategy::run_trial_unified(
         // Phase 4: Select move for actual roll
         Board chosen = run_phase4_select_move(
             board, move_num, actual_idx,
-            do_vr, using_base, can_reuse_vr_idx, use_cubeful_select_now,
+            do_vr, using_base, use_cubeful_select_now,
             cube_x, current_strat, branches, n_branches,
             move1_entry, move0_cache,
             move_candidates[actual_idx], best_candidate_idx);

@@ -97,11 +97,6 @@ public:
         }
     }
 
-    // Mark transposed weights as stale (call after modifying hidden_weights_).
-    void invalidate_transposed_weights() {
-        transposed_weights_valid_.store(false, std::memory_order_release);
-    }
-
     // Compute equity from 5 output probabilities.
     // Delegates to the free function compute_equity() in strategy.h.
     static double compute_equity(const std::array<float, NN_OUTPUTS>& outputs) {
@@ -205,7 +200,6 @@ public:
 
     NeuralNetwork& network() { return *nn_; }
     const NeuralNetwork& network() const { return *nn_; }
-    std::shared_ptr<NeuralNetwork> network_ptr() { return nn_; }
 
 private:
     std::shared_ptr<NeuralNetwork> nn_;
@@ -407,7 +401,6 @@ private:
     int select_nn_idx(const Board& board) const;
 
     double evaluate_with_nn(const Board& board, int nn_idx) const;
-    bool is_purerace_nn(int nn_idx) const { return nn_idx == 0; }
 };
 
 // True when compiled with Apple Accelerate batched BLAS NN evaluation.

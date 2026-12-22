@@ -463,28 +463,6 @@ static constexpr Roll21 ROLLS_21[21] = {
 static constexpr int PSI_DIM = 20;
 static constexpr int OUT_CLASSES = 78;
 static constexpr int OUT_PADDED = 80; // 10 AVX2 YMM registers
-static constexpr int RACE_EXTRA_GEOM = 8;
-
-static constexpr int CONT_PHI_DIM = 64;
-static constexpr int RACE_PHI_DIM = 48;
-static constexpr int CONT_KINKS = 24;
-static constexpr int RACE_KINKS = 16;
-
-static constexpr int CONT_OUT_FEAT = CONT_PHI_DIM + CONT_KINKS; // 88
-static constexpr int RACE_OUT_FEAT = RACE_PHI_DIM + RACE_KINKS; // 64
-
-static constexpr int CONT_EQ_OUT = CONT_PHI_DIM + 1 + CONT_KINKS * CONT_PHI_DIM + CONT_KINKS + CONT_KINKS; // 1649
-static constexpr int RACE_EQ_OUT = RACE_PHI_DIM + 1 + RACE_KINKS * RACE_PHI_DIM + RACE_KINKS + RACE_KINKS; // 849
-
-static constexpr int CONT_PROB_OUT = CONT_OUT_FEAT * OUT_CLASSES + OUT_CLASSES; // 88*78 + 78 = 6942
-static constexpr int RACE_PROB_OUT = RACE_OUT_FEAT * OUT_CLASSES + OUT_CLASSES; // 64*78 + 78 = 5070
-
-static constexpr int CONT_HEAD_OUT = CONT_EQ_OUT + CONT_PROB_OUT; // 8591
-static constexpr int RACE_HEAD_OUT = RACE_EQ_OUT + RACE_PROB_OUT; // 5919
-
-inline float silu_f(float x) {
-    return x / (1.0f + std::exp(-x));
-}
 
 inline uint64_t context_key(uint64_t engine_id, const CubeInfo& ci) {
     uint64_t h = engine_id ^ 0x9E3779B97F4A7C15ULL;
@@ -597,38 +575,6 @@ inline std::array<float, PSI_DIM> universal_payoff_psi20(const CubeInfo& ci, boo
         tau_p,
         gw_turn, gl_turn
     };
-}
-
-// Exact O(1) pure-race / bearoff roll-count & crossover features on post_b (no lookup table!)
-inline void compute_race_extra8(const Board& post_b, float* __restrict out8) {
-    int p_on = post_b[25], o_on = post_b[0];
-    int p_max_pt = (p_on > 0) ? 25 : 0;
-    int o_max_pt = (o_on > 0) ? 25 : 0;
-    int p_out_home = p_on, o_out_home = o_on;
-    for (int i = 1; i <= 24; ++i) {
-        const int v = post_b[i];
-        if (v > 0) {
-            p_on += v;
-            p_max_pt = i;
-            if (i > 6) p_out_home += v;
-        } else if (v < 0) {
-            const int av = -v;
-            o_on += av;
-            const int op = 25 - i;
-            if (op > o_max_pt) o_max_pt = op;
-            if (op > 6) o_out_home += av;
-        }
-    }
-    const int p_min_rolls = (p_on + 1) / 2;
-    const int o_min_rolls = (o_on + 1) / 2;
-    out8[0] = static_cast<float>(15 - p_on) * (1.0f / 15.0f);
-    out8[1] = static_cast<float>(15 - o_on) * (1.0f / 15.0f);
-    out8[2] = static_cast<float>(o_min_rolls - p_min_rolls) * 0.25f;
-    out8[3] = (p_on & 1) ? 0.5f : -0.5f;
-    out8[4] = (o_on & 1) ? 0.5f : -0.5f;
-    out8[5] = static_cast<float>(p_max_pt) * (1.0f / 12.0f);
-    out8[6] = static_cast<float>(o_max_pt) * (1.0f / 12.0f);
-    out8[7] = static_cast<float>(o_out_home - p_out_home) * (1.0f / 15.0f);
 }
 
 // Pure structural game-rule bounds [low, high] using ZERO cubeless probabilities!
@@ -1052,18 +998,8 @@ inline std::shared_ptr<const dcfn_v6::UnifiedDcfnV6> shared_weights(const std::s
 class DirectCubefulEngine {
 public:
     DirectCubefulEngine() = default;
-    explicit DirectCubefulEngine(const std::string& dcfn_path) {
-        load("", "", dcfn_path);
-    }
-    DirectCubefulEngine(const std::string& race_hnfl_path,
-                        const std::string& cont_hnfl_path,
-                        const std::string& dcfn_path) {
-        load(race_hnfl_path, cont_hnfl_path, dcfn_path);
-    }
+    explicit DirectCubefulEngine(const std::string& dcfn_path) { load(dcfn_path); }
 
-    bool is_v4() const { return false; }
-    bool is_v5() const { return false; }
-    bool is_v6() const { return true; }
     const char* simd_backend() const { return dcfn_v6::simd_backend_name(); }
     bool has_cubeless_head() const { return v6_.has_cubeless6; }
     const dcfn_v6::UnifiedDcfnV6& unified_v6() const { return v6_; }
@@ -1110,20 +1046,13 @@ public:
     void reset_cancel() const { cancel_flag_.store(false, std::memory_order_relaxed); }
     bool is_cancelled() const { return cancel_flag_.load(std::memory_order_relaxed); }
 
-    void load(const std::string& /*race_hnfl_path*/,
-              const std::string& /*cont_hnfl_path*/,
-              const std::string& dcfn_path)
-    {
+    void load(const std::string& dcfn_path) {
         init_escape_tables();
         weights_ = dcfn_detail::shared_weights(dcfn_path);
         v6_ = *weights_;
-        canonical_1ply_ = true;
         engine_id_ = next_id_.fetch_add(1, std::memory_order_relaxed);
         clear_search_cache();
     }
-
-    void set_canonical_1ply(bool enabled) { canonical_1ply_ = enabled; }
-    bool canonical_1ply() const { return canonical_1ply_; }
 
     void set_bifurcation_policy(int policy, float margin = 0.005f) {
         bif_policy_ = std::clamp(policy, 0, 3);
@@ -1131,7 +1060,6 @@ public:
         clear_search_cache();
     }
     int bifurcation_policy() const { return bif_policy_; }
-    float bifurcation_margin() const { return bif_margin_; }
 
     DirectCubeDecision evaluate_cube_1ply(
         const Board& roller_board, const CubeInfo& roller_ci, bool with_outcomes = true) const
@@ -1555,7 +1483,6 @@ private:
     mutable std::atomic<bool> cancel_flag_{false};
 
     uint64_t engine_id_ = 0;
-    bool canonical_1ply_ = true;
     int bif_policy_ = 1;
     float bif_margin_ = 0.005f;
 
@@ -1703,14 +1630,8 @@ private:
         std::vector<int32_t> live_uids;
         std::vector<int32_t> roll_uids;
 
-        std::vector<float> uniq_x_board;
-        std::vector<float> uniq_p0_board;
-        std::vector<float> uniq_phase16;
-
         std::vector<float> slot_uid_eq;
         std::vector<uint8_t> slot_uid_done;
-        std::vector<float> out_uid_feat; // [2 * n_uniq * feat_dim] when want_outcomes
-        std::vector<uint8_t> out_uid_feat_ready; // [2 * n_uniq]
         std::vector<dcfn_v6::BoardSummaryV6> v6_summaries;
 
         std::vector<V45SlotUidPair> batch2_pairs;
@@ -2429,11 +2350,6 @@ private:
         const bool leaf_level = (st.plies - 1 <= 1);
         float sum_cf[SLOT_COUNT]{};
 
-        struct DummyStem {
-            alignas(32) float cont_stem[1024], cont_inp[160];
-            alignas(32) float race_stem[1024], race_inp[160];
-            bool has_cont = false, has_race = false;
-        };
         float nomove_leaf_cf[SLOT_COUNT]{};
         bool have_nomove_leaf = false;
 
@@ -2442,8 +2358,7 @@ private:
             if (st.roll_no_moves[r]) {
                 if (leaf_level) {
                     if (!have_nomove_leaf) {
-                        DummyStem ds{};
-                        eval_leaf_slots(st.board, flip(st.board), st.exp_aci, st.exp_cci, -1, ds, nomove_leaf_cf);
+                        eval_leaf_slots(st.board, flip(st.board), st.exp_aci, st.exp_cci, nomove_leaf_cf);
                         have_nomove_leaf = true;
                     }
                     for (int s = 0; s < st.exp_cci; ++s) {
@@ -3373,14 +3288,11 @@ private:
             finish_v45_node(st, ch.data(), out_vals);
     }
 
-    template <typename StemBuf>
     void eval_leaf_slots(
         const Board& post_b,
         const Board& opp_b,
         const CubeInfo* exp_aci,
         int exp_cci,
-        int /*parent_head*/,
-        StemBuf& /*ds*/,
         float* out_cf) const
     {
         const int award = dcfn_detail::exact_board_award(opp_b);
@@ -5292,43 +5204,6 @@ private:
         }
     }
 
-    float eval_v6_single_val(const Board& roller_board,
-                             const CubeInfo& roller_ci,
-                             bool ica,
-                             CubefulOutcomes* out_outcomes = nullptr) const
-    {
-        const GameResult over = check_game_over(roller_board);
-        int award = static_cast<int>(over);
-        if (!award) award = ridge_detail::certain_next_award(roller_board, player_borne_off(roller_board));
-        if (award != 0) {
-            if (over != GameResult::NOT_OVER || !ica || !can_double(roller_ci)) {
-                if (out_outcomes) *out_outcomes = dcfn_detail::terminal_award_outcomes(award, roller_ci);
-                return dcfn_detail::award_equity_norm(award, roller_ci);
-            }
-            CubeInfo tk = roller_ci;
-            tk.cube_value = 2 * roller_ci.cube_value;
-            tk.owner = CubeOwner::OPPONENT;
-            const auto o_nd = out_outcomes ? dcfn_detail::terminal_award_outcomes(award, roller_ci) : CubefulOutcomes{};
-            const auto o_tk = out_outcomes ? dcfn_detail::terminal_award_outcomes(award, tk) : CubefulOutcomes{};
-            const auto cd = dcfn_detail::combine_nd_take_direct(
-                dcfn_detail::award_equity_norm(award, roller_ci),
-                dcfn_detail::award_equity_norm(award, tk),
-                roller_ci, std::numeric_limits<float>::infinity(),
-                out_outcomes ? &o_nd : nullptr,
-                out_outcomes ? &o_tk : nullptr);
-            if (out_outcomes) *out_outcomes = cd.outcomes_optimal;
-            return cd.optimal_equity;
-        }
-
-        const Board post_b = flip(roller_board);
-        dcfn_v6::BoardSummaryV6 sum{};
-        v6_.encode_single_board_summary(roller_board, post_b, sum);
-        auto& cctx = get_compiled_ctx_v6(roller_ci, ica);
-        const float raw_v = eval_summary_v6(sum, cctx, roller_ci, out_outcomes);
-        const auto bounds = dcfn_detail::structural_bounds(sum.limits, roller_ci);
-        return (bounds.high - bounds.low <= 1e-6f) ? bounds.low : bounds.apply(raw_v);
-    }
-
     DirectCubeDecision eval_cube_from_summary_v6(const dcfn_v6::BoardSummaryV6& sum,
                                                  const CubeInfo& roller_ci,
                                                  bool with_outcomes) const
@@ -6151,231 +6026,6 @@ public:
             outs[pos_idx] = eval_cube_from_summary_v6(sum, rci, with_outcomes);
         }
     }
-
-private:
-    float eval_v6_21rolls(const Board& roller_b,
-                          const CubeInfo& roller_ci,
-                          const BearoffDB* train_bdb,
-                          float* out_roll_eq21 = nullptr,
-                          Board* out_roll_post21 = nullptr,
-                          uint8_t* out_roll_has21 = nullptr) const
-    {
-        const GameResult over0 = check_game_over(roller_b);
-        if (over0 != GameResult::NOT_OVER) {
-            const float v = dcfn_detail::award_equity_norm(static_cast<int>(over0), roller_ci);
-            if (out_roll_eq21) for (int r = 0; r < 21; ++r) out_roll_eq21[r] = v;
-            if (out_roll_has21) std::memset(out_roll_has21, 0, 21);
-            return v;
-        }
-        if (train_bdb && train_bdb->is_loaded() && cube_is_dead(roller_ci) && train_bdb->is_bearoff(roller_b) && !out_roll_post21) {
-            const auto p = train_bdb->lookup_probs(roller_b, /*post_move=*/false);
-            float v = 0.0f;
-            if (roller_ci.is_money()) {
-                v = 2.0f * p[0] - 1.0f + p[1] + p[2] - p[3] - p[4];
-            } else {
-                const float mwc = cubeless_mwc(p, roller_ci.match.away1, roller_ci.match.away2,
-                                               roller_ci.cube_value, roller_ci.match.is_crawford);
-                v = mwc2eq(mwc, roller_ci.match.away1, roller_ci.match.away2,
-                           roller_ci.cube_value, roller_ci.match.is_crawford);
-            }
-            if (out_roll_eq21) for (int r = 0; r < 21; ++r) out_roll_eq21[r] = v;
-            return v;
-        }
-
-        const CubeInfo opp_ci = flip_cube_perspective(roller_ci);
-        const bool opp_ica = can_double(opp_ci);
-        const bool opp_dead_bdb = (train_bdb && train_bdb->is_loaded() && cube_is_dead(opp_ci));
-
-        const Board par_opp_b = flip(roller_b);
-        bool pre_race = false;
-        int base_front = 0;
-        int root_regime20 = -1;
-        int par_bo4[4]{};
-        alignas(64) float p0_base[dcfn_v6::MAX_S2];
-        alignas(64) float par_g51[dcfn_v6::MAX_GLOB_DIM];
-        const int par_spec = v6_.classify_board_v6(par_opp_b, roller_b, pre_race, par_g51, nullptr, nullptr, nullptr, 0, &base_front, -1, &root_regime20);
-        const int par_stem_id = pre_race ? v6_.race_stem_for_spec(par_spec) : v6_.cont_stem_for_spec(par_spec);
-        if (!pre_race) {
-            v6_.cont_stems[static_cast<size_t>(par_stem_id)].compute_preact(roller_b, par_g51, p0_base, par_bo4);
-        } else {
-            v6_.race_stems[static_cast<size_t>(par_stem_id)].compute_preact(roller_b, par_g51, p0_base, par_bo4);
-        }
-        const float* base_aux80 = (!pre_race) ? (par_g51 + 7) : nullptr;
-
-        struct RollUidRef { int8_t roll_idx; int16_t uid; };
-        static thread_local std::vector<Board> tls_uniq_pb;
-        static thread_local std::vector<float> tls_h0;
-        static thread_local std::vector<dcfn_v6::BoardSummaryV6> tls_sum;
-        static thread_local std::vector<RollUidRef> tls_refs;
-        static thread_local std::vector<Board> tls_cands;
-        tls_uniq_pb.clear();
-        tls_refs.clear();
-        if (tls_sum.size() < 512u) {
-            tls_sum.resize(512u);
-            tls_h0.resize(512u * dcfn_v6::MAX_S);
-        }
-
-        static constexpr size_t DEDUP_SZ = 1024;
-        uint64_t ht_key[DEDUP_SZ]{};
-        int16_t ht_uid[DEDUP_SZ];
-
-        float best_eq[21];
-        Board best_post[21]{};
-        uint8_t has_mv[21]{};
-        for (int r = 0; r < 21; ++r) best_eq[r] = -1e30f;
-        bool need_pass_eval = false;
-
-        for (int r = 0; r < 21; ++r) {
-            const auto& rl = dcfn_detail::ROLLS_21[r];
-            tls_cands.clear();
-            possible_boards_unsorted(roller_b, rl.d1, rl.d2, tls_cands);
-            if (tls_cands.empty()) {
-                has_mv[r] = 0;
-                need_pass_eval = true;
-                continue;
-            }
-            has_mv[r] = 1;
-            for (const Board& pb : tls_cands) {
-                const uint64_t hk = dcfn_detail::hash_board26_fast(pb);
-                size_t idx = static_cast<size_t>(hk) & (DEDUP_SZ - 1u);
-                int16_t hit_uid = -1;
-                while (ht_key[idx] != 0ULL) {
-                    if (ht_key[idx] == hk && tls_uniq_pb[static_cast<size_t>(ht_uid[idx])] == pb) {
-                        hit_uid = ht_uid[idx];
-                        break;
-                    }
-                    idx = (idx + 1u) & (DEDUP_SZ - 1u);
-                }
-                if (hit_uid >= 0) {
-                    tls_refs.push_back({static_cast<int8_t>(r), hit_uid});
-                    continue;
-                }
-
-                const Board ob = flip(pb);
-                const GameResult gov = check_game_over(ob);
-                int aw = static_cast<int>(gov);
-                if (!aw) aw = ridge_detail::certain_next_award(ob, player_borne_off(ob));
-                if (aw != 0) {
-                    float eq_c = 0.0f;
-                    if (gov != GameResult::NOT_OVER || !opp_ica) {
-                        eq_c = -dcfn_detail::award_equity_norm(aw, opp_ci);
-                    } else {
-                        CubeInfo tk = opp_ci;
-                        tk.cube_value = 2 * opp_ci.cube_value;
-                        tk.owner = CubeOwner::OPPONENT;
-                        eq_c = -dcfn_detail::combine_nd_take_direct(
-                            dcfn_detail::award_equity_norm(aw, opp_ci),
-                            dcfn_detail::award_equity_norm(aw, tk),
-                            opp_ci).optimal_equity;
-                    }
-                    if (eq_c > best_eq[r] || (eq_c == best_eq[r] && pb < best_post[r])) {
-                        best_eq[r] = eq_c;
-                        best_post[r] = pb;
-                    }
-                    continue;
-                }
-                if (opp_dead_bdb && train_bdb->is_bearoff(ob)) {
-                    const auto p = train_bdb->lookup_probs(ob, /*post_move=*/false);
-                    float opp_v = 0.0f;
-                    if (opp_ci.is_money()) {
-                        opp_v = 2.0f * p[0] - 1.0f + p[1] + p[2] - p[3] - p[4];
-                    } else {
-                        const float mwc = cubeless_mwc(p, opp_ci.match.away1, opp_ci.match.away2,
-                                                       opp_ci.cube_value, opp_ci.match.is_crawford);
-                        opp_v = mwc2eq(mwc, opp_ci.match.away1, opp_ci.match.away2,
-                                       opp_ci.cube_value, opp_ci.match.is_crawford);
-                    }
-                    const float eq_c = -opp_v;
-                    if (eq_c > best_eq[r] || (eq_c == best_eq[r] && pb < best_post[r])) {
-                        best_eq[r] = eq_c;
-                        best_post[r] = pb;
-                    }
-                    continue;
-                }
-
-                const size_t slot = tls_uniq_pb.size();
-                if (slot + 2u > tls_sum.size()) {
-                    tls_sum.resize(slot + 256u);
-                    tls_h0.resize((slot + 256u) * dcfn_v6::MAX_S);
-                }
-                auto& sum = tls_sum[slot];
-                bool cf = false;
-                alignas(64) float g51[dcfn_v6::MAX_GLOB_DIM];
-                sum.spec_id = static_cast<int16_t>(v6_.classify_board_v6(
-                    ob, pb, cf, g51, &sum.limits,
-                    base_aux80 ? &roller_b : nullptr, base_aux80, base_front,
-                    nullptr, -1));
-                std::memcpy(sum.phase16, g51, dcfn_v6::PHASE_DIM * sizeof(float));
-                float* h0_dst = tls_h0.data() + slot * dcfn_v6::MAX_S;
-                if (cf) {
-                    const int r_sid = v6_.race_stem_for_spec(sum.spec_id);
-                    if (pre_race && r_sid == par_stem_id) {
-                        v6_.race_stems[static_cast<size_t>(r_sid)].apply_full_delta_to_h0(roller_b, par_bo4, par_g51, pb, g51, p0_base, h0_dst);
-                    } else {
-                        v6_.race_stems[static_cast<size_t>(r_sid)].compute_h0_direct(pb, g51, h0_dst);
-                    }
-                } else {
-                    const int c_sid = v6_.cont_stem_for_spec(sum.spec_id);
-                    if (!pre_race && c_sid == par_stem_id) {
-                        v6_.cont_stems[static_cast<size_t>(c_sid)].apply_full_delta_to_h0(roller_b, par_bo4, par_g51, pb, g51, p0_base, h0_dst);
-                    } else {
-                        v6_.cont_stems[static_cast<size_t>(c_sid)].compute_h0_direct(pb, g51, h0_dst);
-                    }
-                }
-
-                const int16_t uid = static_cast<int16_t>(slot);
-                if (slot < 768u) {
-                    ht_key[idx] = hk;
-                    ht_uid[idx] = uid;
-                }
-                tls_uniq_pb.push_back(pb);
-                tls_refs.push_back({static_cast<int8_t>(r), uid});
-            }
-        }
-
-        const int n_uniq = static_cast<int>(tls_uniq_pb.size());
-        if (n_uniq > 0) {
-            run_v6_grouped_trunks(tls_h0.data(), n_uniq, nullptr, tls_sum.data(), /*need_cl6=*/false);
-            static thread_local std::vector<float> tls_eq;
-            if (static_cast<int>(tls_eq.size()) < n_uniq) tls_eq.resize(static_cast<size_t>(std::max(64, n_uniq)));
-            auto& cctx = get_compiled_ctx_v6(opp_ci, opp_ica);
-            for (int j = 0; j < n_uniq; ++j) {
-                const auto& sum = tls_sum[static_cast<size_t>(j)];
-                const float raw_v = eval_summary_v6(sum, cctx, opp_ci, nullptr);
-                const auto bnds = dcfn_detail::structural_bounds(sum.limits, opp_ci);
-                const float opp_v = (bnds.high - bnds.low <= 1e-6f) ? bnds.low : bnds.apply(raw_v);
-                tls_eq[static_cast<size_t>(j)] = -opp_v;
-            }
-            for (const auto& rf : tls_refs) {
-                const int r = rf.roll_idx;
-                const auto uid = static_cast<size_t>(rf.uid);
-                const float eq_c = tls_eq[uid];
-                const Board& pb = tls_uniq_pb[uid];
-                if (eq_c > best_eq[r] || (eq_c == best_eq[r] && pb < best_post[r])) {
-                    best_eq[r] = eq_c;
-                    best_post[r] = pb;
-                }
-            }
-        }
-        if (need_pass_eval) {
-            const float pass_eq = -eval_v6_single_val(par_opp_b, opp_ci, opp_ica, nullptr);
-            for (int r = 0; r < 21; ++r) {
-                if (!has_mv[r]) best_eq[r] = pass_eq;
-            }
-        }
-
-        double mean_eq_v6 = 0.0;
-        for (int r = 0; r < 21; ++r) {
-            mean_eq_v6 += (static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0) * static_cast<double>(best_eq[r]);
-            if (out_roll_eq21) out_roll_eq21[r] = best_eq[r];
-            if (out_roll_post21) out_roll_post21[r] = best_post[r];
-            if (out_roll_has21) out_roll_has21[r] = has_mv[r];
-        }
-        return static_cast<float>(mean_eq_v6);
-    }
-
-    // Parallel multi-context 21-roll Bellman self-play + seeded-curriculum collector
-
 };
 
 } // namespace bgbot

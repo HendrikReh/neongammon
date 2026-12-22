@@ -64,6 +64,13 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   `batch_post_move_evaluate` 4 ms instead of 52 ms. For 512 positions `batch_checker_play` adds 6 ms instead of 19 ms.
   Move probabilities and outcome tables are now computed when first read. Results are bit-identical.
 
+### Removed
+
+- **Leftovers in the native Stage 13 engine:** `bgbot_cpp.DirectCubefulEngine` and its `load` now take one argument, the
+  `.dcfn` path. The two other paths were ignored. `is_v4`, `is_v5`, `is_v6`, `uses_avx_vnni`, `set_canonical_1ply` and
+  `canonical_1ply` are gone; `simd_backend` still names the active kernels. Unused C++ functions, the Windows-only code
+  and the `BGBOT_BUILD_APPS` CMake option, which had no effect, were removed too. Results are bit-identical.
+
 ### Upgrade notes
 
 - **Rebuild `bgbot_cpp` in source checkouts:** the native extension ABI is now `5`.

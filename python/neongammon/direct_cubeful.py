@@ -491,10 +491,10 @@ def resolve_direct_weights(
     *,
     weights: WeightConfig | None = None,
     model: str = "stage13",
-) -> tuple[str, str, str]:
-    """Resolve native ``DirectCubefulEngine`` constructor arguments ``("", "", dcfn_path)``."""
+) -> str:
+    """Return the path of the ``.dcfn`` file to load in a native ``DirectCubefulEngine``."""
     if dcfn_path is not None:
-        return "", "", str(dcfn_path)
+        return str(dcfn_path)
     if weights is None:
         weights = WeightConfig.from_model(model)
     if getattr(weights, "strategy_type", None) != "direct_cubeful":
@@ -504,7 +504,7 @@ def resolve_direct_weights(
     weights.validate()
     paths = weights.weight_paths_list
     if len(paths) == 1:
-        return "", "", str(paths[0])
+        return str(paths[0])
     raise ValueError(f"Expected 1 .dcfn weight file for direct_cubeful, got {len(paths)}")
 
 
@@ -575,8 +575,8 @@ class DirectCubefulAnalyzer:
         if engine is not None:
             self._engine = engine
         else:
-            paths = resolve_direct_weights(dcfn_path, weights=weights, model=model)
-            self._engine = bgbot_cpp.DirectCubefulEngine(*paths)
+            path = resolve_direct_weights(dcfn_path, weights=weights, model=model)
+            self._engine = bgbot_cpp.DirectCubefulEngine(path)
             self._engine.set_bifurcation_policy(int(bifurcation_policy), 0.005)
 
     @property

@@ -68,7 +68,7 @@ def test_wheel_bundles_exact_weights_for_supported_models():
         assert weight_path.name in BUNDLED_ASSET_SHA256
         verify_file_sha256(weight_path)
         if weight_path.suffix == ".dcfn":
-            eng = bgbot_cpp.DirectCubefulEngine("", "", str(weight_path))
+            eng = bgbot_cpp.DirectCubefulEngine(str(weight_path))
             assert eng is not None
         else:
             w_h, _, _, _ = read_weights(str(weight_path))

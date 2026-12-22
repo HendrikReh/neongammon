@@ -74,7 +74,7 @@ std::array<float, NN_OUTPUTS> NNStrategy::evaluate_probs(
 }
 
 int NNStrategy::best_move_index(const std::vector<Board>& candidates,
-                                bool pre_move_is_race) const {
+                                bool /*pre_move_is_race*/) const {
     const int n = static_cast<int>(candidates.size());
     if (n <= 1) return 0;
 

@@ -77,13 +77,7 @@ static constexpr int CHUNK_V6       = 24;  // 4 full MR=6 tiles
 
 inline bool detect_avx_vnni() {
 #if defined(BGBOT_DCFN_AVX2)
-#if defined(_MSC_VER)
-    int info[4]{};
-    __cpuid(info, 0);
-    if (info[0] < 7) return false;
-    __cpuidex(info, 7, 1);
-    return (info[0] & (1 << 4)) != 0;
-#elif defined(BGBOT_DCFN_VNNI_PRAGMA)
+#if defined(BGBOT_DCFN_VNNI_PRAGMA)
     unsigned int eax, ebx, ecx, edx;
     if (!__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) || eax < 1) return false;
     __cpuid_count(7, 1, eax, ebx, ecx, edx);
@@ -140,18 +134,8 @@ inline float fp16_to_fp32_scalar(uint16_t h) {
 }
 
 #if defined(BGBOT_DCFN_AVX2)
-static inline __m256 load_fp16x8(const uint16_t* p) {
-#if defined(_MSC_VER) || defined(__F16C__)
-    return _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
-#else
-    alignas(32) float tmp[8];
-    for (int i = 0; i < 8; ++i) tmp[i] = fp16_to_fp32_scalar(p[i]);
-    return _mm256_load_ps(tmp);
-#endif
-}
-
 static inline __m256 load_fp16x8_aligned(const uint16_t* p) {
-#if defined(_MSC_VER) || defined(__F16C__)
+#if defined(__F16C__)
     return _mm256_cvtph_ps(_mm_load_si128(reinterpret_cast<const __m128i*>(p)));
 #else
     alignas(32) float tmp[8];
@@ -177,7 +161,7 @@ static inline __m256i dpbusd_avx2_exact(__m256i acc, __m256i a_u8, __m256i b_i8)
 
 template <bool UseVnni>
 static inline __m256i dpbusd_dispatch(__m256i acc, __m256i a_u8, __m256i b_i8) {
-#if defined(_MSC_VER) || defined(__AVXVNNI__) || defined(BGBOT_DCFN_VNNI_PRAGMA)
+#if defined(__AVXVNNI__) || defined(BGBOT_DCFN_VNNI_PRAGMA)
     if constexpr (UseVnni) {
         return _mm256_dpbusd_avx_epi32(acc, a_u8, b_i8);
     }
@@ -795,32 +779,6 @@ inline int classify_and_encode_v6(const Board& roller_b,
         compute_deep_bg_extra32(roller_b, h20, out112 + CONT_GLOB_DIM);
     }
     return spec_id;
-}
-
-inline int classify_v6_regime(const Board& roller_b, const Board& post_b, int n_cont_specs = 8, int n_race_specs = 2) {
-    int p_on = roller_b[25], o_on = roller_b[0];
-    int rp = p_on * 25, op = o_on * 25;
-    int max_p_pt = (p_on > 0) ? 25 : 0;
-    int min_o_pt = (o_on > 0) ? 0 : 25;
-    for (int pt = 1; pt <= 24; ++pt) {
-        const int v = roller_b[pt];
-        if (v > 0) {
-            p_on += v; rp += v * pt;
-            if (pt > max_p_pt) max_p_pt = pt;
-        } else if (v < 0) {
-            const int av = -v; o_on += av; op += av * (25 - pt);
-            if (pt < min_o_pt) min_o_pt = pt;
-        }
-    }
-    if (max_p_pt < min_o_pt) {
-        if (n_race_specs <= 1) return n_cont_specs;
-        return (std::max(rp, op) <= 70) ? n_cont_specs : (n_cont_specs + 1);
-    }
-    const int h20 = std::clamp(hnfl_detail::classify_contact_regime20(post_b), 0, 19);
-    const int deep_role = (n_cont_specs == 35 && h20 >= 17)
-        ? classify_deep_bg_role_fast(roller_b, post_b, h20, rp, op)
-        : 0;
-    return map_contact20_to_spec(h20, n_cont_specs, op >= rp, (rp + op) >= 215, deep_role);
 }
 
 struct SpecialistV6 {
@@ -1907,13 +1865,6 @@ struct UnifiedDcfnV6 {
                 load_one_spec(specs[static_cast<size_t>(n_specs + k)], deep_S, deep_B, deep_M, deep_L);
             }
         }
-    }
-
-    inline int deep_bg_child_pin_v63(const Board& mover_board) const {
-        if (!has_deep_bg_v63) return -1;
-        const Board par_opp_b = flip(mover_board);
-        const int ps = classify_v6_regime(par_opp_b, mover_board, n_cont_specs, n_race_specs);
-        return (ps >= 29 && ps < n_cont_specs) ? (100 + ps) : -1;
     }
 
     inline int classify_board_v6(const Board& roller_b,

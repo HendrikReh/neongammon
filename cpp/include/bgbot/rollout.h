@@ -300,7 +300,6 @@ public:
         RolloutProgressCallback progress = nullptr) const;
 
     // ---- Recorded rollouts (Rollout Simulator / Stage 13 path recording) ----
-    static constexpr int RECORD_TOP_K = 5;
     static constexpr uint8_t RECORD_PLY_EXACT = 255;
 
     struct RecordedCandidate {
@@ -588,7 +587,7 @@ private:
 
     Board run_phase4_select_move(
         const Board& board, int move_num, int actual_idx,
-        bool do_vr, bool using_base, bool can_reuse_vr_idx,
+        bool do_vr, bool using_base,
         bool use_cubeful_select_now, float cube_x,
         const Strategy& current_strat,
         const CubefulBranch branches[], int n_branches,
