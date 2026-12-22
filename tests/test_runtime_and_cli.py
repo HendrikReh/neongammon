@@ -41,7 +41,7 @@ def _run_isolated(script: str, *args: str) -> subprocess.CompletedProcess[str]:
 def test_abi_version_mismatch_produces_actionable_error_everywhere(bad_abi):
     import bgbot_cpp
 
-    assert bgbot_cpp.ABI_VERSION == 4
+    assert bgbot_cpp.ABI_VERSION == 5
 
     paths = [
         str(_import_root()),
@@ -392,8 +392,8 @@ def test_runtime_info_when_native_is_unavailable(monkeypatch):
     from neongammon import runtime as rt
 
     info = rt.runtime_info()
-    assert info["abi_version"] == 4
-    assert info["expected_abi_version"] == 4
+    assert info["abi_version"] == 5
+    assert info["expected_abi_version"] == 5
 
     def _fail():
         raise ImportError("no native")

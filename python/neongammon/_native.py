@@ -8,7 +8,7 @@ import importlib
 from typing import Any
 
 #: Expected ``bgbot_cpp.ABI_VERSION`` matching this Python package.
-EXPECTED_ABI_VERSION: int = 4
+EXPECTED_ABI_VERSION: int = 5
 
 _REQUIRED_SYMBOLS: tuple[str, ...] = (
     "ABI_VERSION",

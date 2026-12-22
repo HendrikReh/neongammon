@@ -585,3 +585,89 @@ def test_stage13_simulator_reconstructs_no_double(checker, cube):
     assert vr / 36 == pytest.approx(az.cube_action(CONTACT).equity_nd, abs=2e-6)
     assert set(rec["end_kind"]) == {1, 2}
     assert not rec["luck_valid"][rec["step_offset"]].any()
+
+
+_CAPPED_BEAVER = [0, 0, 0, 0, 3, 3, 3] + [0] * 14 + [-4, -3, -2, 0, 0]
+
+
+def _full(**kw) -> BgBotAnalyzer:
+    return BgBotAnalyzer(weights=_w13(), eval_level="rollout", truncation_depth=5,
+                         parallel_threads=4, seed=42, **kw)
+
+
+def _cube_values(r) -> list[float]:
+    return [r.equity_nd, r.equity_dt, r.equity_nd_se, r.equity_dt_se, r.equity_double_gap_se or 0.0,
+            r.probs.win, *r.outcomes_nd.probs78, *r.outcomes_dt.probs78]
+
+
+@pytest.mark.parametrize("board,cube", [
+    (CONTACT, {}),
+    (CONTACT, dict(away1=3, away2=5)),
+    (CONTACT, dict(cube_value=2, cube_owner="opponent")),
+    (_CAPPED_BEAVER, dict(max_cube_value=4)),
+])
+def test_stage13_batches_equal_one_long_rollout(board, cube):
+    batched = _full(n_trials=36, target_se=1e-9, max_batches=4).cube_action(board, **cube)
+    fixed = _full(n_trials=144).cube_action(board, **cube)
+    assert _cube_values(batched) == pytest.approx(_cube_values(fixed), abs=1e-6)
+    assert batched.optimal_action == fixed.optimal_action
+
+
+def test_stage13_target_se_stops_once_both_errors_reach_it():
+    one = _full(n_trials=36).cube_action(CONTACT)
+    assert one.equity_dt_se > 0.02
+    reports = []
+    r = _full(n_trials=36, target_se=0.02).cube_action(
+        CONTACT, progress_callback=lambda done, total, _: reports.append((done, total)))
+    assert 0 < r.equity_nd_se <= 0.02 and 0 < r.equity_dt_se <= 0.02
+    done, total = reports[-1]
+    assert done == total and total > 36 and total % 36 == 0
+    # One batch fewer had not reached the target yet.
+    before = _full(n_trials=total - 36).cube_action(CONTACT)
+    assert max(before.equity_nd_se, before.equity_dt_se) > 0.02
+    # A loose target stops after the first batch.
+    assert _cube_values(_full(n_trials=36, target_se=1.0).cube_action(CONTACT)) == _cube_values(one)
+
+
+def test_stage13_target_se_with_partial_blocks_and_single_trials():
+    reports = []
+    r = _full(n_trials=37, target_se=1e-9, max_batches=3).cube_action(
+        CONTACT, progress_callback=lambda done, total, _: reports.append((done, total)))
+    assert reports[-1] == (111, 111)
+    assert 0 < r.equity_nd_se < 1
+    # A single trial has no error estimate and must not count as converged.
+    assert _full(n_trials=1, target_se=0.5, max_batches=2).cube_action(CONTACT).equity_nd_se > 0
+
+
+def test_stage13_checker_play_and_post_move_honor_target_se():
+    batched = _full(n_trials=36, target_se=1e-9, max_batches=3)
+    fixed = _full(n_trials=108)
+    a, b = batched.checker_play(CONTACT, 3, 1).moves, fixed.checker_play(CONTACT, 3, 1).moves
+    assert [m.board for m in a] == [m.board for m in b]
+    assert [m.equity for m in a] == pytest.approx([m.equity for m in b], abs=1e-6)
+    assert [m.std_error or 0 for m in a] == pytest.approx([m.std_error or 0 for m in b], abs=1e-6)
+    pa, pb = batched.post_move_analytics(CONTACT), fixed.post_move_analytics(CONTACT)
+    assert (pa.cubeful_equity, pa.cubeful_se) == pytest.approx((pb.cubeful_equity, pb.cubeful_se), abs=1e-6)
+
+
+def test_stage13_cancel_in_a_later_batch():
+    az = _full(n_trials=36, target_se=1e-9, max_batches=1000)
+    with pytest.raises(RolloutCancelled):
+        az.cube_action(CONTACT, progress_callback=lambda done, total, _: az.cancel() if done > 40 else None)
+    az.reset_cancel()
+    assert az._direct_analyzer is not None
+
+
+@pytest.mark.parametrize("kw", [
+    dict(target_se=-0.1), dict(target_se=float("nan")), dict(target_se=float("inf")),
+    dict(target_se=0.1, max_batches=0), dict(target_se=0.1, max_batches=1.5), dict(prefilter_threshold=0.1),
+])
+def test_stage13_rejects_bad_rollout_settings(kw):
+    with pytest.raises(ValueError, match=next(reversed(kw))):
+        _full(**kw)
+
+
+def test_stage13_truncated_presets_reject_prefilter_threshold():
+    for level in ("truncated2", "truncated3"):
+        with pytest.raises(ValueError, match="prefilter_threshold"):
+            BgBotAnalyzer(weights=_w13(), eval_level=level, prefilter_threshold=0.2)

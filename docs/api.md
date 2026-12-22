@@ -733,7 +733,7 @@ result = rollout_1t_cube.cube_decision(
 - `BgBotAnalyzer` defaults to `ultra_late_threshold=9999` (no late 1-ply drop); C++ `RolloutConfig` defaults to `2` (fast for short truncated rollouts).
 - Set `ultra_late_threshold=9999` whenever running full rollouts (`truncation_depth=0`) directly through C++ with N-ply or rollout evaluators.
 
-**Adaptive stopping (`target_se` / `max_batches`):** `BgBotAnalyzer(eval_level="rollout", target_se=0.01, max_batches=50)` runs batches until standard error reaches `target_se` (or `max_batches` is hit); `target_se=0.0` (default) runs a fixed `n_trials`.
+**Adaptive stopping (`target_se` / `max_batches`):** `BgBotAnalyzer(eval_level="rollout", target_se=0.01, max_batches=50)` runs batches until standard error reaches `target_se` (or `max_batches` is hit); `target_se=0.0` (default) runs a fixed `n_trials`. On Stage 13 both reported errors (`equity_nd_se`, `equity_dt_se`) must reach the target. See [rollout.md](rollout.md) for the Stage 11R rule.
 
 **Progress callback & cancellation**: `rollout.cube_decision()` accepts
 `progress=callable` — called with `(completed, total)` periodically during
