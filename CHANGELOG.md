@@ -31,6 +31,10 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **`scripts/aggregate_xg_pr.py --re-eval-trunc-depth` works on Stage 13:** it now changes only the truncation depth
   of the chosen preset. Removed `--re-eval-ultra-late`, and `--ultra-late` and `--cubeful-late` from
   `scripts/bench_3t.py`, which had no effect on Stage 13.
+- **`DirectCubefulAnalyzer` and `DirectCubefulEngine` reject invalid cube owners:** unknown names and numbers were
+  evaluated as another cube, or raised `KeyError` in rollouts. They now raise `ValueError` everywhere. Names in any
+  case, `CubeOwner` values and the codes 0-2 work on every path; `DirectCubefulEngine.cube_action` and `checker_play`
+  no longer read `"Opponent"` as centered. `BgBotAnalyzer` already checked owners and is unchanged.
 
 ### Upgrade notes
 

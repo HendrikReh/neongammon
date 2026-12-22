@@ -56,30 +56,37 @@ private:
     std::exception_ptr err_;
 };
 
-CubeOwner parse_owner_handle(const py::handle& owner_obj) {
-    if (PyUnicode_CheckExact(owner_obj.ptr())) {
-        Py_ssize_t sz = 0;
-        const char* s = PyUnicode_AsUTF8AndSize(owner_obj.ptr(), &sz);
-        if (s && sz > 0) {
-            const char c0 = s[0];
-            if (c0 == 'p' || c0 == 'P') return CubeOwner::PLAYER;
-            if (c0 == 'o' || c0 == 'O') return CubeOwner::OPPONENT;
+// Accepts centered/player/opponent in any case, 0/1/2, or a CubeOwner.
+// Anything else raises ValueError.
+CubeOwner parse_owner(const py::handle& owner) {
+    PyObject* const o = owner.ptr();
+    long code = -1;
+    if (PyUnicode_Check(o)) {
+        static constexpr const char* names[] = {"centered", "player", "opponent"};
+        for (int i = 0; i < 3; ++i) {
+            const Py_ssize_t len = static_cast<Py_ssize_t>(std::strlen(names[i]));
+            if (PyUnicode_GetLength(o) != len) continue;
+            Py_ssize_t k = 0;
+            while (k < len) {
+                const Py_UCS4 c = PyUnicode_ReadChar(o, k);
+                const Py_UCS4 lower = (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+                if (lower != static_cast<Py_UCS4>(names[i][k])) break;
+                ++k;
+            }
+            if (k == len) { code = i; break; }
         }
-        return CubeOwner::CENTERED;
+    } else if (PyLong_CheckExact(o)) {  // not bool
+        int overflow = 0;
+        code = PyLong_AsLongAndOverflow(o, &overflow);
+        if (overflow != 0) code = -1;
+    } else if (py::isinstance<CubeOwner>(owner)) {
+        code = static_cast<long>(py::cast<CubeOwner>(owner));
     }
-    if (PyLong_CheckExact(owner_obj.ptr())) {
-        const long oc = PyLong_AsLong(owner_obj.ptr());
-        if (oc == 1) return CubeOwner::PLAYER;
-        if (oc == 2) return CubeOwner::OPPONENT;
-        return CubeOwner::CENTERED;
+    if (code < 0 || code > 2) {
+        throw py::value_error("Invalid cube owner " + std::string(py::repr(owner)) +
+                              ". Expected centered, player, or opponent.");
     }
-    return py::cast<CubeOwner>(owner_obj);
-}
-
-CubeOwner parse_owner_str(const std::string& owner) {
-    if (owner == "player" || owner == "PLAYER") return CubeOwner::PLAYER;
-    if (owner == "opponent" || owner == "OPPONENT") return CubeOwner::OPPONENT;
-    return CubeOwner::CENTERED;
+    return static_cast<CubeOwner>(code);
 }
 
 Board parse_board_handle(const py::handle& board_obj) {
@@ -128,7 +135,7 @@ CubeInfo parse_dict_ci(const DirectCubefulEngine& eng,
     const int cv = d.contains("cube_value") ? py::cast<int>(d["cube_value"]) : 1;
     CubeOwner ow = CubeOwner::CENTERED;
     if (d.contains("cube_owner")) {
-        ow = parse_owner_handle(d["cube_owner"]);
+        ow = parse_owner(d["cube_owner"]);
     }
     const int a1 = d.contains("away1") ? py::cast<int>(d["away1"]) : 0;
     const int a2 = d.contains("away2") ? py::cast<int>(d["away2"]) : 0;
@@ -556,10 +563,10 @@ void bind_direct_cubeful(py::module_& m) {
         .def("bifurcation_policy", &DirectCubefulEngine::bifurcation_policy)
         .def("clear_search_cache", &DirectCubefulEngine::clear_search_cache)
         .def("choose_move_1ply", [](const DirectCubefulEngine& eng, const std::vector<int>& board,
-                                    int d1, int d2, int cube, const std::string& owner,
+                                    int d1, int d2, int cube, const py::handle& owner,
                                     bool jacoby, bool beaver, int cap, int gammonless) {
             const auto b = list_to_board(board);
-            const auto ci = make_direct_ci(eng, cube, parse_owner_str(owner), 0, 0, false,
+            const auto ci = make_direct_ci(eng, cube, parse_owner(owner), 0, 0, false,
                                            jacoby, beaver, cap, gammonless);
             const auto moves = eng.analyze_checker_1ply(b, d1, d2, ci, false, true);
             return moves.empty() ? b : moves.front().board;
@@ -568,7 +575,7 @@ void bind_direct_cubeful(py::module_& m) {
         .def("cube_action", [](const DirectCubefulEngine& eng,
                                const py::handle& board_obj,
                                int cube_value,
-                               const std::string& cube_owner,
+                               const py::handle& cube_owner,
                                int away1,
                                int away2,
                                bool is_crawford,
@@ -580,7 +587,7 @@ void bind_direct_cubeful(py::module_& m) {
                                py::object details,
                                int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_str(cube_owner),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(cube_owner),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             if (n_plies <= 1) {
@@ -639,7 +646,7 @@ void bind_direct_cubeful(py::module_& m) {
                                     int n_threads,
                                     int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_handle(owner_obj),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             DirectCubeDecision cd;
@@ -678,7 +685,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 int die1,
                                 int die2,
                                 int cube_value,
-                                const std::string& cube_owner,
+                                const py::handle& cube_owner,
                                 int away1,
                                 int away2,
                                 bool is_crawford,
@@ -692,7 +699,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 int n_threads,
                                 int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_str(cube_owner),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(cube_owner),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             std::vector<Board> fb_vec;
@@ -734,7 +741,7 @@ void bind_direct_cubeful(py::module_& m) {
                                      int n_threads,
                                      int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_handle(owner_obj),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             std::vector<Board> fb_vec;
@@ -871,7 +878,7 @@ void bind_direct_cubeful(py::module_& m) {
                                           int gammonless) {
             const auto& eng = py::cast<const DirectCubefulEngine&>(eng_self);
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_handle(owner_obj),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
@@ -971,7 +978,7 @@ void bind_direct_cubeful(py::module_& m) {
             const auto& eng = py::cast<const DirectCubefulEngine&>(eng_self);
             const bool board_is_list = PyList_CheckExact(board_obj.ptr()) && PyList_GET_SIZE(board_obj.ptr()) == 26;
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner_handle(owner_obj),
+            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
@@ -1361,12 +1368,13 @@ void bind_direct_cubeful(py::module_& m) {
            py::arg("filter_max_moves") = 5, py::arg("filter_threshold") = 0.08f,
            py::arg("with_outcomes") = true)
         .def("record_paths", [](const DirectCubefulEngine& eng, const std::vector<int>& checkers,
-                                int cv, CubeOwner owner, int a1, int a2, bool crawford, bool jacoby,
+                                int cv, const py::handle& owner, int a1, int a2, bool crawford, bool jacoby,
                                 bool beaver, int cap, int basis, int trials, uint32_t seed, int threads,
                                 int checker, int late, int threshold, int cube, int cube_late, int leaf,
                                 const py::object& progress, int gammonless) {
             const Board board = list_to_board(checkers);
-            const CubeInfo ci = make_direct_ci(eng, cv, owner, a1, a2, crawford, jacoby, beaver, cap, gammonless);
+            const CubeInfo ci = make_direct_ci(eng, cv, parse_owner(owner), a1, a2, crawford, jacoby, beaver, cap,
+                                               gammonless);
             ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
             DirectCubefulEngine::RolloutHooks hooks;
             hooks.progress = bridge.callback();

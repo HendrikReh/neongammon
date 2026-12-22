@@ -27,6 +27,7 @@ import struct
 from typing import Any
 
 from ._native import load_native
+from ._primitives import resolve_owner
 from .strategies import _default_parallel_threads, _validate_thread_count
 from .types import Probabilities
 from .weights import WeightConfig
@@ -63,14 +64,6 @@ LEVEL_ALIASES: dict[str, tuple[str, int, str]] = {
 
 
 _PLY_LABELS: tuple[str, ...] = ("Rollout", "1-ply", "2-ply", "3-ply", "4-ply", "5-ply", "6-ply")
-_OWNER_CODE_MAP: dict[str, int] = {
-    "centered": 0,
-    "player": 1,
-    "opponent": 2,
-    "CENTERED": 0,
-    "PLAYER": 1,
-    "OPPONENT": 2,
-}
 
 
 def _eval_ply_to_label(eval_ply: int) -> str:
@@ -81,37 +74,14 @@ def _eval_ply_to_label(eval_ply: int) -> str:
     return f"{eval_ply}-ply"
 
 
-def _normalize_owner_code(owner: str | Any) -> int:
-    if isinstance(owner, str):
-        c = _OWNER_CODE_MAP.get(owner)
-        if c is not None:
-            return c
-        c = _OWNER_CODE_MAP.get(owner.lower())
-        if c is not None:
-            return c
-        raise KeyError(owner)
-    if owner == bgbot_cpp.CubeOwner.CENTERED:
-        return 0
-    if owner == bgbot_cpp.CubeOwner.PLAYER:
-        return 1
-    if owner == bgbot_cpp.CubeOwner.OPPONENT:
-        return 2
-    raise KeyError(owner)
-
-
 def _normalize_owner_str(owner: str | Any) -> str:
-    if isinstance(owner, str):
-        low = owner.lower()
-        if low in OWNER_NAMES:
-            return low
-        raise KeyError(owner)
-    if owner == bgbot_cpp.CubeOwner.CENTERED:
-        return "centered"
-    if owner == bgbot_cpp.CubeOwner.PLAYER:
-        return "player"
-    if owner == bgbot_cpp.CubeOwner.OPPONENT:
-        return "opponent"
-    raise KeyError(owner)
+    """Return the canonical owner name for a name in any case, a native
+    ``CubeOwner``, or its code 0-2. Raises ``ValueError`` for anything else."""
+    if type(owner) is int or isinstance(owner, bgbot_cpp.CubeOwner):
+        code = int(owner)
+        if 0 <= code < len(OWNER_NAMES):
+            return OWNER_NAMES[code]
+    return resolve_owner(owner)
 
 
 def _validate_direct_cube_limit(cube_value: int, max_cube_value: int) -> None:
@@ -810,6 +780,7 @@ class DirectCubefulAnalyzer:
         mode = _gammonless_mode(gammonless)
         if incl_2ply_details and self._mode == "ply" and self._code < 2:
             raise ValueError("incl_2ply_details requires at least 2-ply evaluation")
+        ow_str = _normalize_owner_str(cube_owner)
         is_m = away1 > 0 or away2 > 0
         eff_jac = False if is_m or gammonless else jacoby
         eff_bev = False if is_m else beaver
@@ -822,7 +793,7 @@ class DirectCubefulAnalyzer:
                 probs_tup, cl_eq, has_cl, p78,
                 sc_nd, so_nd, sc_dt, so_dt, sc_op, so_op,
             ) = self._engine.cube_action_fast(
-                board, cube_value, cube_owner, away1, away2, is_crawford,
+                board, cube_value, ow_str, away1, away2, is_crawford,
                 eff_jac, eff_bev, max_cube_value, self._code, self._threads, mode,
             )
             return DirectCubeResult(
@@ -843,7 +814,6 @@ class DirectCubefulAnalyzer:
                 probs=(Probabilities(*probs_tup) if has_cl else None),
                 cubeless_equity=(cl_eq if has_cl else None),
             )
-        ow_str = _normalize_owner_str(cube_owner)
         captured = {} if incl_2ply_details and self._mode == "ply" else None
         if self._mode == "ply":
             cd = self._engine.cube_action(
@@ -986,12 +956,13 @@ class DirectCubefulAnalyzer:
         raises ``bgbot_cpp.RolloutCancelled``."""
         _validate_direct_cube_limit(cube_value, max_cube_value)
         mode = _gammonless_mode(gammonless)
+        ow_str = _normalize_owner_str(cube_owner)
         is_m = away1 > 0 or away2 > 0
         eff_jac = False if is_m or gammonless else jacoby
         eff_bev = False if is_m else beaver
         if self._mode == "ply":
             rows, p78 = self._engine.checker_play_fast(
-                board, die1, die2, cube_value, cube_owner, away1, away2, is_crawford,
+                board, die1, die2, cube_value, ow_str, away1, away2, is_crawford,
                 eff_jac, eff_bev, max_cube_value, self._code,
                 self._filter_max_moves, self._filter_threshold, force_boards, self._threads, mode,
             )
@@ -1008,7 +979,6 @@ class DirectCubefulAnalyzer:
                 )
                 for idx, (b_py, eq, eq_diff, eply, p_tup, cl_eq, has_cl, sc, so) in enumerate(rows)
             ]
-        ow_str = _normalize_owner_str(cube_owner)
         req = dict(
             gammonless=mode,
             board=board,
