@@ -6,10 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(BGBOT_BUILD_PYTHON "Build the pybind11 Python extension" ON)
-# Kept as an option for callers passing -DBGBOT_BUILD_APPS=OFF; the Stage 5/8
-# benchmark/profiler targets were removed, and retained standalone C++ demos /
-# profilers live under BGBOT_BUILD_EXPERIMENTS.
-option(BGBOT_BUILD_APPS "Build benchmark/profiler executables" ON)
 option(BGBOT_BUILD_TESTS "Build standalone C++ unit tests" OFF)
 option(BGBOT_ENABLE_SANITIZERS "Enable ASan and UBSan on C++ targets" OFF)
 option(BGBOT_BUILD_EXPERIMENTS "Build experimental benchmark and profiler programs" OFF)

@@ -674,19 +674,6 @@ CubeDecision cube_decision_nply_with_details(
     const std::function<void()>& check_budget = {},
     std::array<float, NUM_OUTPUTS>* probs_out = nullptr);
 
-// Compute cube decision from cubeless pre-roll probabilities (Janowski conversion).
-// This is the simplest form of cubeful evaluation from any source of cubeless probs
-// (rollout, N-ply, etc.) — just applies Janowski to the given probs.
-// Same as cube_decision_1ply but with auto-detected cube efficiency.
-inline CubeDecision cube_decision_from_probs(
-    const std::array<float, NUM_OUTPUTS>& cubeless_probs,
-    const CubeInfo& cube,
-    const Board& board,
-    bool is_race_pos)
-{
-    return cube_decision_1ply(cubeless_probs, cube, board, is_race_pos);
-}
-
 // Clear this thread's cubeful evaluation cache (the per-thread,
 // cube-state-keyed memoization table used by the N-ply cubeful engine).
 // Entries persist across calls on a thread; call this before reusing a

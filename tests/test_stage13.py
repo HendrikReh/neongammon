@@ -915,7 +915,7 @@ def test_stage13_results_cross_a_process_pool():
 
 @pytest.fixture
 def weights_copy(tmp_path):
-    source = resolve_direct_weights()[2]
+    source = resolve_direct_weights()
     return shutil.copyfile(source, tmp_path / "copy.dcfn")
 
 
@@ -951,7 +951,7 @@ def test_stage13_replaced_weights_file_is_read_again(weights_copy):
         with pytest.raises(RuntimeError, match="Invalid DCFN magic"):
             bgbot_cpp.DirectCubefulEngine(path)
     with pytest.raises(RuntimeError, match="Invalid DCFN magic"):
-        engine.load("", "", path)
+        engine.load(path)
     assert engine.cube_action(CONTACT).equity_nd == expected
     weights_copy.unlink()
     with pytest.raises(RuntimeError, match="Cannot open DCFN file"):

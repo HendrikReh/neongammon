@@ -221,7 +221,6 @@ const char* game_plan_name(GamePlan gp);
 // 1 PureRace + 16 ordered (player, opponent) contact pairs.
 
 constexpr int NUM_PAIR_NNS = 17;
-constexpr int NUM_CONTACT_PAIRS = 16;
 
 // Compute pair index (0-15) from ordered (player, opponent) contact plans.
 // Both plans must be non-PURERACE (RACING=1, ATTACKING=2, PRIMING=3, ANCHORING=4).

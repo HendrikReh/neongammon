@@ -189,8 +189,7 @@ int check_move_pack(std::string_view pack, int idx) {
     return mode;
 }
 
-CubeInfo make_direct_ci(const DirectCubefulEngine& eng,
-                        int cube_value, CubeOwner ow,
+CubeInfo make_direct_ci(int cube_value, CubeOwner ow,
                         int away1, int away2, bool is_crawford,
                         bool jacoby, bool beaver, int max_cube_value,
                         int gammonless_mode)
@@ -205,7 +204,7 @@ CubeInfo make_direct_ci(const DirectCubefulEngine& eng,
     ci.max_cube_value = max_cube_value;
     if (gammonless_mode != 0) {
         if (gammonless_mode < 0 || gammonless_mode > static_cast<int>(Gammonless::ZeroPrice) ||
-            !eng.is_v6() || !ci.is_money() || ci.match.is_crawford) {
+            !ci.is_money() || ci.match.is_crawford) {
             throw std::invalid_argument("gammonless requires Stage 13 unlimited play");
         }
         ci.gammonless = static_cast<Gammonless>(gammonless_mode);
@@ -214,8 +213,7 @@ CubeInfo make_direct_ci(const DirectCubefulEngine& eng,
     return ci;
 }
 
-CubeInfo parse_dict_ci(const DirectCubefulEngine& eng,
-                       const py::dict& d,
+CubeInfo parse_dict_ci(const py::dict& d,
                        bool default_jacoby,
                        bool default_beaver,
                        int default_max_cube)
@@ -232,7 +230,7 @@ CubeInfo parse_dict_ci(const DirectCubefulEngine& eng,
     const bool jac = d.contains("jacoby") ? py::cast<bool>(d["jacoby"]) : default_jacoby;
     const bool bev = d.contains("beaver") ? py::cast<bool>(d["beaver"]) : default_beaver;
     const int gmode = d.contains("gammonless") ? py::cast<int>(d["gammonless"]) : 0;
-    return make_direct_ci(eng, cv, ow, a1, a2, cr, jac, bev, cap, gmode);
+    return make_direct_ci(cv, ow, a1, a2, cr, jac, bev, cap, gmode);
 }
 
 py::dict recorded_paths_to_dict(const RolloutStrategy::RecordedPaths& rp) {
@@ -630,22 +628,12 @@ void bind_direct_cubeful(py::module_& m) {
     py::class_<DirectCubefulEngine, std::shared_ptr<DirectCubefulEngine>>(m, "DirectCubefulEngine")
         .def(py::init<>())
         .def(py::init<const std::string&>(), py::arg("dcfn_path"))
-        .def(py::init<const std::string&, const std::string&, const std::string&>(),
-             py::arg("race_hnfl"), py::arg("cont_hnfl"), py::arg("dcfn_path"))
-        .def("is_v4", &DirectCubefulEngine::is_v4)
-        .def("is_v5", &DirectCubefulEngine::is_v5)
-        .def("is_v6", &DirectCubefulEngine::is_v6)
         .def_property_readonly("simd_backend", [](const DirectCubefulEngine& eng) {
             return std::string(eng.simd_backend());
         }, "Active SIMD kernel backend for Stage 13 (e.g. 'neon_i8mm_fp16').")
-        .def_property_readonly("uses_avx_vnni", [](const DirectCubefulEngine& eng) {
-            return eng.is_v6() && eng.unified_v6().use_vnni;
-        })
         .def("has_cubeless_head", &DirectCubefulEngine::has_cubeless_head)
         .def("load", &DirectCubefulEngine::load,
-             py::arg("race_hnfl"), py::arg("cont_hnfl"), py::arg("dcfn_path"))
-        .def("set_canonical_1ply", &DirectCubefulEngine::set_canonical_1ply)
-        .def("canonical_1ply", &DirectCubefulEngine::canonical_1ply)
+             py::arg("dcfn_path"))
         .def("set_bifurcation_policy", &DirectCubefulEngine::set_bifurcation_policy,
              py::arg("policy"), py::arg("margin") = 0.005f)
         .def("bifurcation_policy", &DirectCubefulEngine::bifurcation_policy)
@@ -654,7 +642,7 @@ void bind_direct_cubeful(py::module_& m) {
                                     int d1, int d2, int cube, const py::handle& owner,
                                     bool jacoby, bool beaver, int cap, int gammonless) {
             const auto b = list_to_board(board);
-            const auto ci = make_direct_ci(eng, cube, parse_owner(owner), 0, 0, false,
+            const auto ci = make_direct_ci(cube, parse_owner(owner), 0, 0, false,
                                            jacoby, beaver, cap, gammonless);
             const auto moves = eng.analyze_checker_1ply(b, d1, d2, ci, false, true);
             return moves.empty() ? b : moves.front().board;
@@ -675,7 +663,7 @@ void bind_direct_cubeful(py::module_& m) {
                                py::object details,
                                int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(cube_owner),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(cube_owner),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             if (n_plies <= 1) {
@@ -734,7 +722,7 @@ void bind_direct_cubeful(py::module_& m) {
                                     int n_threads,
                                     int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             DirectCubeDecision cd;
@@ -785,7 +773,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 int n_threads,
                                 int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(cube_owner),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(cube_owner),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             std::vector<Board> fb_vec;
@@ -827,7 +815,7 @@ void bind_direct_cubeful(py::module_& m) {
                                      int n_threads,
                                      int gammonless) {
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
             std::vector<Board> fb_vec;
@@ -933,7 +921,7 @@ void bind_direct_cubeful(py::module_& m) {
                                           int gammonless) {
             const auto& eng = py::cast<const DirectCubefulEngine&>(eng_self);
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
@@ -1021,7 +1009,7 @@ void bind_direct_cubeful(py::module_& m) {
             const auto& eng = py::cast<const DirectCubefulEngine&>(eng_self);
             const bool board_is_list = PyList_CheckExact(board_obj.ptr()) && PyList_GET_SIZE(board_obj.ptr()) == 26;
             const Board b = parse_board_handle(board_obj);
-            const CubeInfo ci = make_direct_ci(eng, cube_value, parse_owner(owner_obj),
+            const CubeInfo ci = make_direct_ci(cube_value, parse_owner(owner_obj),
                                                away1, away2, is_crawford, jacoby, beaver,
                                                max_cube_value, gammonless);
 
@@ -1135,7 +1123,7 @@ void bind_direct_cubeful(py::module_& m) {
             for (size_t i = 0; i < n; ++i) {
                 py::dict d = py::cast<py::dict>(positions[i]);
                 reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].ci = parse_dict_ci(eng, d, jacoby, beaver, max_cube_value);
+                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
             }
             std::vector<DirectCubeDecision> res(n);
             {
@@ -1196,7 +1184,7 @@ void bind_direct_cubeful(py::module_& m) {
                 reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
                 reqs[i].d1 = py::cast<int>(d["die1"]);
                 reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(eng, d, jacoby, beaver, max_cube_value);
+                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
             }
             std::vector<std::vector<DirectMoveEval>> res(n);
             {
@@ -1262,7 +1250,7 @@ void bind_direct_cubeful(py::module_& m) {
                 reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
                 reqs[i].d1 = py::cast<int>(d["die1"]);
                 reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(eng, d, jacoby, beaver, max_cube_value);
+                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
             }
             std::vector<std::vector<DirectMoveEval>> res(n);
             {
@@ -1378,7 +1366,7 @@ void bind_direct_cubeful(py::module_& m) {
                                 int checker, int late, int threshold, int cube, int cube_late, int leaf,
                                 const py::object& progress, int gammonless) {
             const Board board = list_to_board(checkers);
-            const CubeInfo ci = make_direct_ci(eng, cv, parse_owner(owner), a1, a2, crawford, jacoby, beaver, cap,
+            const CubeInfo ci = make_direct_ci(cv, parse_owner(owner), a1, a2, crawford, jacoby, beaver, cap,
                                                gammonless);
             ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
             DirectCubefulEngine::RolloutHooks hooks;
@@ -1426,7 +1414,7 @@ void bind_direct_cubeful(py::module_& m) {
             for (size_t i = 0; i < n; ++i) {
                 py::dict d = py::cast<py::dict>(positions[i]);
                 reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
-                reqs[i].ci = parse_dict_ci(eng, d, jacoby, beaver, max_cube_value);
+                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
             }
             std::vector<DirectCubeDecision> res(n);
             ProgressBridge bridge(progress, [&eng]() { eng.cancel(); });
@@ -1510,7 +1498,7 @@ void bind_direct_cubeful(py::module_& m) {
                 reqs[i].b = list_to_board(py::cast<std::vector<int>>(d["board"]));
                 reqs[i].d1 = py::cast<int>(d["die1"]);
                 reqs[i].d2 = py::cast<int>(d["die2"]);
-                reqs[i].ci = parse_dict_ci(eng, d, jacoby, beaver, max_cube_value);
+                reqs[i].ci = parse_dict_ci(d, jacoby, beaver, max_cube_value);
             }
             std::vector<Board> fb_vec;
             if (!force_boards_obj.is_none()) {

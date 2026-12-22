@@ -73,18 +73,18 @@ bgbot_cpp = load_native()
 from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, MoveAnalysis, PostMoveAnalysis, Probabilities
 from .weights import WeightConfig, bearoff_db_path, default_weights
 
-_DIRECT_ENGINE_CACHE: dict[tuple[str, ...], Any] = {}
+_DIRECT_ENGINE_CACHE: dict[str, Any] = {}
 _DIRECT_ENGINE_LOCK = threading.Lock()
 
 
 def _get_cached_direct_engine(weights: WeightConfig) -> Any:
-    key = resolve_direct_weights(weights=weights)
+    path = resolve_direct_weights(weights=weights)
     with _DIRECT_ENGINE_LOCK:
-        eng = _DIRECT_ENGINE_CACHE.get(key)
+        eng = _DIRECT_ENGINE_CACHE.get(path)
         if eng is None:
-            eng = bgbot_cpp.DirectCubefulEngine(*key)
+            eng = bgbot_cpp.DirectCubefulEngine(path)
             eng.set_bifurcation_policy(1, 0.005)
-            _DIRECT_ENGINE_CACHE[key] = eng
+            _DIRECT_ENGINE_CACHE[path] = eng
         return eng
 
 #: Cube life of the pre-roll and post-move batch paths: at every depth they

@@ -64,12 +64,6 @@ public:
 
     // --- One-sided lookups ---
 
-    // Get bearoff distribution for a one-sided position index.
-    // dist[k] = P(all checkers borne off in exactly k rolls), quantized to uint16 (0-65535).
-    const std::array<uint16_t, MAX_ROLLS>& get_distribution(unsigned int index) const {
-        return distributions_[index];
-    }
-
     // Get expected rolls to bear off all checkers for a one-sided position.
     float get_mean_rolls(unsigned int index) const {
         return mean_rolls_[index];
@@ -173,9 +167,6 @@ private:
     static uint64_t next_identity();
 
     // Generation helpers
-    void generate_position(unsigned int index,
-                           const int checkers[POINTS],
-                           std::vector<Board>& move_buf);
     void generate_gammon_distributions();
 };
 

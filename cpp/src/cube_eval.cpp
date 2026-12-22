@@ -1208,16 +1208,6 @@ uint64_t cube_state_fingerprint(const CubeInfo* cubes, int n) {
     return fp;
 }
 
-// A shallow race has few replies to evaluate. Bound the cost of waking
-// pool workers while leaving deeper searches and serial rollout trials alone.
-static int root_roll_threads(const Board& board, int plies, int threads) {
-#if defined(__linux__)
-    constexpr int race_threads = 1;
-    if (plies == 2 && threads > race_threads && is_race(board)) return race_threads;
-#endif
-    return threads;
-}
-
 static void cubeful_equity_nply_multi_impl(
     const Board& board,
     const CubeInfo* cubes,
@@ -1261,7 +1251,6 @@ static void cubeful_equity_nply_multi_impl(
     CubeInfo aciCubePos[EVAL_MAX_CCI];
     for (int i = 0; i < n_cubes; ++i) aciCubePos[i] = cubes[i];
 
-    n_threads = root_roll_threads(board, n_plies, n_threads);
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
     ctx.options = options;
     ctx.pinned_nn = pinned;
@@ -1417,7 +1406,6 @@ static void cube_decision_nply_multi_impl(
     }
     validate_eval_cci_capacity("cube_decision_nply_multi", n_states, n_plies);
 
-    n_threads = root_roll_threads(board, n_plies, n_threads);
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, deep_prefilter};
     ctx.options = options;
     ctx.pinned_nn = pinned;
@@ -1576,7 +1564,6 @@ CubeDecision cube_decision_nply_with_details(
         }
     }
 
-    n_threads = root_roll_threads(board, n_plies, n_threads);
     EvalCtx ctx{&strategy, move_filter, n_plies, n_threads, /*deep_prefilter=*/false};
     ctx.check_budget = check_budget ? &check_budget : nullptr;
     ctx.pinned_nn = strategy.root_pin_for(board);

@@ -78,7 +78,7 @@ export PATH="$venv/bin:$PATH"
 
 native_tests() {
   cmake -S cpp -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DBGBOT_BUILD_PYTHON=OFF -DBGBOT_BUILD_APPS=OFF \
+    -DBGBOT_BUILD_PYTHON=OFF \
     -DBGBOT_BUILD_TESTS=ON -DBGBOT_ENABLE_SANITIZERS=ON >/dev/null
   cmake --build build-asan --target test_native_core --parallel
   ./build-asan/test_native_core data/bearoff_1sided.db

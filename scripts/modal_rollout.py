@@ -172,7 +172,7 @@ if modal is not None:
         .run_commands(
             f"mkdir -p {REMOTE_ROOT}/build",
             f"cmake -S {REMOTE_ROOT}/cpp -B /tmp/bgbuild -G Ninja -DCMAKE_BUILD_TYPE=Release"
-            " -DBGBOT_BUILD_APPS=OFF -Dpybind11_DIR=$(python -m pybind11 --cmakedir)",
+            " -Dpybind11_DIR=$(python -m pybind11 --cmakedir)",
             "ninja -C /tmp/bgbuild bgbot_cpp",
             f"cp /tmp/bgbuild/bgbot_cpp*.so {REMOTE_ROOT}/build/",
         )
