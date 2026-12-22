@@ -43,23 +43,21 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import repeat
 from typing import Any
 
+from ._cube_context import CubeContext, cube_context
 from ._native import load_native
 from ._primitives import (
     _validate_analysis_board,
-    _validate_away_scores,
     _validate_bool_flag,
-    _validate_crawford_context,
     _validate_dice,
 )
 from .cubeful import CUBEFUL_FILTERED_PLIES
 from .direct_cubeful import (
     _eval_ply_to_label,
-    _flip_owner_str,
-    _gammonless_mode,
     _lazy_decision_outcomes,
     _lazy_probs78,
     resolve_direct_weights,
@@ -68,8 +66,7 @@ from .facade import BgBotAnalyzer, _FastMoveAnalysis, _optimal_action
 from .runtime import _FIXED_DEPTH_LEVELS, _notify_thread_budget
 from .strategies import (
     _extension_constant, contact_cube_life, contact_cube_slope,
-    _normalize_cube_context, _resolved_thread_budget, _validate_cube_limit,
-    _validate_thread_count, load_bearoff_db, resolve_owner,
+    _resolved_thread_budget, _validate_thread_count, load_bearoff_db,
 )
 
 bgbot_cpp = load_native()
@@ -130,29 +127,52 @@ def _root_cube_life_kwargs() -> dict:
                 contact_x_pip_slope=contact_cube_slope(ROOT_JANOWSKI_CUBE_LIFE_PLY))
 
 
-def _group_by_rule_key(
-    items: list,
-    keys: list[tuple[bool, ...] | None],
-    fallback_key: tuple[bool, ...],
-) -> list[tuple[tuple[bool, ...], list[int], list]]:
-    """Group batch items by effective money-play rule flags.
+def _parse_rows(
+    positions: list[dict], jacoby: bool, beaver: bool, gammonless: bool | str, direct: bool,
+) -> list[tuple[list[int], CubeContext]]:
+    """Validate the board and cube settings of every position.
 
-    Match rows pass ``None`` as their key because C++ ignores Jacoby/beaver on
-    match positions; merging them into the first money group keeps mixed
-    money+match batches in a single native call whenever all money rows share
-    the same flags.
+    ``direct`` marks the Stage 13 engine, the only one that supports
+    ``gammonless``; for the others the caller has already refused it.
     """
-    default_key = next((k for k in keys if k is not None), fallback_key)
-    grouped: dict[tuple[bool, ...], tuple[list[int], list]] = {}
-    for idx, (item, raw_key) in enumerate(zip(items, keys)):
-        key = default_key if raw_key is None else raw_key
-        bucket = grouped.get(key)
-        if bucket is None:
-            grouped[key] = ([idx], [item])
-        else:
-            bucket[0].append(idx)
-            bucket[1].append(item)
-    return [(k, idxs, sub) for k, (idxs, sub) in grouped.items()]
+    rows = []
+    for p in positions:
+        get = p.get
+        board = _validate_analysis_board(p["board"])
+        rows.append((board, cube_context(
+            get("cube_value", 1), get("cube_owner", "centered"),
+            get("away1", 0), get("away2", 0), get("is_crawford", False),
+            get("jacoby", jacoby), get("beaver", beaver), get("max_cube_value", 0),
+            get("gammonless", gammonless) if direct else False,
+        )))
+    return rows
+
+
+def _run_by_rules(
+    items: list, keys: list[tuple[bool, bool] | None], run: Callable[[list, bool, bool], list],
+) -> list:
+    """Call ``run(items, jacoby, beaver)`` once per set of money rules; results in input order.
+
+    ``keys`` holds the two flags of each item, None for match play. The native
+    side applies Jacoby and beavers to money positions only, so match rows join
+    the first money group: a mixed batch stays one call while its money rows
+    share the same flags.
+    """
+    default = next((k for k in keys if k is not None), (False, False))
+    grouped: dict[tuple[bool, bool], list[int]] = {}
+    for idx, key in enumerate(keys):
+        grouped.setdefault(default if key is None else key, []).append(idx)
+    if len(grouped) == 1:
+        return run(items, *default)
+    results: list = [None] * len(items)
+    for flags, idxs in grouped.items():
+        for idx, r in zip(idxs, run([items[i] for i in idxs], *flags)):
+            results[idx] = r
+    return results
+
+
+def _money_rules(ctx: CubeContext) -> tuple[bool, bool] | None:
+    return None if ctx.is_match else (ctx.jacoby, ctx.beaver)
 
 
 def _check_level(eval_level: str) -> int:
@@ -386,37 +406,11 @@ def batch_evaluate(
     if not positions:
         return []
 
-    if models.weights.strategy_type == "direct_cubeful":
+    direct = models.weights.strategy_type == "direct_cubeful"
+    rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
+    if direct:
         eng = models.direct_engine()
-        direct_reqs = []
-        for p in positions:
-            board = _validate_analysis_board(p["board"])
-            cube_value = p.get("cube_value", 1)
-            cube_owner = resolve_owner(p.get("cube_owner", "centered"))
-            away1 = p.get("away1", 0)
-            away2 = p.get("away2", 0)
-            is_crawford = p.get("is_crawford", False)
-            max_cube_value = p.get("max_cube_value", 0)
-            _validate_away_scores(away1, away2)
-            _validate_cube_limit(cube_value, max_cube_value)
-            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
-            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
-            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
-            if row_gml and (away1 > 0 or away2 > 0):
-                raise ValueError("gammonless requires unlimited play")
-            direct_reqs.append({
-                "board": board,
-                "cube_value": cube_value,
-                "cube_owner": cube_owner,
-                "away1": away1,
-                "away2": away2,
-                "is_crawford": is_crawford,
-                "max_cube_value": max_cube_value,
-                "jacoby": False if row_gml else row_jacoby,
-                "beaver": row_beaver,
-                "gammonless": row_gml,
-            })
+        direct_reqs = [{"board": board, **ctx._asdict()} for board, ctx in rows]
         threads = _auto_threads(n_threads, len(direct_reqs), n_plies)
         _notify_thread_budget(
             "batch_evaluate",
@@ -454,39 +448,8 @@ def batch_evaluate(
             ))
         return results
 
-    # Build (board, cube_value, CubeOwner[, away1, away2, is_crawford[, max_cube_value]]) tuples for C++
-    cpp_positions = []
-    rule_keys: list[tuple[bool, bool] | None] = []
-    for p in positions:
-        board = _validate_analysis_board(p["board"])
-        cube_value = p.get("cube_value", 1)
-        cube_owner = resolve_owner(p.get("cube_owner", "centered"))
-        away1 = p.get("away1", 0)
-        away2 = p.get("away2", 0)
-        is_crawford = p.get("is_crawford", False)
-        max_cube_value = p.get("max_cube_value", 0)
-        _validate_away_scores(away1, away2)
-        _validate_cube_limit(cube_value, max_cube_value)
-        _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
-        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-        row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
-        if away1 == 0 and away2 == 0:
-            rule_keys.append((row_jacoby, row_beaver))
-        else:
-            rule_keys.append(None)
-        if max_cube_value:
-            cpp_positions.append((board, cube_value, cube_owner,
-                                  away1, away2, is_crawford, max_cube_value))
-        elif away1 != 0 or away2 != 0:
-            cpp_positions.append((board, cube_value, cube_owner,
-                                  away1, away2, is_crawford))
-        else:
-            cpp_positions.append((board, cube_value, cube_owner))
-
-    # Jacoby and beaver apply to the money positions only: the native side
-    # checks each position's match state (CubeInfo::jacoby_active needs
-    # is_money(), and the beaver lives on the money paths), so match rows in
-    # the same batch ignore the flags and money rows keep their per-row flags.
+    # (board, cube_value, owner, away1, away2, is_crawford, max_cube_value) for C++
+    cpp_positions = [(board, *ctx[:5], ctx.max_cube_value) for board, ctx in rows]
 
     strategy = (models.base() if n_plies == 1 else
                 models.multipy(n_plies, filter_max_moves, filter_threshold))
@@ -496,23 +459,14 @@ def batch_evaluate(
         _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
-    groups = _group_by_rule_key(cpp_positions, rule_keys, (False, False))
-    if len(groups) == 1:
-        (grp_jacoby, grp_beaver), _, grp_pos = groups[0]
-        raw_results = bgbot_cpp.batch_evaluate_positions(
-            grp_pos, strategy, threads,
-            jacoby=grp_jacoby, beaver=grp_beaver, **_root_cube_life_kwargs(),
+
+    def run(group: list, jacoby: bool, beaver: bool) -> list:
+        return bgbot_cpp.batch_evaluate_positions(
+            group, strategy, _auto_threads(n_threads, len(group), n_plies),
+            jacoby=jacoby, beaver=beaver, **_root_cube_life_kwargs(),
         )
-    else:
-        raw_results = [None] * len(cpp_positions)
-        for (grp_jacoby, grp_beaver), idxs, grp_pos in groups:
-            grp_threads = _auto_threads(n_threads, len(grp_pos), n_plies)
-            sub_results = bgbot_cpp.batch_evaluate_positions(
-                grp_pos, strategy, grp_threads,
-                jacoby=grp_jacoby, beaver=grp_beaver, **_root_cube_life_kwargs(),
-            )
-            for idx, r in zip(idxs, sub_results):
-                raw_results[idx] = r
+
+    raw_results = _run_by_rules(cpp_positions, [_money_rules(ctx) for _, ctx in rows], run)
 
     return [
         PositionEval(
@@ -593,39 +547,15 @@ def batch_post_move_evaluate(
     if not positions:
         return []
 
-    if models.weights.strategy_type == "direct_cubeful":
+    direct = models.weights.strategy_type == "direct_cubeful"
+    rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
+    if direct:
         level_label = f"{n_plies}-ply"
         eng = models.direct_engine()
-        direct_reqs = []
-        for p in positions:
-            board = _validate_analysis_board(p["board"])
-            ow_raw = p.get("cube_owner", "centered")
-            cube_owner = resolve_owner(ow_raw)
-            away1 = p.get("away1", 0)
-            away2 = p.get("away2", 0)
-            is_crawford = p.get("is_crawford", False)
-            cube_value = p.get("cube_value", 1)
-            max_cube_value = p.get("max_cube_value", 0)
-            _validate_away_scores(away1, away2)
-            _validate_cube_limit(cube_value, max_cube_value)
-            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
-            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
-            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
-            if row_gml and (away1 > 0 or away2 > 0):
-                raise ValueError("gammonless requires unlimited play")
-            direct_reqs.append({
-                "board": list(bgbot_cpp.flip_board(board)),
-                "cube_value": cube_value,
-                "cube_owner": _flip_owner_str(ow_raw),
-                "away1": away2,
-                "away2": away1,
-                "is_crawford": is_crawford,
-                "max_cube_value": max_cube_value,
-                "jacoby": False if row_gml else row_jacoby,
-                "beaver": row_beaver,
-                "gammonless": row_gml,
-            })
+        # Evaluated as the opponent's cube decision.
+        direct_reqs = [
+            {"board": list(bgbot_cpp.flip_board(board)), **ctx.flipped()._asdict()} for board, ctx in rows
+        ]
         threads = _auto_threads(n_threads, len(direct_reqs), n_plies)
         _notify_thread_budget(
             "batch_post_move_evaluate",
@@ -659,37 +589,11 @@ def batch_post_move_evaluate(
             )
         return out_pm
 
-    # Build (board, CubeOwner, cube_value[, away1, away2, is_crawford[, max_cube_value]]) tuples
-    cpp_positions = []
-    rule_keys: list[tuple[bool] | None] = []
-    for p in positions:
-        board = _validate_analysis_board(p["board"])
-        cube_owner = resolve_owner(p.get("cube_owner", "centered"))
-        away1 = p.get("away1", 0)
-        away2 = p.get("away2", 0)
-        is_crawford = p.get("is_crawford", False)
-        cube_value = p.get("cube_value", 1)
-        max_cube_value = p.get("max_cube_value", 0)
-        _validate_away_scores(away1, away2)
-        _validate_cube_limit(cube_value, max_cube_value)
-        _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
-        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-        if away1 == 0 and away2 == 0:
-            rule_keys.append((row_jacoby,))
-        else:
-            rule_keys.append(None)
-        if max_cube_value:
-            cpp_positions.append((board, cube_owner, cube_value,
-                                  away1, away2, is_crawford, max_cube_value))
-        elif away1 != 0 or away2 != 0:
-            cpp_positions.append((board, cube_owner, cube_value,
-                                  away1, away2, is_crawford))
-        else:
-            cpp_positions.append((board, cube_owner, cube_value))
-
-    # Jacoby applies to the money positions only; the native side checks
-    # each position's match state, so a match row never switches it off for
-    # the money rows of the same batch.
+    # (board, owner, cube_value, away1, away2, is_crawford, max_cube_value) for C++
+    cpp_positions = [
+        (board, ctx.cube_owner, ctx.cube_value, ctx.away1, ctx.away2, ctx.is_crawford, ctx.max_cube_value)
+        for board, ctx in rows
+    ]
 
     strategy = (models.base() if n_plies == 1 else
                 models.multipy(n_plies, filter_max_moves, filter_threshold))
@@ -699,23 +603,16 @@ def batch_post_move_evaluate(
         _resolved_thread_budget(threads),
         plies=n_plies, cubeful=True,
     )
-    groups = _group_by_rule_key(cpp_positions, rule_keys, (False,))
-    if len(groups) == 1:
-        (grp_jacoby,), _, grp_pos = groups[0]
-        raw_results = bgbot_cpp.batch_evaluate_post_move(
-            grp_pos, strategy, threads,
-            jacoby=grp_jacoby, **_root_cube_life_kwargs(),
+
+    def run(group: list, jacoby: bool, _beaver: bool) -> list:
+        return bgbot_cpp.batch_evaluate_post_move(
+            group, strategy, _auto_threads(n_threads, len(group), n_plies),
+            jacoby=jacoby, **_root_cube_life_kwargs(),
         )
-    else:
-        raw_results = [None] * len(cpp_positions)
-        for (grp_jacoby,), idxs, grp_pos in groups:
-            grp_threads = _auto_threads(n_threads, len(grp_pos), n_plies)
-            sub_results = bgbot_cpp.batch_evaluate_post_move(
-                grp_pos, strategy, grp_threads,
-                jacoby=grp_jacoby, **_root_cube_life_kwargs(),
-            )
-            for idx, r in zip(idxs, sub_results):
-                raw_results[idx] = r
+
+    # Beavers do not matter here, so they must not split the batch.
+    keys = [None if ctx.is_match else (ctx.jacoby, False) for _, ctx in rows]
+    raw_results = _run_by_rules(cpp_positions, keys, run)
     level_label = f"{n_plies}-ply"
 
     return [
@@ -865,33 +762,11 @@ def batch_cube_action_nply(
         bgbot_cpp._validate_batch_move_filter(ply, filter_max_moves, filter_threshold, False)
     if not positions:
         return []
-    if models.weights.strategy_type == "direct_cubeful":
+    direct = models.weights.strategy_type == "direct_cubeful"
+    rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
+    if direct:
         eng = models.direct_engine()
-        direct_reqs = []
-        for p in positions:
-            board = _validate_analysis_board(p["board"])
-            value, cap = p.get("cube_value", 1), p.get("max_cube_value", 0)
-            a1, a2 = p.get("away1", 0), p.get("away2", 0)
-            row_jacoby, row_beaver = _normalize_cube_context(
-                value, a1, a2, p.get("jacoby", jacoby), p.get("beaver", beaver), cap,
-                cube_owner=p.get("cube_owner", "centered"),
-                is_crawford=p.get("is_crawford", False),
-            )
-            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
-            if row_gml and (a1 > 0 or a2 > 0):
-                raise ValueError("gammonless requires unlimited play")
-            direct_reqs.append({
-                "board": board,
-                "cube_value": value,
-                "cube_owner": resolve_owner(p.get("cube_owner", "centered")),
-                "away1": a1,
-                "away2": a2,
-                "is_crawford": p.get("is_crawford", False),
-                "max_cube_value": cap,
-                "jacoby": False if row_gml else row_jacoby,
-                "beaver": row_beaver,
-                "gammonless": row_gml,
-            })
+        direct_reqs = [{"board": board, **ctx._asdict()} for board, ctx in rows]
         _notify_thread_budget(
             "batch_cube_action_nply",
             _resolved_thread_budget(n_threads),
@@ -943,24 +818,12 @@ def batch_cube_action_nply(
                 ))
         return results
     inputs = []
-    for p in positions:
-        board = _validate_analysis_board(p["board"])
-        value, cap = p.get("cube_value", 1), p.get("max_cube_value", 0)
-        a1, a2 = p.get("away1", 0), p.get("away2", 0)
-        row_jacoby, row_beaver = _normalize_cube_context(
-            value, a1, a2, p.get("jacoby", jacoby), p.get("beaver", beaver), cap,
-            cube_owner=p.get("cube_owner", "centered"),
-            is_crawford=p.get("is_crawford", False),
+    for p, (board, ctx) in zip(positions, rows):
+        life, slope = (-1.0, 0.0) if ctx.is_match else (
+            p.get("contact_x", contact_cube_life(ply, 0, 0)),
+            p.get("contact_x_pip_slope", contact_cube_slope(ply, 0, 0)),
         )
-        money = a1 == a2 == 0
-        info = bgbot_cpp.CubeInfo(
-            value, resolve_owner(p.get("cube_owner", "centered")), a1, a2,
-            p.get("is_crawford", False), row_jacoby,
-            row_beaver, cap,
-            p.get("contact_x", contact_cube_life(ply, a1, a2)) if money else -1.0,
-            p.get("contact_x_pip_slope", contact_cube_slope(ply, a1, a2)) if money else 0.0,
-        )
-        inputs.append((board, info))
+        inputs.append((board, bgbot_cpp.CubeInfo(*ctx[:-1], life, slope)))
     _notify_thread_budget(
         "batch_cube_action_nply",
         _resolved_thread_budget(n_threads),
@@ -1060,41 +923,16 @@ def batch_checker_play(
     if not positions:
         return []
 
-    if models.weights.strategy_type == "direct_cubeful":
-        level_label = f"{n_plies}-ply"
+    direct = models.weights.strategy_type == "direct_cubeful"
+    rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
+    dice = [_validate_dice(p["die1"], p["die2"]) for p in positions]
+    level_label = f"{n_plies}-ply"
+    if direct:
         eng = models.direct_engine()
-        direct_reqs = []
-        for p in positions:
-            board = _validate_analysis_board(p["board"])
-            die1, die2 = _validate_dice(p["die1"], p["die2"])
-            cube_value = p.get("cube_value", 1)
-            cube_owner = resolve_owner(p.get("cube_owner", "centered"))
-            max_cube_value = p.get("max_cube_value", 0)
-            away1 = p.get("away1", 0)
-            away2 = p.get("away2", 0)
-            is_crawford = p.get("is_crawford", False)
-            _validate_away_scores(away1, away2)
-            _validate_cube_limit(cube_value, max_cube_value)
-            _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
-            row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-            row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
-            row_gml = _gammonless_mode(p.get("gammonless", gammonless))
-            if row_gml and (away1 > 0 or away2 > 0):
-                raise ValueError("gammonless requires unlimited play")
-            direct_reqs.append({
-                "board": board,
-                "die1": die1,
-                "die2": die2,
-                "cube_value": cube_value,
-                "cube_owner": cube_owner,
-                "away1": away1,
-                "away2": away2,
-                "is_crawford": is_crawford,
-                "max_cube_value": max_cube_value,
-                "jacoby": False if row_gml else row_jacoby,
-                "beaver": row_beaver,
-                "gammonless": row_gml,
-            })
+        direct_reqs = [
+            {"board": board, "die1": die1, "die2": die2, **ctx._asdict()}
+            for (board, ctx), (die1, die2) in zip(rows, dice)
+        ]
         _notify_thread_budget(
             "batch_checker_play",
             _resolved_thread_budget(n_threads),
@@ -1152,52 +990,16 @@ def batch_checker_play(
             )
         return results
 
-    # Build input dicts with CubeOwner enum for C++
-    cpp_inputs = []
-    rule_keys: list[tuple[bool, bool] | None] = []
-    for p in positions:
-        board = _validate_analysis_board(p["board"])
-        die1, die2 = _validate_dice(p["die1"], p["die2"])
-        cube_value = p.get("cube_value", 1)
-        max_cube_value = p.get("max_cube_value", 0)
-        _validate_cube_limit(cube_value, max_cube_value)
-        d = {
-            "board": board,
-            "die1": die1,
-            "die2": die2,
-            "cube_value": cube_value,
-            "cube_owner": resolve_owner(p.get("cube_owner", "centered")),
-        }
-        away1 = p.get("away1", 0)
-        away2 = p.get("away2", 0)
-        is_crawford = p.get("is_crawford", False)
-        _validate_away_scores(away1, away2)
-        _validate_crawford_context(away1, away2, cube_value, d["cube_owner"], is_crawford)
-        row_jacoby = _validate_bool_flag(p.get("jacoby", jacoby), "jacoby")
-        row_beaver = _validate_bool_flag(p.get("beaver", beaver), "beaver")
-        if away1 == 0 and away2 == 0:
-            rule_keys.append((row_jacoby, row_beaver))
-        else:
-            rule_keys.append(None)
-        if away1 != 0 or away2 != 0:
-            d["away1"] = away1
-            d["away2"] = away2
-            d["is_crawford"] = is_crawford
-        if max_cube_value:
-            d["max_cube_value"] = max_cube_value
-        force_boards = p.get("force_boards")
-        if force_boards:
-            d["force_boards"] = [list(b) for b in force_boards]
-        cpp_inputs.append(d)
+    cpp_inputs = [
+        {"board": board, "die1": die1, "die2": die2, **ctx._asdict(),
+         "force_boards": [list(b) for b in p.get("force_boards") or ()]}
+        for p, (board, ctx), (die1, die2) in zip(positions, rows, dice)
+    ]
 
     strategy_1ply = models.base()
     strategy_nply = (
         None if n_plies == 1 else models.multipy(n_plies, filter_max_moves, filter_threshold)
     )
-
-    # Jacoby and beaver apply to the money positions only; the native side
-    # checks each position's match state, so a match row never switches them
-    # off for the money rows of the same batch.
 
     _notify_thread_budget(
         "batch_checker_play",
@@ -1205,22 +1007,22 @@ def batch_checker_play(
         plies=n_plies, cubeful=True,
     )
 
-    def _run_checker_group(grp_inputs: list[dict], grp_jacoby: bool, grp_beaver: bool):
+    def run(group: list[dict], jacoby: bool, beaver: bool) -> list:
         if n_plies == 1:
             return bgbot_cpp.batch_checker_play(
-                grp_inputs, strategy_1ply,
+                group, strategy_1ply,
                 filter_max_moves, filter_threshold, n_threads,
-                jacoby=grp_jacoby,
-                beaver=grp_beaver,
+                jacoby=jacoby,
+                beaver=beaver,
                 contact_x_1ply=contact_cube_life(1),
                 contact_x_pip_slope_1ply=contact_cube_slope(1),
             )
         return bgbot_cpp.batch_checker_play(
-            grp_inputs, strategy_1ply,
+            group, strategy_1ply,
             strategy_nply,
             filter_max_moves, filter_threshold, n_threads,
-            jacoby=grp_jacoby,
-            beaver=grp_beaver,
+            jacoby=jacoby,
+            beaver=beaver,
             contact_x_1ply=contact_cube_life(1),
             contact_x_pip_slope_1ply=contact_cube_slope(1),
             contact_x_nply=contact_cube_life(n_plies),
@@ -1228,17 +1030,7 @@ def batch_checker_play(
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
         )
 
-    groups = _group_by_rule_key(cpp_inputs, rule_keys, (False, False))
-    if len(groups) == 1:
-        (grp_jacoby, grp_beaver), _, grp_inputs = groups[0]
-        raw_results = _run_checker_group(grp_inputs, grp_jacoby, grp_beaver)
-    else:
-        raw_results = [None] * len(cpp_inputs)
-        for (grp_jacoby, grp_beaver), idxs, grp_inputs in groups:
-            sub_results = _run_checker_group(grp_inputs, grp_jacoby, grp_beaver)
-            for idx, r in zip(idxs, sub_results):
-                raw_results[idx] = r
-    level_label = f"{n_plies}-ply"
+    raw_results = _run_by_rules(cpp_inputs, [_money_rules(ctx) for _, ctx in rows], run)
 
     results = []
     for i, raw in enumerate(raw_results):

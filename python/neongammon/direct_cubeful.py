@@ -28,7 +28,7 @@ import struct
 from typing import Any
 
 from ._native import load_native
-from ._primitives import resolve_owner
+from ._primitives import _gammonless_mode, resolve_owner
 from .runtime import _canonical_eval_level
 from .strategies import _default_parallel_threads, _validate_thread_count
 from .types import Probabilities
@@ -506,17 +506,6 @@ def resolve_direct_weights(
     if len(paths) == 1:
         return "", "", str(paths[0])
     raise ValueError(f"Expected 1 .dcfn weight file for direct_cubeful, got {len(paths)}")
-
-
-def _gammonless_mode(value: bool | str) -> int:
-    """Native Gammonless enum. Named policies are for research comparisons."""
-    if type(value) is bool:
-        return int(value)
-    if value == "janowski":
-        return 2
-    if value == "zero_price":
-        return 3
-    raise ValueError("gammonless must be a bool, 'janowski' or 'zero_price'")
 
 
 class DirectCubefulAnalyzer:

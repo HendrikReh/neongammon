@@ -20,12 +20,10 @@ from dataclasses import dataclass, asdict
 from typing import Optional, Sequence
 
 from ._primitives import (
-    _validate_crawford_context,
-    _validate_cube_limit,
+    _normalize_cube_context,
     flip_owner as _flip_owner_str,
     resolve_owner as _resolve_owner_name,
 )
-from .matchinfo import _validate_met_away_scores
 
 
 # Outcome probability vector convention (matches CubeAnalysisResponse):
@@ -548,9 +546,7 @@ def cube_action_points(
     Returns a :class:`PlayerCubePoints`.
     """
     cube_owner = _resolve_owner_name(cube_owner)
-    _validate_met_away_scores(away1, away2)
-    _validate_cube_limit(cube_value, 0)
-    _validate_crawford_context(away1, away2, cube_value, cube_owner, is_crawford)
+    _normalize_cube_context(cube_value, away1, away2, cube_owner=cube_owner, is_crawford=is_crawford)
 
     is_money = (away1 == 0 and away2 == 0)
 
