@@ -26,6 +26,11 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   reach the target or `max_batches` have run. `DirectCubefulAnalyzer` accepts the same options. Rollouts without
   `target_se` are unchanged.
 - **Stage 13 rejects `prefilter_threshold`:** an explicit value was ignored and now raises `ValueError`.
+- **Stage 13 rejects trial policies it does not have:** `ultra_late_threshold` below 200, `cubeful_late_threshold`
+  other than 0 or at least 200, and `cubeful_trial_moves=False` were ignored and now raise `ValueError`.
+- **`scripts/aggregate_xg_pr.py --re-eval-trunc-depth` works on Stage 13:** it now changes only the truncation depth
+  of the chosen preset. Removed `--re-eval-ultra-late`, and `--ultra-late` and `--cubeful-late` from
+  `scripts/bench_3t.py`, which had no effect on Stage 13.
 
 ### Upgrade notes
 
