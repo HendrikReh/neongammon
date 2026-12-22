@@ -191,9 +191,7 @@ void RolloutStrategy::init_strategy() {
 RolloutStrategy::RolloutStrategy(std::shared_ptr<Strategy> base, RolloutConfig config)
     : base_(std::move(base))
     , config_(config)
-    , cached_max_moves_((config.truncation_depth > 0)
-                       ? config.truncation_depth + 10
-                       : 200)
+    , cached_max_moves_(max_trial_moves(config.truncation_depth))
 {
     init_strategy();
 }
@@ -516,19 +514,8 @@ void RolloutStrategy::populate_move1_cache_entry(
         entry.chosen[i] = pick < 0 ? move1_board : reply_candidates[i][pick];
     }
 
-    entry.cl_mean_probs = {0, 0, 0, 0, 0};
-    for (size_t i = 0; i < ALL_ROLLS.size(); ++i) {
-        for (int k = 0; k < NUM_OUTPUTS; ++k) {
-            entry.cl_mean_probs[k] += ALL_ROLLS[i].weight * entry.roll_best_probs[i][k];
-        }
-    }
-    for (int k = 0; k < NUM_OUTPUTS; ++k) {
-        entry.cl_mean_probs[k] /= 36.0;
-    }
-    entry.cl_mean_eq =
-        2.0 * entry.cl_mean_probs[0] - 1.0 +
-        entry.cl_mean_probs[1] - entry.cl_mean_probs[3] +
-        entry.cl_mean_probs[2] - entry.cl_mean_probs[4];
+    entry.cl_mean_probs = mean_over_rolls(entry.roll_best_probs);
+    entry.cl_mean_eq = equity_from_probs<double>(entry.cl_mean_probs);
 }
 
 void RolloutStrategy::prefill_move1_cache(

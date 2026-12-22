@@ -208,12 +208,6 @@ void compute_WL(const std::array<float, NUM_OUTPUTS>& probs, float& W, float& L)
 float money_live(float W, float L, float p_win, CubeOwner owner,
                  bool jacoby = false);
 
-// Cubeless equity from probabilities.
-// E = 2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl)
-inline float cubeless_equity(const std::array<float, NUM_OUTPUTS>& probs) {
-    return 2.0f * probs[0] - 1.0f + probs[1] - probs[3] + probs[2] - probs[4];
-}
-
 // Epsilon within which two candidate selection values count as TIED for
 // move-selection purposes. See pick_best_with_tiebreak().
 inline constexpr float MOVE_TIE_EPSILON = 1e-6f;
@@ -281,6 +275,14 @@ inline float cubeless_value(const std::array<float, NUM_OUTPUTS>& probs,
     if (ci.is_money()) return cubeless_equity(probs);
     return cubeless_mwc(probs, ci.match.away1, ci.match.away2,
                         ci.cube_value, ci.match.is_crawford);
+}
+
+// Value of a finished game in the same units. Gammons do not count while the
+// Jacoby rule is active and the cube is live.
+inline float terminal_value(const std::array<float, NUM_OUTPUTS>& probs,
+                            const CubeInfo& ci) {
+    if (!cube_is_dead(ci) && ci.jacoby_active()) return 2.0f * probs[0] - 1.0f;
+    return cubeless_value(probs, ci);
 }
 
 // Cubeless-to-cubeful conversion (Janowski interpolation).

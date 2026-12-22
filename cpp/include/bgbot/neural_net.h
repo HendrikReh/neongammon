@@ -97,12 +97,6 @@ public:
         }
     }
 
-    // Compute equity from 5 output probabilities.
-    // Delegates to the free function compute_equity() in strategy.h.
-    static double compute_equity(const std::array<float, NN_OUTPUTS>& outputs) {
-        return bgbot::compute_equity(outputs);
-    }
-
     // ----- Training (mutating, NOT thread-safe) -----
 
     // Forward pass that caches all intermediate values for td_update().

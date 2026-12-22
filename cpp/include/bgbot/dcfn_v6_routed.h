@@ -745,9 +745,9 @@ inline int classify_and_encode_v6(const Board& roller_b,
     ContactAux56Meta st{};
     if (mover_base && saved_aux80) {
         const uint32_t dmask = board_diff_mask24(post_b, *mover_base);
-        st = compute_contact_aux_bg80_delta(post_b, *mover_base, dmask, saved_aux80, base_front, out112 + 7, false);
+        st = compute_contact_aux_bg80_delta(post_b, *mover_base, dmask, saved_aux80, base_front, out112 + 7);
     } else {
-        st = compute_contact_aux_bg80(post_b, out112 + 7, false);
+        st = compute_contact_aux_bg80(post_b, out112 + 7);
     }
     if (out_front) *out_front = st.front_in_opp_view;
 
@@ -2477,7 +2477,7 @@ struct UnifiedDcfnV6 {
         const float bl = q[5];
         const float gl = q[4] + q[5];
         out_probs = {w, gw, bw, gl, bl};
-        out_cl_eq = 2.0f * w - 1.0f + gw + bw - gl - bl;
+        out_cl_eq = cubeless_equity(out_probs);
     }
 
     template <typename MaskFn, typename OwnerFn, typename OutStruct>

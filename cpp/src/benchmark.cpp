@@ -11,62 +11,54 @@
 
 namespace bgbot {
 
-// Score a contiguous slice of scenarios. Pure function — no shared state.
-static BenchmarkResult score_slice(const Strategy& strategy,
-                                   const BenchmarkScenario* scenarios,
-                                   int count) {
-    BenchmarkResult result;
-    std::vector<Board> candidates;  // reuse across scenarios
-    candidates.reserve(32);
+// Error of the move `strategy` picks in one scenario. `candidates` is reused
+// scratch space.
+static double scenario_error(const Strategy& strategy, const BenchmarkScenario& scenario,
+                             std::vector<Board>& candidates) {
+    possible_boards(scenario.start_board, scenario.die1, scenario.die2, candidates);
+    const int idx = candidates.size() == 1
+        ? 0 : strategy.best_move_index(candidates, scenario.start_board);
 
-    for (int s = 0; s < count; ++s) {
-        const auto& scenario = scenarios[s];
-
-        // Generate all legal post-move boards (reuses vector)
-        possible_boards(scenario.start_board, scenario.die1, scenario.die2, candidates);
-
-        // Pick the best move using the strategy
-        Board chosen;
-        if (candidates.size() == 1) {
-            chosen = candidates[0];
-        } else {
-            int idx = strategy.best_move_index(candidates, scenario.start_board);
-            chosen = candidates[idx];
+    // .bm files store results from the opponent's perspective.
+    const Board chosen = flip(candidates[idx]);
+    for (size_t i = 0; i < scenario.ranked_boards.size(); ++i) {
+        if (chosen == scenario.ranked_boards[i]) {
+            return i == 0 ? 0.0 : scenario.ranked_errors[i];
         }
-
-        // Flip the chosen board to opponent's perspective (that's how .bm files store results)
-        Board chosen_flipped = flip(chosen);
-
-        // Match against the ranked boards
-        double err = 0.0;
-        bool found = false;
-
-        for (size_t i = 0; i < scenario.ranked_boards.size(); ++i) {
-            if (chosen_flipped == scenario.ranked_boards[i]) {
-                if (i == 0) {
-                    err = 0.0; // Picked the best move
-                } else {
-                    err = scenario.ranked_errors[i];
-                }
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            // Move not in the ranked list — use the worst error as estimate
-            if (scenario.ranked_errors.size() > 1) {
-                err = scenario.ranked_errors.back();
-            } else {
-                err = 0.0;
-            }
-        }
-
-        result.total_error += err;
-        result.count++;
     }
+    // Move not in the ranked list: use the worst error as an estimate.
+    return scenario.ranked_errors.size() > 1 ? scenario.ranked_errors.back() : 0.0;
+}
 
-    return result;
+// One chunk's result on its own cache line, so workers do not share one.
+template <typename Result>
+struct alignas(kCacheLineSize) PaddedResult {
+    Result value;
+};
+
+// Splits items [0, n) evenly over up to `n_threads` threads (<= 0 = all
+// cores), each getting at least `min_per_thread` items, and calls
+// score(offset, count) for every chunk. Returns the results in chunk order.
+template <typename Result, typename Score>
+static std::vector<PaddedResult<Result>> score_in_chunks(
+    int n, int n_threads, int min_per_thread, const Score& score) {
+    if (n_threads <= 0) {
+        n_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    }
+    n_threads = std::min(n_threads, std::max(1, n / min_per_thread));
+    std::vector<PaddedResult<Result>> results(n_threads);
+    if (n_threads == 1) {
+        results[0].value = score(0, n);
+        return results;
+    }
+    const int base_chunk = n / n_threads;
+    const int remainder = n % n_threads;
+    multipy_parallel_for(n_threads, n_threads, [&](int t) {
+        // Each result is computed on the worker's stack and stored once.
+        results[t].value = score(t * base_chunk + std::min(t, remainder),
+                                 base_chunk + (t < remainder ? 1 : 0));
+    });
+    return results;
 }
 
 BenchmarkResult score_benchmarks(const Strategy& strategy,
@@ -75,97 +67,23 @@ BenchmarkResult score_benchmarks(const Strategy& strategy,
     const int n = static_cast<int>(scenarios.size());
     if (n == 0) return {};
 
-    // Determine thread count
-    if (n_threads <= 0) {
-        n_threads = static_cast<int>(std::thread::hardware_concurrency());
-        if (n_threads <= 0) n_threads = 1;
-        // Use all logical cores for compute-bound workloads.
-        // Hyperthreading can still help due to memory latency hiding.
-    }
-
     // Heavy strategies (rollout / N-ply) benefit from parallelizing much
     // smaller scenario batches than cheap 1-ply evaluation does.
-    const int min_per_thread = strategy.benchmark_min_chunk();
-    int max_useful_threads = std::max(1, n / min_per_thread);
-    n_threads = std::min(n_threads, max_useful_threads);
-
-    // Serial path: avoid thread overhead for single-threaded case
-    if (n_threads == 1) {
-        return score_slice(strategy, scenarios.data(), n);
-    }
-
-    // Parallel path: each thread gets its own result on the stack inside
-    // score_slice, then writes it out — no false sharing during computation.
-    struct alignas(kCacheLineSize) PaddedResult {
-        BenchmarkResult result;
-    };
-    std::vector<PaddedResult> thread_results(n_threads);
-
-    struct ChunkInfo { int offset; int count; };
-    std::vector<ChunkInfo> chunks(n_threads);
-    {
-        const int base_chunk = n / n_threads;
-        const int remainder = n % n_threads;
-        int offset = 0;
-        for (int t = 0; t < n_threads; ++t) {
-            chunks[t].count = base_chunk + (t < remainder ? 1 : 0);
-            chunks[t].offset = offset;
-            offset += chunks[t].count;
-        }
-    }
-
-    multipy_parallel_for(n_threads, n_threads,
-        [&strategy, &scenarios, &thread_results, &chunks](int t) {
-            thread_results[t].result = score_slice(
-                strategy, scenarios.data() + chunks[t].offset, chunks[t].count);
+    const auto parts = score_in_chunks<BenchmarkResult>(
+        n, n_threads, strategy.benchmark_min_chunk(), [&](int offset, int count) {
+            BenchmarkResult part;
+            std::vector<Board> candidates;
+            candidates.reserve(32);
+            for (int s = offset; s < offset + count; ++s) {
+                part.total_error += scenario_error(strategy, scenarios[s], candidates);
+                part.count++;
+            }
+            return part;
         });
 
-    // Merge results
     BenchmarkResult result;
-    for (int t = 0; t < n_threads; ++t) {
-        result.merge(thread_results[t].result);
-    }
-
+    for (const auto& part : parts) result.merge(part.value);
     return result;
-}
-
-// Score a contiguous slice, writing per-scenario errors to errors_out.
-static void score_slice_per_scenario(const Strategy& strategy,
-                                     const BenchmarkScenario* scenarios,
-                                     int count,
-                                     double* errors_out) {
-    std::vector<Board> candidates;
-    candidates.reserve(32);
-
-    for (int s = 0; s < count; ++s) {
-        const auto& scenario = scenarios[s];
-        possible_boards(scenario.start_board, scenario.die1, scenario.die2, candidates);
-
-        Board chosen;
-        if (candidates.size() == 1) {
-            chosen = candidates[0];
-        } else {
-            int idx = strategy.best_move_index(candidates, scenario.start_board);
-            chosen = candidates[idx];
-        }
-
-        Board chosen_flipped = flip(chosen);
-
-        double err = 0.0;
-        bool found = false;
-        for (size_t i = 0; i < scenario.ranked_boards.size(); ++i) {
-            if (chosen_flipped == scenario.ranked_boards[i]) {
-                err = (i == 0) ? 0.0 : scenario.ranked_errors[i];
-                found = true;
-                break;
-            }
-        }
-        if (!found && scenario.ranked_errors.size() > 1) {
-            err = scenario.ranked_errors.back();
-        }
-
-        errors_out[s] = err;
-    }
 }
 
 void score_benchmarks_per_scenario(const Strategy& strategy,
@@ -175,38 +93,15 @@ void score_benchmarks_per_scenario(const Strategy& strategy,
     const int n = static_cast<int>(scenarios.size());
     if (n == 0) return;
 
-    if (n_threads <= 0) {
-        n_threads = static_cast<int>(std::thread::hardware_concurrency());
-        if (n_threads <= 0) n_threads = 1;
-    }
-
-    const int min_per_thread = strategy.benchmark_min_chunk();
-    int max_useful_threads = std::max(1, n / min_per_thread);
-    n_threads = std::min(n_threads, max_useful_threads);
-
-    if (n_threads == 1) {
-        score_slice_per_scenario(strategy, scenarios.data(), n, errors_out);
-        return;
-    }
-
-    struct ChunkInfo { int offset; int count; };
-    std::vector<ChunkInfo> chunks(n_threads);
-    {
-        const int base_chunk = n / n_threads;
-        const int remainder = n % n_threads;
-        int offset = 0;
-        for (int t = 0; t < n_threads; ++t) {
-            chunks[t].count = base_chunk + (t < remainder ? 1 : 0);
-            chunks[t].offset = offset;
-            offset += chunks[t].count;
-        }
-    }
-
-    multipy_parallel_for(n_threads, n_threads,
-        [&strategy, &scenarios, errors_out, &chunks](int t) {
-            score_slice_per_scenario(
-                strategy, scenarios.data() + chunks[t].offset,
-                chunks[t].count, errors_out + chunks[t].offset);
+    struct NoResult {};
+    score_in_chunks<NoResult>(
+        n, n_threads, strategy.benchmark_min_chunk(), [&](int offset, int count) {
+            std::vector<Board> candidates;
+            candidates.reserve(32);
+            for (int s = offset; s < offset + count; ++s) {
+                errors_out[s] = scenario_error(strategy, scenarios[s], candidates);
+            }
+            return NoResult{};
         });
 }
 
@@ -285,7 +180,7 @@ static PRResult score_pr_slice(const Strategy& strategy,
             for (int idx : survivor_indices) {
                 double eq;
                 auto probs = strategy.evaluate_probs(all_moves[idx], dec.board);
-                eq = NeuralNetwork::compute_equity(probs);
+                eq = compute_equity(probs);
                 if (eq > best_eq) {
                     best_eq = eq;
                     best_idx = idx;
@@ -345,49 +240,14 @@ PRResult score_benchmark_pr(const Strategy& strategy,
     const int n = static_cast<int>(decisions.size());
     if (n == 0) return {};
 
-    if (n_threads <= 0) {
-        n_threads = static_cast<int>(std::thread::hardware_concurrency());
-        if (n_threads <= 0) n_threads = 1;
-    }
-
-    const int MIN_PER_THREAD = 64;
-    int max_useful_threads = std::max(1, n / MIN_PER_THREAD);
-    n_threads = std::min(n_threads, max_useful_threads);
-
-    if (n_threads == 1) {
-        return score_pr_slice(strategy, base_strategy, decisions.data(), n, filter);
-    }
-
-    struct alignas(kCacheLineSize) PaddedResult {
-        PRResult result;
-    };
-    std::vector<PaddedResult> thread_results(n_threads);
-
-    struct ChunkInfo { int offset; int count; };
-    std::vector<ChunkInfo> chunks(n_threads);
-    {
-        const int base_chunk = n / n_threads;
-        const int remainder = n % n_threads;
-        int offset = 0;
-        for (int t = 0; t < n_threads; ++t) {
-            chunks[t].count = base_chunk + (t < remainder ? 1 : 0);
-            chunks[t].offset = offset;
-            offset += chunks[t].count;
-        }
-    }
-
-    multipy_parallel_for(n_threads, n_threads,
-        [&strategy, base_strategy, &decisions, &filter, &thread_results, &chunks](int t) {
-            thread_results[t].result = score_pr_slice(
-                strategy, base_strategy, decisions.data() + chunks[t].offset,
-                chunks[t].count, filter);
+    const auto parts = score_in_chunks<PRResult>(
+        n, n_threads, /*min_per_thread=*/64, [&](int offset, int count) {
+            return score_pr_slice(strategy, base_strategy, decisions.data() + offset,
+                                  count, filter);
         });
 
     PRResult result;
-    for (int t = 0; t < n_threads; ++t) {
-        result.merge(thread_results[t].result);
-    }
-
+    for (const auto& part : parts) result.merge(part.value);
     return result;
 }
 

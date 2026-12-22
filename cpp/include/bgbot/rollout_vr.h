@@ -192,7 +192,7 @@ inline bool try_rollout_vr_rolls(
                     eq = static_cast<double>(static_cast<int>(gr));
                 } else {
                     p = unique_out[ref];
-                    eq = NeuralNetwork::compute_equity(p);
+                    eq = compute_equity(p);
                 }
                 if (eq > best_eq) {
                     best_eq = eq;

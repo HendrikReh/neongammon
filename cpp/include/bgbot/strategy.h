@@ -40,12 +40,22 @@ struct RolloutVRNetwork {
 
 constexpr int NUM_OUTPUTS = 5;  // P(win), P(gw), P(bw), P(gl), P(bl)
 
-// Compute equity from 5 output probabilities.
-// equity = 2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl)
-inline double compute_equity(const std::array<float, NUM_OUTPUTS>& probs) {
-    return 2.0 * probs[0] - 1.0
+// Cubeless money equity from the 5 output probabilities, computed in `Real`:
+// 2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl). Use compute_equity() for
+// double precision and cubeless_equity() for float.
+template <typename Real, typename Prob>
+inline Real equity_from_probs(const std::array<Prob, NUM_OUTPUTS>& probs) {
+    return Real(2) * probs[0] - Real(1)
          + probs[1] - probs[3]
          + probs[2] - probs[4];
+}
+
+inline double compute_equity(const std::array<float, NUM_OUTPUTS>& probs) {
+    return equity_from_probs<double>(probs);
+}
+
+inline float cubeless_equity(const std::array<float, NUM_OUTPUTS>& probs) {
+    return equity_from_probs<float>(probs);
 }
 
 // Probabilities for terminal (game-over) positions from the perspective
@@ -203,6 +213,11 @@ public:
     // The board is from player 1's perspective.
     // `pre_move_is_race` is the race classification of the board BEFORE
     // the move was applied (some strategies use this for weight selection).
+    //
+    // The bool overloads below are not shorthands for the Board ones.
+    // RoutedStrategy picks the network from the evaluated board (or a generic
+    // contact one) when given a bool, and from `pre_move_board` when given
+    // the board, so the two can return different values.
     virtual double evaluate(const Board& board, bool pre_move_is_race) const = 0;
 
     // Returns the 5 NN output probabilities for a position.

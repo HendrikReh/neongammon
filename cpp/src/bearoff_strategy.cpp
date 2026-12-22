@@ -37,7 +37,7 @@ int pick_all_bearoff(const BearoffDB& db, const std::vector<Board>& candidates) 
         const auto probs = (r != GameResult::NOT_OVER)
             ? terminal_probs(r)
             : db.lookup_probs(candidates[i], /*post_move=*/true);
-        const double eq = NeuralNetwork::compute_equity(probs);
+        const double eq = compute_equity(probs);
         if (eq > best_eq) {
             best_eq = eq;
             best_idx = i;
@@ -253,7 +253,7 @@ uint64_t BearoffStrategy::eval_identity() const {
 double BearoffStrategy::evaluate(const Board& board, bool pre_move_is_race) const {
     if (db_ && db_->is_loaded() && db_->is_bearoff(board)) {
         auto probs = db_->lookup_probs(board, /*post_move=*/true);
-        return NeuralNetwork::compute_equity(probs);
+        return compute_equity(probs);
     }
     return base_->evaluate(board, pre_move_is_race);
 }

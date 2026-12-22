@@ -83,7 +83,7 @@ int main(int argc, char* argv[]) {
         printf("\nReference output (random weights):\n");
         printf("  P(win)=%.8f  P(gw)=%.8f  P(bw)=%.8f  P(gl)=%.8f  P(bl)=%.8f\n",
                probs[0], probs[1], probs[2], probs[3], probs[4]);
-        double eq = NeuralNetwork::compute_equity(probs);
+        double eq = compute_equity(probs);
         printf("  Equity=%.8f\n", eq);
     }
 

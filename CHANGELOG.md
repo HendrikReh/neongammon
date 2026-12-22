@@ -70,6 +70,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   `.dcfn` path. The two other paths were ignored. `is_v4`, `is_v5`, `is_v6`, `uses_avx_vnni`, `set_canonical_1ply` and
   `canonical_1ply` are gone; `simd_backend` still names the active kernels. Unused C++ functions, the Windows-only code
   and the `BGBOT_BUILD_APPS` CMake option, which had no effect, were removed too. Results are bit-identical.
+- **Duplicate C++ equity helper:** `NeuralNetwork::compute_equity` is gone; call `bgbot::compute_equity`, which it
+  forwarded to. The Python `NeuralNetwork.compute_equity` stays. `compute_contact_aux_56` and its delta version had no
+  callers and were removed.
 
 ### Upgrade notes
 

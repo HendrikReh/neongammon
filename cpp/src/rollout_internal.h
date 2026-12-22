@@ -391,6 +391,26 @@ struct RolloutStatsAccumulator {
     }
 };
 
+// Move limit of one trial.
+inline int max_trial_moves(int truncation_depth) {
+    return truncation_depth > 0 ? truncation_depth + 10 : 200;
+}
+
 } // namespace rollout_detail
+
+// Inline because -funsafe-math-optimizations folds the division into the
+// caller's equity sum; an out-of-line copy rounds differently.
+inline std::array<double, NUM_OUTPUTS> RolloutStrategy::mean_over_rolls(
+    const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_probs)
+{
+    std::array<double, NUM_OUTPUTS> mean{};
+    for (size_t i = 0; i < ALL_ROLLS.size(); ++i) {
+        for (int k = 0; k < NUM_OUTPUTS; ++k) {
+            mean[k] += ALL_ROLLS[i].weight * roll_probs[i][k];
+        }
+    }
+    for (double& m : mean) m /= 36.0;
+    return mean;
+}
 
 } // namespace bgbot

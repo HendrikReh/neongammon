@@ -390,13 +390,8 @@ void RolloutStrategy::run_phase3_vr_mean(
                 }
             }
 
-            for (size_t i = 0; i < ALL_ROLLS.size(); ++i) {
-                for (int k = 0; k < NUM_OUTPUTS; ++k)
-                    cl_mean_probs[k] += ALL_ROLLS[i].weight * roll_best_probs[i][k];
-            }
-            for (int k = 0; k < NUM_OUTPUTS; ++k) cl_mean_probs[k] /= 36.0;
-            cl_mean_eq = 2.0*cl_mean_probs[0]-1.0 + cl_mean_probs[1]-cl_mean_probs[3]
-                         + cl_mean_probs[2]-cl_mean_probs[4];
+            cl_mean_probs = mean_over_rolls(roll_best_probs);
+            cl_mean_eq = equity_from_probs<double>(cl_mean_probs);
         }
 
         if (cube_active) {
@@ -591,6 +586,44 @@ void RolloutStrategy::run_phase4b_vr_luck(
     }
 }
 
+// ======================== Trial Results ========================
+
+static float match_mwc(const std::array<float, NUM_OUTPUTS>& probs, const CubeInfo& cube) {
+    return cubeless_mwc(probs, cube.match.away1, cube.match.away2,
+                        cube.cube_value, cube.match.is_crawford);
+}
+
+void RolloutStrategy::finish_branch(CubefulBranch& branch, double value,
+                                    bool sp_view, bool is_match)
+{
+    double sp_val;
+    if (is_match) {
+        sp_val = sp_view ? value : 1.0 - value;
+    } else {
+        sp_val = value * branch.cube.cube_value / branch.basis_cube;
+        if (!sp_view) sp_val = -sp_val;
+    }
+    branch.final_equity = sp_val - branch.vr_luck;
+    branch.finished = true;
+}
+
+void RolloutStrategy::finish_branches_cubeless(
+    CubefulBranch branches[], int n_branches, bool is_match,
+    const std::array<float, NUM_OUTPUTS>& vr_probs, double vr_equity)
+{
+    for (int b = 0; b < n_branches; ++b) {
+        if (branches[b].finished) continue;
+        const CubeInfo& cube = branches[b].cube;
+        // The cube stayed in SP's perspective because no branch was active.
+        // cubeless_mwc is affine in probs, so applying it to vr_probs
+        // preserves zero-mean variance reduction in MWC space.
+        branches[b].final_equity = is_match
+            ? static_cast<double>(match_mwc(vr_probs, cube))
+            : vr_equity * cube.cube_value / branches[b].basis_cube;
+        branches[b].finished = true;
+    }
+}
+
 // ======================== Phase 5: Terminal ========================
 
 RolloutStrategy::TrialResult RolloutStrategy::run_phase5_terminal(
@@ -610,50 +643,16 @@ RolloutStrategy::TrialResult RolloutStrategy::run_phase5_terminal(
         vr_probs[k] = static_cast<float>(sp_probs[k] - cl_accumulated_luck[k]);
 
     if (cube_active) {
-        double mover_eq_full = compute_equity(t_probs);
         for (int b = 0; b < n_branches; ++b) {
             if (branches[b].finished) continue;
-            double sp_val;
-            if (is_match) {
-                float mwc = cubeless_mwc(
-                    t_probs,
-                    branches[b].cube.match.away1,
-                    branches[b].cube.match.away2,
-                    branches[b].cube.cube_value,
-                    branches[b].cube.match.is_crawford);
-                sp_val = is_sp_turn ? static_cast<double>(mwc)
-                                    : (1.0 - static_cast<double>(mwc));
-            } else {
-                double mover_eq = (!cube_is_dead(branches[b].cube)
-                                   && branches[b].cube.jacoby_active())
-                    ? (2.0 * t_probs[0] - 1.0) : mover_eq_full;
-                double points = mover_eq * branches[b].cube.cube_value;
-                sp_val = points / branches[b].basis_cube;
-                if (!is_sp_turn) sp_val = -sp_val;
-            }
-            branches[b].final_equity = sp_val - branches[b].vr_luck;
-            branches[b].finished = true;
+            const CubeInfo& cube = branches[b].cube;
+            finish_branch(branches[b],
+                          is_match ? match_mwc(t_probs, cube) : terminal_value(t_probs, cube),
+                          is_sp_turn, is_match);
         }
-    } else if (n_branches > 0) {
-        double vr_sp = raw_eq - cl_scalar_eq_luck;
-        for (int b = 0; b < n_branches; ++b) {
-            if (branches[b].finished) continue;
-            if (is_match) {
-                // branches[b].cube stayed in SP's perspective while !cube_active.
-                // cubeless_mwc is affine in probs, so applying it to vr_probs
-                // preserves zero-mean variance reduction in MWC space.
-                branches[b].final_equity = static_cast<double>(cubeless_mwc(
-                    vr_probs,
-                    branches[b].cube.match.away1,
-                    branches[b].cube.match.away2,
-                    branches[b].cube.cube_value,
-                    branches[b].cube.match.is_crawford));
-            } else {
-                branches[b].final_equity = vr_sp
-                    * branches[b].cube.cube_value / branches[b].basis_cube;
-            }
-            branches[b].finished = true;
-        }
+    } else {
+        finish_branches_cubeless(branches, n_branches, is_match, vr_probs,
+                                 raw_eq - cl_scalar_eq_luck);
     }
 
     return {vr_probs, raw_eq - cl_scalar_eq_luck, raw_eq - cl_scalar_eq_luck};
@@ -701,24 +700,12 @@ RolloutStrategy::TrialResult RolloutStrategy::run_truncation_phase(
             clamp_probs_to_board(last_mover_probs, last_mover_board);
 
             for (int k = 0; k < n_active; ++k) {
-                int b = active_idx[k];
-                float cf = cfs[k];
-                double sp_val;
-                if (is_match) {
-                    float mwc = eq2mwc(cf,
-                        branches[b].cube.match.away1,
-                        branches[b].cube.match.away2,
-                        branches[b].cube.cube_value,
-                        branches[b].cube.match.is_crawford);
-                    sp_val = last_mover_is_sp ? (1.0 - static_cast<double>(mwc))
-                                              : static_cast<double>(mwc);
-                } else {
-                    double points = cf * branches[b].cube.cube_value;
-                    sp_val = points / branches[b].basis_cube;
-                    if (last_mover_is_sp) sp_val = -sp_val;
-                }
-                branches[b].final_equity = sp_val - branches[b].vr_luck;
-                branches[b].finished = true;
+                CubefulBranch& branch = branches[active_idx[k]];
+                const float value = is_match
+                    ? eq2mwc(cfs[k], branch.cube.match.away1, branch.cube.match.away2,
+                             branch.cube.cube_value, branch.cube.match.is_crawford)
+                    : cfs[k];
+                finish_branch(branch, value, !last_mover_is_sp, is_match);
             }
             cubeful_done = true;
         }
@@ -764,39 +751,13 @@ RolloutStrategy::TrialResult RolloutStrategy::run_truncation_phase(
         float trunc_x = resolve_cube_x(last_mover_probs, ref_cube, trunc_race, last_pp, last_op);
         for (int b = 0; b < n_branches; ++b) {
             if (branches[b].finished) continue;
-            CubeInfo last_cube = flip_cube_perspective(branches[b].cube);
-            double sp_val;
-            if (is_match) {
-                float mwc = cl2cf_raw(last_mover_probs, last_cube, trunc_x);
-                sp_val = last_mover_is_sp ? static_cast<double>(mwc)
-                                          : (1.0 - static_cast<double>(mwc));
-            } else {
-                float cf = cl2cf_raw(last_mover_probs, last_cube, trunc_x);
-                double points = cf * last_cube.cube_value;
-                sp_val = points / branches[b].basis_cube;
-                if (!last_mover_is_sp) sp_val = -sp_val;
-            }
-            branches[b].final_equity = sp_val - branches[b].vr_luck;
-            branches[b].finished = true;
+            const CubeInfo last_cube = flip_cube_perspective(branches[b].cube);
+            finish_branch(branches[b], cl2cf_raw(last_mover_probs, last_cube, trunc_x),
+                          last_mover_is_sp, is_match);
         }
-    } else if (!cubeful_done && n_branches > 0) {
-        double vr_sp = raw_eq - cl_scalar_eq_luck;
-        for (int b = 0; b < n_branches; ++b) {
-            if (branches[b].finished) continue;
-            if (is_match) {
-                // branches[b].cube stayed in SP's perspective while !cube_active.
-                branches[b].final_equity = static_cast<double>(cubeless_mwc(
-                    vr_probs,
-                    branches[b].cube.match.away1,
-                    branches[b].cube.match.away2,
-                    branches[b].cube.cube_value,
-                    branches[b].cube.match.is_crawford));
-            } else {
-                branches[b].final_equity = vr_sp
-                    * branches[b].cube.cube_value / branches[b].basis_cube;
-            }
-            branches[b].finished = true;
-        }
+    } else if (!cubeful_done) {
+        finish_branches_cubeless(branches, n_branches, is_match, vr_probs,
+                                 raw_eq - cl_scalar_eq_luck);
     }
 
     return {vr_probs, raw_eq - cl_scalar_eq_luck, raw_eq - cl_scalar_eq_luck};

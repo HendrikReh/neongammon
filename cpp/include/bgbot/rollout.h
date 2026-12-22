@@ -447,6 +447,10 @@ private:
     struct DiceRoll { int d1, d2, weight; };
     static const std::array<DiceRoll, 21> ALL_ROLLS;
 
+    // Weighted average of per-roll probabilities over the 21 rolls.
+    static std::array<double, NUM_OUTPUTS> mean_over_rolls(
+        const std::array<std::array<float, NUM_OUTPUTS>, 21>& roll_probs);
+
     // Result from a single trial.
     struct TrialResult {
         std::array<float, NUM_OUTPUTS> probs;  // Per-prob VR corrected, SP perspective
@@ -524,6 +528,13 @@ private:
         bool finished;
         double final_equity;     // Result (basis cube units, SP perspective)
     };
+
+    // Dice for config_.seed, regenerated when the trial count or length changed.
+    const std::vector<std::vector<std::pair<int, int>>>& base_seed_dice(int max_moves) const;
+
+    // The shared position cache, created on first use and emptied when it is
+    // three quarters full.
+    SharedPosCache* shared_cache_with_room() const;
 
     // Common constructor initialization helper.
     void init_strategy();
@@ -607,6 +618,16 @@ private:
         CubefulBranch branches[], int n_branches,
         std::array<double, NUM_OUTPUTS>& cl_accumulated_luck,
         double& cl_scalar_eq_luck) const;
+
+    // Stores a finished branch's result. `value` is money equity per current
+    // cube or match MWC, from SP's perspective when sp_view is true.
+    static void finish_branch(CubefulBranch& branch, double value, bool sp_view, bool is_match);
+
+    // Finishes every open branch of a trial whose cubes are all dead, using
+    // the variance-reduced cubeless result.
+    static void finish_branches_cubeless(
+        CubefulBranch branches[], int n_branches, bool is_match,
+        const std::array<float, NUM_OUTPUTS>& vr_probs, double vr_equity);
 
     TrialResult run_phase5_terminal(
         GameResult result,
