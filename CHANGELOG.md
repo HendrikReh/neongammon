@@ -39,6 +39,13 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   now work on every cube, checker and outcome result, so results can cross a `ProcessPoolExecutor`. Equal results from
   two analyzers, or from the scalar and batch APIs, compare equal.
 
+### Changed
+
+- **Stage 13 analyzers share one copy of the weights:** each analyzer at a truncated or rollout level read its own
+  copy of the 22.9 MB file. While one is in use, creating another now takes about 0.03 ms instead of 8-9 ms and no
+  longer adds 23 MB. Cancellation, search caches and settings stay separate, and results are bit-identical. A weights
+  file that changed on disk is read again.
+
 ### Upgrade notes
 
 - **Rebuild `bgbot_cpp` in source checkouts:** the native extension ABI is now `5`.
