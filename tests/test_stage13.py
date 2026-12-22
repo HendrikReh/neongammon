@@ -791,11 +791,14 @@ def test_direct_cube_owner_changes_the_result(owner_paths):
 
 
 def _results(level: str) -> dict:
-    """One result of every kind, from fresh analyzers and engines."""
+    """One result of every kind, from fresh analyzers and engines.
+
+    One thread, because threaded N-ply results can differ in the last digits.
+    """
     kw = dict(n_trials=36, truncation_depth=2) if level == "rollout" else {}
     out = {}
     for name, cls in (("facade", BgBotAnalyzer), ("direct", DirectCubefulAnalyzer)):
-        az = cls(eval_level=level, **kw)
+        az = cls(eval_level=level, parallel_threads=1, **kw)
         play = az.checker_play(CONTACT, 3, 1)
         out[f"{name} checker"] = play
         out[f"{name} move"] = (play if isinstance(play, list) else play.moves)[1]
@@ -804,8 +807,9 @@ def _results(level: str) -> dict:
         out[f"{name} match cube"] = az.cube_action(CONTACT, away1=3, away2=5)
         out[f"{name} post-move"] = az.post_move_analytics(CONTACT)
     if level != "rollout":
-        out["batch cube"] = batch_cube_action_nply([dict(board=CONTACT)], eval_level=level)[0]
-        out["batch checker"] = batch_checker_play([dict(board=CONTACT, die1=3, die2=1)], eval_level=level)[0]
+        out["batch cube"] = batch_cube_action_nply([dict(board=CONTACT)], eval_level=level, n_threads=1)[0]
+        out["batch checker"] = batch_checker_play(
+            [dict(board=CONTACT, die1=3, die2=1)], eval_level=level, n_threads=1)[0]
     if level == "1ply":
         out["batch eval"] = batch_evaluate([dict(board=CONTACT)])[0]
         out["batch post-move"] = batch_post_move_evaluate([dict(board=CONTACT)])[0]
@@ -844,10 +848,12 @@ def test_stage13_pickled_results_are_the_public_types():
 
 @pytest.mark.parametrize("level", ["1ply", "2ply"])
 def test_stage13_scalar_and_batch_results_compare_equal(level):
-    az = BgBotAnalyzer(eval_level=level)
+    # One thread, because threaded N-ply results can differ in the last digits.
+    az = BgBotAnalyzer(eval_level=level, parallel_threads=1)
     assert az.checker_play(CONTACT, 3, 1) == batch_checker_play(
-        [dict(board=CONTACT, die1=3, die2=1)], eval_level=level)[0]
-    assert az.cube_action(CONTACT) == batch_cube_action_nply([dict(board=CONTACT)], eval_level=level)[0]
+        [dict(board=CONTACT, die1=3, die2=1)], eval_level=level, n_threads=1)[0]
+    assert az.cube_action(CONTACT) == batch_cube_action_nply(
+        [dict(board=CONTACT)], eval_level=level, n_threads=1)[0]
 
 
 def test_stage13_outcomes_compare_by_value():
@@ -928,7 +934,7 @@ def test_stage13_replaced_weights_file_is_read_again(weights_copy):
 
 
 def test_stage13_analyzers_sharing_weights_keep_their_own_state():
-    kw = dict(eval_level="rollout", n_trials=36, truncation_depth=2)
+    kw = dict(eval_level="rollout", n_trials=36, truncation_depth=2, parallel_threads=1)
     a, b = DirectCubefulAnalyzer(**kw), DirectCubefulAnalyzer(**kw)
     expected = b.cube_action(CONTACT)
     a.engine.set_bifurcation_policy(0)
