@@ -157,13 +157,6 @@ def append_cache(path: Path, records: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class RecordRef:
-    offset: int
-    kind: str                 # "checker" | "cube"
-    game_number: int
-
-
 class GameFileIndex:
     """Index all decision records of a temp.xg stream by content.
 

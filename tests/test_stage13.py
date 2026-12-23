@@ -44,7 +44,7 @@ from neongammon import (
     simulate_game,
     simulate_match,
 )
-from neongammon.direct_cubeful import resolve_direct_weights
+from neongammon.direct_cubeful import _lazy_probs78, resolve_direct_weights
 
 CONTACT = [0, -1, 0, 0, 3, -2, 3, 3, 2, 0, 2, 0, 0, 0, 0, 0, 2, -1, -1, -2, -2, -3, -2, 0, -1, 0]
 RACE = [0, 6, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -2, 0, -2, 0, 0, 0, -1, -5, -5, 0, 0, 0, 0, 0]
@@ -885,7 +885,7 @@ def test_stage13_outcomes_compare_by_value():
     out = BgBotAnalyzer(eval_level="1ply").cube_action(CONTACT).outcomes_nd
     raw = DirectCubefulAnalyzer(eval_level="1ply").engine.cube_action(CONTACT).outcomes_nd
     from_cpp = IntuitiveCubefulAnalytics.from_cpp(raw)
-    from_array = IntuitiveCubefulAnalytics.from_probs78_array(
+    from_array = _lazy_probs78(
         np.asarray([raw.probs78], dtype=np.float32), 0, raw.start_cube, raw.start_owner)
     eager = IntuitiveCubefulAnalytics._eager_from_cpp(raw)
     twice = out.flip_perspective().flip_perspective()
