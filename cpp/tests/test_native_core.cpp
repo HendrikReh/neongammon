@@ -6,6 +6,7 @@
 #include "bgbot/benchmark.h"
 #include "bgbot/board.h"
 #include "bgbot/cube.h"
+#include "bgbot/cubeful_outcomes.h"
 #include "bgbot/encoding.h"
 #include "bgbot/moves.h"
 #include "bgbot/multipy.h"
@@ -14,6 +15,7 @@
 #include "bgbot/rollout.h"
 #include "bgbot/training.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1121,6 +1123,64 @@ void test_p2_wave_152_153_154_155() {
     }
 }
 
+// Puts all probability on one outcome at a time and checks every CubefulOutcomes
+// method against the index table in cubeful_outcomes.h.
+void test_cubeful_outcome_groups() {
+    using O = CubefulOutcomes;
+    // For each index: who wins, how (0 pass, 1 single, 2 gammon, 3 backgammon),
+    // and the 14-way index. At escalated tiers also the final owner.
+    struct Row { bool win; int how; int way14; int owner; };
+    static constexpr Row FIRST[8] = {
+        {true, 0, 0, 0}, {true, 1, 2, 0}, {true, 2, 3, 0}, {true, 3, 4, 0},
+        {false, 0, 7, 0}, {false, 1, 9, 0}, {false, 2, 10, 0}, {false, 3, 11, 0}};
+    static constexpr Row LATER[14] = {
+        {true, 0, 1, 1}, {true, 1, 5, 1}, {true, 2, 6, 1}, {true, 3, 6, 1},
+        {true, 1, 5, 2}, {true, 2, 6, 2}, {true, 3, 6, 2},
+        {false, 0, 8, 2}, {false, 1, 12, 1}, {false, 2, 13, 1}, {false, 3, 13, 1},
+        {false, 1, 12, 2}, {false, 2, 13, 2}, {false, 3, 13, 2}};
+    static constexpr int CUBES[] = {1, 2, 4, 8, 16, 32, 64};
+    for (int s = 0; s < 7; ++s) for (int start_owner = 0; start_owner < 3; ++start_owner)
+    for (int i = 0; i < O::NUM_OUTCOMES; ++i) {
+        O o;
+        o.start_cube = CUBES[s];
+        o.start_owner = static_cast<int8_t>(start_owner);
+        o.p[i] = 1.0f;
+        const int tier = i < 8 ? 0 : 1 + (i - 8) / 14;
+        const Row row = i < 8 ? FIRST[i] : LATER[(i - 8) % 14];
+        const int owner = i < 8 ? start_owner : row.owner;
+        const int level = std::min(5, std::min(5, s) + tier);
+
+        const auto scalar = [&](const char* name, float got, float want) {
+            require(got == want, std::string("CubefulOutcomes::") + name + " at outcome " + std::to_string(i));
+        };
+        const auto check = [&](const char* name, float total, const O::Tiers& by_cube, bool in) {
+            scalar(name, total, in ? 1.0f : 0.0f);
+            for (int a = 0; a < 6; ++a) scalar(name, by_cube[a], in && a == level ? 1.0f : 0.0f);
+        };
+        check("win", o.win(), o.win_by_cube(), row.win);
+        check("loss", o.loss(), o.loss_by_cube(), !row.win);
+        check("win_pass", o.win_by_pass(), o.win_pass_by_cube(), row.win && row.how == 0);
+        check("win_single", o.single_win(), o.win_single_by_cube(), row.win && row.how == 1);
+        check("win_gammon", o.gammon_only_win(), o.win_gammon_by_cube(), row.win && row.how == 2);
+        check("win_bg", o.bg_win(), o.win_bg_by_cube(), row.win && row.how == 3);
+        check("loss_pass", o.loss_by_pass(), o.loss_pass_by_cube(), !row.win && row.how == 0);
+        check("loss_single", o.single_loss(), o.loss_single_by_cube(), !row.win && row.how == 1);
+        check("loss_gammon", o.gammon_only_loss(), o.loss_gammon_by_cube(), !row.win && row.how == 2);
+        check("loss_bg", o.bg_loss(), o.loss_bg_by_cube(), !row.win && row.how == 3);
+        check("owner_centered", o.final_owner_centered(), o.owner_centered_by_cube(), owner == 0);
+        check("owner_player", o.final_owner_player(), o.owner_player_by_cube(), owner == 1);
+        check("owner_opponent", o.final_owner_opponent(), o.owner_opponent_by_cube(), owner == 2);
+        check("cube_probs", 1.0f, o.cube_probs(), true);
+
+        scalar("cube_unturned", o.cube_unturned(), tier == 0 && row.how != 0 ? 1.0f : 0.0f);
+        scalar("cube_escalated", o.cube_escalated(), tier > 0 ? 1.0f : 0.0f);
+        scalar("expected_cube_turns", o.expected_cube_turns(), static_cast<float>(tier));
+        scalar("expected_final_cube", o.expected_final_cube(), static_cast<float>(1 << level));
+        for (int k = 0; k < 6; ++k) scalar("relative_tier_probs", o.relative_tier_probs()[k], k == tier ? 1.0f : 0.0f);
+        for (int w = 0; w < 14; ++w) scalar("to_probs14", o.to_probs14()[w], w == row.way14 ? 1.0f : 0.0f);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1158,7 +1218,8 @@ int main(int argc, char** argv) {
     test_rollout_seed_max_uint32();
     test_wave2_safety_perf_and_cube_caps();
     test_p2_wave_152_153_154_155();
+    test_cubeful_outcome_groups();
 
-    std::cout << "test_native_core: all 14 test groups passed\n";
+    std::cout << "test_native_core: all 15 test groups passed\n";
     return 0;
 }

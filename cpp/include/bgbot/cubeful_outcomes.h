@@ -14,24 +14,34 @@
 
 namespace bgbot {
 
-// 14-way mutually exclusive & exhaustive cubeful game and cube outcome distribution
-// measured relative to the evaluated position's current cube c_here (sum == 1.0f):
-//   Wins (0..6):
-//     0: win_pass_1x      (mover doubles c_here -> 2*c_here, opponent passes)
-//     1: win_pass_mult    (cube turns >= 2*c_here, mover later wins by pass)
-//     2: win_single_1x    (cube stays c_here, mover wins 1x single at bear-off, incl. Jacoby)
-//     3: win_gammon_1x    (cube stays c_here, mover wins realized 2x gammon at bear-off)
-//     4: win_bg_1x        (cube stays c_here, mover wins realized 3x backgammon at bear-off)
-//     5: win_single_mult  (cube turns >= 2*c_here, mover wins single at bear-off)
-//     6: win_gammon_mult  (cube turns >= 2*c_here, mover wins realized gammon/BG at bear-off)
-//   Losses (7..13):
-//     7: loss_pass_1x     (opponent doubles c_here -> 2*c_here, mover passes)
-//     8: loss_pass_mult   (cube turns >= 2*c_here, opponent later wins by pass)
-//     9: loss_single_1x   (cube stays c_here, opponent wins 1x single at bear-off, incl. Jacoby)
-//    10: loss_gammon_1x   (cube stays c_here, opponent wins realized 2x gammon at bear-off)
-//    11: loss_bg_1x       (cube stays c_here, opponent wins realized 3x backgammon at bear-off)
-//    12: loss_single_mult (cube turns >= 2*c_here, opponent wins single at bear-off)
-//    13: loss_gammon_mult (cube turns >= 2*c_here, opponent wins realized gammon/BG at bear-off)
+namespace outcome_groups {
+
+// Outcomes to add up, as bit masks: 0..7 at tier 0, and base + 0..13 at every
+// escalated tier. CubefulOutcomes below lists what each index means.
+struct Group { unsigned first; unsigned later; };
+
+template <typename... Index>
+constexpr unsigned bits(Index... index) { return (0u | ... | (1u << index)); }
+
+inline constexpr unsigned ALL_FIRST = 0xFF;
+inline constexpr unsigned ALL_LATER = 0x3FFF;
+
+inline constexpr Group ALL{ALL_FIRST, ALL_LATER};
+inline constexpr Group WIN{bits(0, 1, 2, 3), bits(0, 1, 2, 3, 4, 5, 6)};
+inline constexpr Group WIN_PASS{bits(0), bits(0)};
+inline constexpr Group WIN_SINGLE{bits(1), bits(1, 4)};
+inline constexpr Group WIN_GAMMON{bits(2), bits(2, 5)};
+inline constexpr Group WIN_BG{bits(3), bits(3, 6)};
+inline constexpr Group LOSS{bits(4, 5, 6, 7), bits(7, 8, 9, 10, 11, 12, 13)};
+inline constexpr Group LOSS_PASS{bits(4), bits(7)};
+inline constexpr Group LOSS_SINGLE{bits(5), bits(8, 11)};
+inline constexpr Group LOSS_GAMMON{bits(6), bits(9, 12)};
+inline constexpr Group LOSS_BG{bits(7), bits(10, 13)};
+inline constexpr unsigned PLAYER_OWNS = bits(0, 1, 2, 3, 8, 9, 10);
+inline constexpr unsigned OPPONENT_OWNS = bits(4, 5, 6, 7, 11, 12, 13);
+
+} // namespace outcome_groups
+
 // 78-way mutually exclusive & exhaustive cubeful game and cube-state outcome simplex
 // covering settled cube tiers out to 32+ (1, 2, 4, 8, 16, 32+), final cube ownership
 // (centered, player, opponent), settlement mode (pass vs bearoff), and realized
@@ -64,135 +74,43 @@ namespace bgbot {
 //     base + 13: loss_bg_oown[k]      (bearoff realized backgammon loss, opponent owns final cube)
 struct CubefulOutcomes {
     static constexpr int NUM_OUTCOMES = 78;
+    using Tiers = std::array<float, 6>;
+
     std::array<float, NUM_OUTCOMES> p{};
     int32_t start_cube = 1;
     int8_t start_owner = 0; // 0 = centered, 1 = player, 2 = opponent
 
-    static inline int base_cube_slot(int cv) {
-        if (cv <= 1) return 0;
-        if (cv <= 2) return 1;
-        if (cv <= 4) return 2;
-        if (cv <= 8) return 3;
-        if (cv <= 16) return 4;
-        return 5; // 32+
-    }
-
-    inline int abs_slot_for_tier(int k) const {
-        return std::min(5, base_cube_slot(start_cube) + std::max(0, k));
-    }
-
-    float win() const {
-        float s = p[0] + p[1] + p[2] + p[3];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            for (int j = 0; j < 7; ++j) s += p[b + j];
-        }
-        return s;
-    }
-    float loss() const {
-        float s = p[4] + p[5] + p[6] + p[7];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            for (int j = 7; j < 14; ++j) s += p[b + j];
-        }
-        return s;
-    }
-    float win_by_pass() const {
-        float s = p[0];
-        for (int k = 1; k <= 5; ++k) s += p[8 + (k - 1) * 14];
-        return s;
-    }
-    float loss_by_pass() const {
-        float s = p[4];
-        for (int k = 1; k <= 5; ++k) s += p[8 + (k - 1) * 14 + 7];
-        return s;
-    }
+    float win() const { return total(outcome_groups::WIN); }
+    float loss() const { return total(outcome_groups::LOSS); }
+    float win_by_pass() const { return total(outcome_groups::WIN_PASS); }
+    float loss_by_pass() const { return total(outcome_groups::LOSS_PASS); }
     float win_at_bearoff() const { return win() - win_by_pass(); }
     float loss_at_bearoff() const { return loss() - loss_by_pass(); }
 
-    float single_win() const {
-        float s = p[1];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 1] + p[b + 4];
-        }
-        return s;
-    }
-    float gammon_only_win() const {
-        float s = p[2];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 2] + p[b + 5];
-        }
-        return s;
-    }
-    float bg_win() const {
-        float s = p[3];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 3] + p[b + 6];
-        }
-        return s;
-    }
+    float single_win() const { return total(outcome_groups::WIN_SINGLE); }
+    float gammon_only_win() const { return total(outcome_groups::WIN_GAMMON); }
+    float bg_win() const { return total(outcome_groups::WIN_BG); }
     float gammon_win() const { return gammon_only_win() + bg_win(); }
 
-    float single_loss() const {
-        float s = p[5];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 8] + p[b + 11];
-        }
-        return s;
-    }
-    float gammon_only_loss() const {
-        float s = p[6];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 9] + p[b + 12];
-        }
-        return s;
-    }
-    float bg_loss() const {
-        float s = p[7];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            s += p[b + 10] + p[b + 13];
-        }
-        return s;
-    }
+    float single_loss() const { return total(outcome_groups::LOSS_SINGLE); }
+    float gammon_only_loss() const { return total(outcome_groups::LOSS_GAMMON); }
+    float bg_loss() const { return total(outcome_groups::LOSS_BG); }
     float gammon_loss() const { return gammon_only_loss() + bg_loss(); }
 
     float settled_by_pass() const { return win_by_pass() + loss_by_pass(); }
     float cube_unturned() const { return p[1] + p[2] + p[3] + p[5] + p[6] + p[7]; }
-    float cube_escalated() const {
-        float s = 0.0f;
-        for (int i = 8; i < NUM_OUTCOMES; ++i) s += p[i];
-        return s;
-    }
+    float cube_escalated() const { return total({0, outcome_groups::ALL_LATER}); }
 
     // Relative tier probabilities [1x, 2x, 4x, 8x, 16x, >=32x] from start_cube
-    std::array<float, 6> relative_tier_probs() const {
-        std::array<float, 6> r{};
-        for (int j = 0; j < 8; ++j) r[0] += p[j];
-        for (int k = 1; k <= 5; ++k) {
-            const int b = 8 + (k - 1) * 14;
-            for (int j = 0; j < 14; ++j) r[k] += p[b + j];
-        }
-        return r;
-    }
+    Tiers relative_tier_probs() const { return by_tier(outcome_groups::ALL); }
 
     // Exact settled absolute cube distribution across {1, 2, 4, 8, 16, 32+} (sum == 1.0f)
-    std::array<float, 6> cube_probs() const {
-        std::array<float, 6> c{};
-        const auto rt = relative_tier_probs();
-        for (int k = 0; k <= 5; ++k) c[abs_slot_for_tier(k)] += rt[k];
-        return c;
-    }
+    Tiers cube_probs() const { return by_cube(outcome_groups::ALL); }
 
     // Tail survival probabilities [P(C>=1), P(C>=2), P(C>=4), P(C>=8), P(C>=16), P(C>=32)]
-    std::array<float, 6> cube_at_least_probs() const {
+    Tiers cube_at_least_probs() const {
         const auto c = cube_probs();
-        std::array<float, 6> ge{};
+        Tiers ge{};
         float run = 0.0f;
         for (int a = 5; a >= 0; --a) {
             run += c[a];
@@ -202,143 +120,25 @@ struct CubefulOutcomes {
     }
 
     // Per-cube-level {1, 2, 4, 8, 16, 32+} win/loss/pass/bearoff/owner breakdowns!
-    std::array<float, 6> win_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[0] + p[1] + p[2] + p[3];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            for (int j = 0; j < 7; ++j) c[a] += p[b + j];
-        }
-        return c;
-    }
-    std::array<float, 6> loss_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[4] + p[5] + p[6] + p[7];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            for (int j = 7; j < 14; ++j) c[a] += p[b + j];
-        }
-        return c;
-    }
-    std::array<float, 6> win_pass_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[0];
-        for (int k = 1; k <= 5; ++k) c[abs_slot_for_tier(k)] += p[8 + (k - 1) * 14];
-        return c;
-    }
-    std::array<float, 6> loss_pass_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[4];
-        for (int k = 1; k <= 5; ++k) c[abs_slot_for_tier(k)] += p[8 + (k - 1) * 14 + 7];
-        return c;
-    }
-    std::array<float, 6> win_single_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[1];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 1] + p[b + 4];
-        }
-        return c;
-    }
-    std::array<float, 6> win_gammon_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[2];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 2] + p[b + 5];
-        }
-        return c;
-    }
-    std::array<float, 6> win_bg_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[3];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 3] + p[b + 6];
-        }
-        return c;
-    }
-    std::array<float, 6> loss_single_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[5];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 8] + p[b + 11];
-        }
-        return c;
-    }
-    std::array<float, 6> loss_gammon_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[6];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 9] + p[b + 12];
-        }
-        return c;
-    }
-    std::array<float, 6> loss_bg_by_cube() const {
-        std::array<float, 6> c{};
-        c[abs_slot_for_tier(0)] += p[7];
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 10] + p[b + 13];
-        }
-        return c;
-    }
+    Tiers win_by_cube() const { return by_cube(outcome_groups::WIN); }
+    Tiers loss_by_cube() const { return by_cube(outcome_groups::LOSS); }
+    Tiers win_pass_by_cube() const { return by_cube(outcome_groups::WIN_PASS); }
+    Tiers loss_pass_by_cube() const { return by_cube(outcome_groups::LOSS_PASS); }
+    Tiers win_single_by_cube() const { return by_cube(outcome_groups::WIN_SINGLE); }
+    Tiers win_gammon_by_cube() const { return by_cube(outcome_groups::WIN_GAMMON); }
+    Tiers win_bg_by_cube() const { return by_cube(outcome_groups::WIN_BG); }
+    Tiers loss_single_by_cube() const { return by_cube(outcome_groups::LOSS_SINGLE); }
+    Tiers loss_gammon_by_cube() const { return by_cube(outcome_groups::LOSS_GAMMON); }
+    Tiers loss_bg_by_cube() const { return by_cube(outcome_groups::LOSS_BG); }
 
     // Final cube ownership across {1, 2, 4, 8, 16, 32+}
-    std::array<float, 6> owner_centered_by_cube() const {
-        std::array<float, 6> c{};
-        if (start_owner == 0) {
-            float s0 = 0.0f;
-            for (int j = 0; j < 8; ++j) s0 += p[j];
-            c[abs_slot_for_tier(0)] += s0;
-        }
-        return c;
-    }
-    std::array<float, 6> owner_player_by_cube() const {
-        std::array<float, 6> c{};
-        if (start_owner == 1) {
-            float s0 = 0.0f;
-            for (int j = 0; j < 8; ++j) s0 += p[j];
-            c[abs_slot_for_tier(0)] += s0;
-        }
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 0] + p[b + 1] + p[b + 2] + p[b + 3] + p[b + 8] + p[b + 9] + p[b + 10];
-        }
-        return c;
-    }
-    std::array<float, 6> owner_opponent_by_cube() const {
-        std::array<float, 6> c{};
-        if (start_owner == 2) {
-            float s0 = 0.0f;
-            for (int j = 0; j < 8; ++j) s0 += p[j];
-            c[abs_slot_for_tier(0)] += s0;
-        }
-        for (int k = 1; k <= 5; ++k) {
-            const int a = abs_slot_for_tier(k), b = 8 + (k - 1) * 14;
-            c[a] += p[b + 7] + p[b + 4] + p[b + 5] + p[b + 6] + p[b + 11] + p[b + 12] + p[b + 13];
-        }
-        return c;
-    }
+    Tiers owner_centered_by_cube() const { return by_cube(owned_by(0, 0)); }
+    Tiers owner_player_by_cube() const { return by_cube(owned_by(1, outcome_groups::PLAYER_OWNS)); }
+    Tiers owner_opponent_by_cube() const { return by_cube(owned_by(2, outcome_groups::OPPONENT_OWNS)); }
 
-    float final_owner_centered() const {
-        float s = 0.0f;
-        for (float v : owner_centered_by_cube()) s += v;
-        return s;
-    }
-    float final_owner_player() const {
-        float s = 0.0f;
-        for (float v : owner_player_by_cube()) s += v;
-        return s;
-    }
-    float final_owner_opponent() const {
-        float s = 0.0f;
-        for (float v : owner_opponent_by_cube()) s += v;
-        return s;
-    }
+    float final_owner_centered() const { return total(owned_by(0, 0)); }
+    float final_owner_player() const { return total(owned_by(1, outcome_groups::PLAYER_OWNS)); }
+    float final_owner_opponent() const { return total(owned_by(2, outcome_groups::OPPONENT_OWNS)); }
 
     float expected_final_cube() const {
         static constexpr float CUBE_VALS[6] = {1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f};
@@ -354,27 +154,69 @@ struct CubefulOutcomes {
         return e;
     }
 
-    // Backwards-compatible 14-way projection
+    // Backwards-compatible 14-way projection: cubeful game and cube outcomes
+    // measured relative to the evaluated position's current cube c_here (sum == 1.0f):
+    //   Wins (0..6):
+    //     0: win_pass_1x      (mover doubles c_here -> 2*c_here, opponent passes)
+    //     1: win_pass_mult    (cube turns >= 2*c_here, mover later wins by pass)
+    //     2: win_single_1x    (cube stays c_here, mover wins 1x single at bear-off, incl. Jacoby)
+    //     3: win_gammon_1x    (cube stays c_here, mover wins realized 2x gammon at bear-off)
+    //     4: win_bg_1x        (cube stays c_here, mover wins realized 3x backgammon at bear-off)
+    //     5: win_single_mult  (cube turns >= 2*c_here, mover wins single at bear-off)
+    //     6: win_gammon_mult  (cube turns >= 2*c_here, mover wins realized gammon/BG at bear-off)
+    //   Losses (7..13):
+    //     7: loss_pass_1x     (opponent doubles c_here -> 2*c_here, mover passes)
+    //     8: loss_pass_mult   (cube turns >= 2*c_here, opponent later wins by pass)
+    //     9: loss_single_1x   (cube stays c_here, opponent wins 1x single at bear-off, incl. Jacoby)
+    //    10: loss_gammon_1x   (cube stays c_here, opponent wins realized 2x gammon at bear-off)
+    //    11: loss_bg_1x       (cube stays c_here, opponent wins realized 3x backgammon at bear-off)
+    //    12: loss_single_mult (cube turns >= 2*c_here, opponent wins single at bear-off)
+    //    13: loss_gammon_mult (cube turns >= 2*c_here, opponent wins realized gammon/BG at bear-off)
     std::array<float, 14> to_probs14() const {
-        std::array<float, 14> o14{};
-        o14[0] = p[0];
-        o14[2] = p[1];
-        o14[3] = p[2];
-        o14[4] = p[3];
-        o14[7] = p[4];
-        o14[9] = p[5];
-        o14[10] = p[6];
-        o14[11] = p[7];
+        const auto turned = [this](auto... index) { return total({0, outcome_groups::bits(index...)}); };
+        return {p[0], turned(0), p[1], p[2], p[3], turned(1, 4), turned(2, 3, 5, 6),
+                p[4], turned(7), p[5], p[6], p[7], turned(8, 11), turned(9, 10, 12, 13)};
+    }
+
+private:
+    static int base_cube_slot(int cv) {
+        if (cv <= 1) return 0;
+        if (cv <= 2) return 1;
+        if (cv <= 4) return 2;
+        if (cv <= 8) return 3;
+        if (cv <= 16) return 4;
+        return 5; // 32+
+    }
+
+    // At tier 0 the cube is still where it started.
+    outcome_groups::Group owned_by(int owner, unsigned later) const {
+        return {start_owner == owner ? outcome_groups::ALL_FIRST : 0u, later};
+    }
+
+    // The group's probability at each cube tier, relative to start_cube.
+    Tiers by_tier(outcome_groups::Group group) const {
+        Tiers t{};
+        for (int j = 0; j < 8; ++j) if ((group.first >> j) & 1u) t[0] += p[j];
         for (int k = 1; k <= 5; ++k) {
             const int b = 8 + (k - 1) * 14;
-            o14[1]  += p[b + 0];
-            o14[5]  += p[b + 1] + p[b + 4];
-            o14[6]  += p[b + 2] + p[b + 3] + p[b + 5] + p[b + 6];
-            o14[8]  += p[b + 7];
-            o14[12] += p[b + 8] + p[b + 11];
-            o14[13] += p[b + 9] + p[b + 10] + p[b + 12] + p[b + 13];
+            for (int j = 0; j < 14; ++j) if ((group.later >> j) & 1u) t[k] += p[b + j];
         }
-        return o14;
+        return t;
+    }
+
+    // The same at each cube value {1, 2, 4, 8, 16, 32+}.
+    Tiers by_cube(outcome_groups::Group group) const {
+        const auto t = by_tier(group);
+        const int start = base_cube_slot(start_cube);
+        Tiers c{};
+        for (int k = 0; k <= 5; ++k) c[std::min(5, start + k)] += t[k];
+        return c;
+    }
+
+    float total(outcome_groups::Group group) const {
+        float s = 0.0f;
+        for (const float v : by_tier(group)) s += v;
+        return s;
     }
 };
 

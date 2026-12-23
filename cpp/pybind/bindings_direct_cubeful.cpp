@@ -13,6 +13,7 @@
 #include <string_view>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "bgbot/direct_cubeful.h"
@@ -501,6 +502,13 @@ py::dict recorded_paths_to_dict(const RolloutStrategy::RecordedPaths& rp) {
 void bind_direct_cubeful(py::module_& m) {
     m.attr("DCFN_SIMD_BACKEND") = std::string(dcfn_v6::simd_backend_name());
 
+    // A property that returns the std::array of a CubefulOutcomes method as a list.
+    const auto as_list = [](auto method) {
+        return [method](const CubefulOutcomes& o) {
+            const auto a = (o.*method)();
+            return std::vector<float>(a.begin(), a.end());
+        };
+    };
     py::class_<CubefulOutcomes>(m, "CubefulOutcomes")
         .def(py::init<>())
         .def_readonly("start_cube", &CubefulOutcomes::start_cube)
@@ -508,10 +516,7 @@ void bind_direct_cubeful(py::module_& m) {
         .def_property_readonly("probs78", [](const CubefulOutcomes& o) {
             return std::vector<float>(o.p.begin(), o.p.end());
         })
-        .def_property_readonly("probs14", [](const CubefulOutcomes& o) {
-            const auto p14 = o.to_probs14();
-            return std::vector<float>(p14.begin(), p14.end());
-        })
+        .def_property_readonly("probs14", as_list(&CubefulOutcomes::to_probs14))
         .def_property_readonly("win", &CubefulOutcomes::win)
         .def_property_readonly("loss", &CubefulOutcomes::loss)
         .def_property_readonly("win_by_pass", &CubefulOutcomes::win_by_pass)
@@ -534,70 +539,22 @@ void bind_direct_cubeful(py::module_& m) {
         .def_property_readonly("final_owner_opponent", &CubefulOutcomes::final_owner_opponent)
         .def_property_readonly("expected_final_cube", &CubefulOutcomes::expected_final_cube)
         .def_property_readonly("expected_cube_turns", &CubefulOutcomes::expected_cube_turns)
-        .def_property_readonly("relative_tier_probs", [](const CubefulOutcomes& o) {
-            const auto a = o.relative_tier_probs();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("cube_probs", [](const CubefulOutcomes& o) {
-            const auto a = o.cube_probs();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("cube_at_least_probs", [](const CubefulOutcomes& o) {
-            const auto a = o.cube_at_least_probs();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("win_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.win_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("loss_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.loss_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("win_pass_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.win_pass_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("loss_pass_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.loss_pass_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("win_single_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.win_single_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("win_gammon_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.win_gammon_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("win_bg_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.win_bg_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("loss_single_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.loss_single_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("loss_gammon_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.loss_gammon_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("loss_bg_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.loss_bg_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("owner_centered_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.owner_centered_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("owner_player_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.owner_player_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
-        .def_property_readonly("owner_opponent_by_cube", [](const CubefulOutcomes& o) {
-            const auto a = o.owner_opponent_by_cube();
-            return std::vector<float>(a.begin(), a.end());
-        })
+        .def_property_readonly("relative_tier_probs", as_list(&CubefulOutcomes::relative_tier_probs))
+        .def_property_readonly("cube_probs", as_list(&CubefulOutcomes::cube_probs))
+        .def_property_readonly("cube_at_least_probs", as_list(&CubefulOutcomes::cube_at_least_probs))
+        .def_property_readonly("win_by_cube", as_list(&CubefulOutcomes::win_by_cube))
+        .def_property_readonly("loss_by_cube", as_list(&CubefulOutcomes::loss_by_cube))
+        .def_property_readonly("win_pass_by_cube", as_list(&CubefulOutcomes::win_pass_by_cube))
+        .def_property_readonly("loss_pass_by_cube", as_list(&CubefulOutcomes::loss_pass_by_cube))
+        .def_property_readonly("win_single_by_cube", as_list(&CubefulOutcomes::win_single_by_cube))
+        .def_property_readonly("win_gammon_by_cube", as_list(&CubefulOutcomes::win_gammon_by_cube))
+        .def_property_readonly("win_bg_by_cube", as_list(&CubefulOutcomes::win_bg_by_cube))
+        .def_property_readonly("loss_single_by_cube", as_list(&CubefulOutcomes::loss_single_by_cube))
+        .def_property_readonly("loss_gammon_by_cube", as_list(&CubefulOutcomes::loss_gammon_by_cube))
+        .def_property_readonly("loss_bg_by_cube", as_list(&CubefulOutcomes::loss_bg_by_cube))
+        .def_property_readonly("owner_centered_by_cube", as_list(&CubefulOutcomes::owner_centered_by_cube))
+        .def_property_readonly("owner_player_by_cube", as_list(&CubefulOutcomes::owner_player_by_cube))
+        .def_property_readonly("owner_opponent_by_cube", as_list(&CubefulOutcomes::owner_opponent_by_cube))
         .def("to_dict", [](const CubefulOutcomes& o) {
             static const char* CUBE_KEYS[6] = {"1", "2", "4", "8", "16", "32+"};
             py::dict d;
@@ -626,42 +583,30 @@ void bind_direct_cubeful(py::module_& m) {
             d["final_owner_player"] = o.final_owner_player();
             d["final_owner_opponent"] = o.final_owner_opponent();
 
-            const auto cp = o.cube_probs();
-            const auto ge = o.cube_at_least_probs();
-            const auto wc = o.win_by_cube();
-            const auto lc = o.loss_by_cube();
-            const auto wp = o.win_pass_by_cube();
-            const auto lp = o.loss_pass_by_cube();
-            const auto ws = o.win_single_by_cube();
-            const auto wg = o.win_gammon_by_cube();
-            const auto wb = o.win_bg_by_cube();
-            const auto ls = o.loss_single_by_cube();
-            const auto lg = o.loss_gammon_by_cube();
-            const auto lb = o.loss_bg_by_cube();
-            const auto oc = o.owner_centered_by_cube();
-            const auto op = o.owner_player_by_cube();
-            const auto oo = o.owner_opponent_by_cube();
-
-            py::dict by_cube;
-            for (int a = 0; a < 6; ++a) {
-                py::dict row;
-                row["prob"] = cp[a];
-                row["prob_at_least"] = ge[a];
-                row["win"] = wc[a];
-                row["loss"] = lc[a];
-                row["win_pass"] = wp[a];
-                row["loss_pass"] = lp[a];
-                row["win_single"] = ws[a];
-                row["win_gammon"] = wg[a];
-                row["win_bg"] = wb[a];
-                row["loss_single"] = ls[a];
-                row["loss_gammon"] = lg[a];
-                row["loss_bg"] = lb[a];
-                row["owner_centered"] = oc[a];
-                row["owner_player"] = op[a];
-                row["owner_opponent"] = oo[a];
-                by_cube[CUBE_KEYS[a]] = row;
+            static constexpr std::pair<const char*, CubefulOutcomes::Tiers (CubefulOutcomes::*)() const> ROWS[] = {
+                {"prob", &CubefulOutcomes::cube_probs},
+                {"prob_at_least", &CubefulOutcomes::cube_at_least_probs},
+                {"win", &CubefulOutcomes::win_by_cube},
+                {"loss", &CubefulOutcomes::loss_by_cube},
+                {"win_pass", &CubefulOutcomes::win_pass_by_cube},
+                {"loss_pass", &CubefulOutcomes::loss_pass_by_cube},
+                {"win_single", &CubefulOutcomes::win_single_by_cube},
+                {"win_gammon", &CubefulOutcomes::win_gammon_by_cube},
+                {"win_bg", &CubefulOutcomes::win_bg_by_cube},
+                {"loss_single", &CubefulOutcomes::loss_single_by_cube},
+                {"loss_gammon", &CubefulOutcomes::loss_gammon_by_cube},
+                {"loss_bg", &CubefulOutcomes::loss_bg_by_cube},
+                {"owner_centered", &CubefulOutcomes::owner_centered_by_cube},
+                {"owner_player", &CubefulOutcomes::owner_player_by_cube},
+                {"owner_opponent", &CubefulOutcomes::owner_opponent_by_cube},
+            };
+            py::dict levels[6];
+            for (const auto& [name, method] : ROWS) {
+                const auto values = (o.*method)();
+                for (int a = 0; a < 6; ++a) levels[a][name] = values[a];
             }
+            py::dict by_cube;
+            for (int a = 0; a < 6; ++a) by_cube[CUBE_KEYS[a]] = levels[a];
             d["by_cube"] = by_cube;
             return d;
         })
