@@ -143,7 +143,7 @@ def compute_benchmark_pr(all_decisions, rollout_equities):
     return sum(e['error'] for e in errors) / len(errors) * 500, errors
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description='Generate Benchmark PR data')
     parser.add_argument('--n-games', type=int, default=200,
                         help='Number of games to simulate (default: 200)')
@@ -171,16 +171,111 @@ def main():
     if args.decision_step > 1 and not args.resume:
         parser.error('--decision-step > 1 needs --resume (it samples the saved '
                      'decisions; without --resume they would be re-simulated)')
+    return args
 
+
+def simulate_decisions(base_strategy, args, log_file):
+    """Simulate the games, save their decisions and return the saved data."""
+    log(log_file, f"Simulating {args.n_games} games with "
+        f"{args.sim_workers} workers...")
+
+    def make_player():
+        strategy = bgbot_cpp.create_multipy_from_base(base_strategy, n_plies=2)
+        return lambda rng: simulate_game(strategy, rng)
+
+    games, sim_elapsed = simulate_games_parallel(
+        make_player, args.n_games, args.seed, args.sim_workers)
+    n_turns = sum(turns for _, turns in games)
+    all_decisions = [dec for i, (decisions, _) in enumerate(games)
+                     for dec in tag_game(decisions, i)]
+
+    log(log_file, f"Simulation complete: {args.n_games} games, {n_turns} turns, "
+        f"{len(all_decisions)} decisions in {sim_elapsed:.0f}s")
+    log(log_file, f"  Avg turns/game: {n_turns/args.n_games:.1f}")
+    log(log_file, f"  Avg decisions/game: {len(all_decisions)/args.n_games:.1f}")
+    log(log_file, f"  Avg candidates/decision: "
+        f"{sum(len(d['candidates']) for d in all_decisions)/len(all_decisions):.1f}")
+
+    saved = {
+        'n_games': args.n_games,
+        'n_turns': n_turns,
+        'seed': args.seed,
+        'filter_max_moves': FILTER_MAX_MOVES,
+        'filter_threshold': FILTER_THRESHOLD,
+        'trivial_threshold': TRIVIAL_THRESHOLD,
+        'decisions': all_decisions,
+    }
+    decisions_file = BENCHMARK_DIR / 'decisions.json'
+    with open(decisions_file, 'w') as f:
+        json.dump(saved, f)
+    log(log_file, f"  Saved decisions to {decisions_file}")
+    return saved
+
+
+def log_time_estimate(remaining, rollout_strategy, log_file):
+    """Roll out a few of the remaining positions to estimate the total time."""
+    log(log_file, "Timing estimate: rolling out 5 sample positions...")
+    times = []
+    for k in remaining[:5]:
+        t0 = time.perf_counter()
+        rollout_strategy.rollout_position(list(k))
+        times.append(time.perf_counter() - t0)
+
+    avg_time = sum(times) / len(times)
+    total_est = avg_time * len(remaining)
+    est_str = str(datetime.timedelta(seconds=int(total_est)))
+    log(log_file, f"  Avg time per position: {avg_time:.1f}s")
+    log(log_file, f"  Estimated total time for {len(remaining)} positions: {est_str}")
+
+
+def report_results(all_decisions, rollout_equities, n_games, n_turns, model, log_file):
+    """Log the Benchmark PR with the worst errors and save results.json."""
+    benchmark_pr, errors = compute_benchmark_pr(all_decisions, rollout_equities)
+    errors.sort(key=lambda x: -x['error'])
+
+    log(log_file, f"\n{'='*60}")
+    log(log_file, f"Benchmark PR (2-ply strategy, {model}): {benchmark_pr:.2f}")
+    log(log_file, f"Total decisions: {len(all_decisions)}")
+    log(log_file, f"Total unique positions rolled out: {len(rollout_equities)}")
+    log(log_file, f"{'='*60}")
+
+    nonzero_errors = [e['error'] for e in errors if e['error'] > 0]
+    log(log_file, f"Decisions with error > 0: {len(nonzero_errors)} "
+        f"({len(nonzero_errors)/len(errors)*100:.1f}%)")
+
+    log(log_file, "\nTop 20 worst errors:")
+    for i, e in enumerate(errors[:20]):
+        log(log_file, f"  {i+1}. error={e['error']*500:.2f} "
+            f"dice={e['dice']} cands={e['n_candidates']} "
+            f"total_cands={e['n_total_candidates']} "
+            f"chosen_eq={e['chosen_eq']:.4f} best_eq={e['best_eq']:.4f}")
+
+    results_file = BENCHMARK_DIR / 'results.json'
+    with open(results_file, 'w') as f:
+        json.dump({
+            'benchmark_pr': benchmark_pr,
+            'n_games': n_games,
+            'n_decisions': len(all_decisions),
+            'n_unique_positions': len(rollout_equities),
+            'n_turns': n_turns,
+            'errors_summary': {
+                'mean_error': sum(e['error'] for e in errors) / len(errors),
+                'max_error': errors[0]['error'] if errors else 0,
+                'median_error': errors[len(errors)//2]['error'] if errors else 0,
+                'pct_with_error': len(nonzero_errors) / len(errors) * 100,
+            },
+            'top_50_errors': errors[:50],
+        }, f, indent=2)
+    log(log_file, f"Results saved to {results_file}")
+
+
+def main():
+    args = parse_args()
     weights = load_weights(args)
 
     BENCHMARK_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(exist_ok=True)
-
     log_file = LOGS_DIR / 'benchmark_pr_generation.log'
-    decisions_file = BENCHMARK_DIR / 'decisions.json'
-    rollout_file = BENCHMARK_DIR / 'rollouts.jsonl'
-    results_file = BENCHMARK_DIR / 'results.json'
 
     bgbot_cpp.init_escape_tables()
     base_strategy = create_base_strategy(weights)
@@ -189,52 +284,17 @@ def main():
     log(log_file, f"Games: {args.n_games}, Seed: {args.seed}")
 
     # Step 1: Simulate games and collect decisions
-    if args.resume and decisions_file.exists():
+    if args.resume and (BENCHMARK_DIR / 'decisions.json').exists():
         log(log_file, "Loading saved decisions...")
         saved = load_decisions(BENCHMARK_DIR)
-        all_decisions = saved['decisions']
-        n_games = saved['n_games']
-        n_turns = saved['n_turns']
-        log(log_file, f"  Loaded {len(all_decisions)} decisions from "
-            f"{n_games} games, {n_turns} turns")
+        log(log_file, f"  Loaded {len(saved['decisions'])} decisions from "
+            f"{saved['n_games']} games, {saved['n_turns']} turns")
     else:
-        log(log_file, f"Simulating {args.n_games} games with "
-            f"{args.sim_workers} workers...")
-
-        def make_player():
-            strategy = bgbot_cpp.create_multipy_from_base(base_strategy, n_plies=2)
-            return lambda rng: simulate_game(strategy, rng)
-
-        games, sim_elapsed = simulate_games_parallel(
-            make_player, args.n_games, args.seed, args.sim_workers)
-        n_games = args.n_games
-        n_turns = sum(turns for _, turns in games)
-        all_decisions = [dec for i, (decisions, _) in enumerate(games)
-                         for dec in tag_game(decisions, i)]
-
-        log(log_file, f"Simulation complete: {n_games} games, {n_turns} turns, "
-            f"{len(all_decisions)} decisions in {sim_elapsed:.0f}s")
-        log(log_file, f"  Avg turns/game: {n_turns/n_games:.1f}")
-        log(log_file, f"  Avg decisions/game: {len(all_decisions)/n_games:.1f}")
-        log(log_file, f"  Avg candidates/decision: "
-            f"{sum(len(d['candidates']) for d in all_decisions)/len(all_decisions):.1f}")
-
-        # Save decisions
-        with open(decisions_file, 'w') as f:
-            json.dump({
-                'n_games': n_games,
-                'n_turns': n_turns,
-                'seed': args.seed,
-                'filter_max_moves': FILTER_MAX_MOVES,
-                'filter_threshold': FILTER_THRESHOLD,
-                'trivial_threshold': TRIVIAL_THRESHOLD,
-                'decisions': all_decisions,
-            }, f)
-        log(log_file, f"  Saved decisions to {decisions_file}")
+        saved = simulate_decisions(base_strategy, args, log_file)
 
     # Optional sampling: roll out (and score) every Nth decision only.
+    all_decisions = saved['decisions'][::args.decision_step]
     if args.decision_step > 1:
-        all_decisions = all_decisions[::args.decision_step]
         log(log_file, f"Sampling every {args.decision_step}th decision: "
             f"{len(all_decisions)} decisions")
 
@@ -256,75 +316,23 @@ def main():
         log(log_file, f"  Resuming: {len(completed)} rollouts already done")
 
     # Step 4: Estimate time
-    n_to_rollout = len(positions) - len(completed)
-    if n_to_rollout > 0:
-        log(log_file, "Timing estimate: rolling out 5 sample positions...")
-        rollout_est = create_rollout(base_strategy, args)
-        sample_keys = [k for k in positions if k not in completed][:5]
-        times = []
-        for k in sample_keys:
-            t0 = time.perf_counter()
-            rollout_est.rollout_position(list(k))
-            times.append(time.perf_counter() - t0)
-
-        avg_time = sum(times) / len(times)
-        total_est = avg_time * n_to_rollout
-        est_str = str(datetime.timedelta(seconds=int(total_est)))
-        log(log_file, f"  Avg time per position: {avg_time:.1f}s")
-        log(log_file, f"  Estimated total time for {n_to_rollout} positions: {est_str}")
-
-        if args.estimate_only:
-            return
-
+    remaining = [k for k in positions if k not in completed]
+    if remaining:
+        log_time_estimate(remaining, create_rollout(base_strategy, args), log_file)
     elif args.estimate_only:
         log(log_file, "All positions already rolled out!")
+    if args.estimate_only:
         return
 
     # Step 5: Run rollouts
     log(log_file, f"Starting rollouts (2-ply, {args.n_trials} trials, VR=1, late=1@3)...")
     rollout_equities = run_rollouts(
-        positions, create_rollout(base_strategy, args), rollout_file, log_file, completed)
+        positions, create_rollout(base_strategy, args), BENCHMARK_DIR / 'rollouts.jsonl',
+        log_file, completed)
 
     # Step 6: Compute Benchmark PR
-    benchmark_pr, errors = compute_benchmark_pr(all_decisions, rollout_equities)
-    errors.sort(key=lambda x: -x['error'])
-
-    log(log_file, f"\n{'='*60}")
-    log(log_file, f"Benchmark PR (2-ply strategy, {args.model}): {benchmark_pr:.2f}")
-    log(log_file, f"Total decisions: {len(all_decisions)}")
-    log(log_file, f"Total unique positions rolled out: {len(positions)}")
-    log(log_file, f"{'='*60}")
-
-    # Stats
-    nonzero_errors = [e['error'] for e in errors if e['error'] > 0]
-    log(log_file, f"Decisions with error > 0: {len(nonzero_errors)} "
-        f"({len(nonzero_errors)/len(errors)*100:.1f}%)")
-
-    # Show top 20 worst errors
-    log(log_file, "\nTop 20 worst errors:")
-    for i, e in enumerate(errors[:20]):
-        log(log_file, f"  {i+1}. error={e['error']*500:.2f} "
-            f"dice={e['dice']} cands={e['n_candidates']} "
-            f"total_cands={e['n_total_candidates']} "
-            f"chosen_eq={e['chosen_eq']:.4f} best_eq={e['best_eq']:.4f}")
-
-    # Save results
-    with open(results_file, 'w') as f:
-        json.dump({
-            'benchmark_pr': benchmark_pr,
-            'n_games': n_games,
-            'n_decisions': len(all_decisions),
-            'n_unique_positions': len(positions),
-            'n_turns': n_turns,
-            'errors_summary': {
-                'mean_error': sum(e['error'] for e in errors) / len(errors),
-                'max_error': errors[0]['error'] if errors else 0,
-                'median_error': errors[len(errors)//2]['error'] if errors else 0,
-                'pct_with_error': len(nonzero_errors) / len(errors) * 100,
-            },
-            'top_50_errors': errors[:50],
-        }, f, indent=2)
-    log(log_file, f"Results saved to {results_file}")
+    report_results(all_decisions, rollout_equities, saved['n_games'], saved['n_turns'],
+                   args.model, log_file)
 
 
 if __name__ == '__main__':
