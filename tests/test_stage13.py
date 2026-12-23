@@ -735,6 +735,24 @@ def test_aggregate_xg_pr_overrides_start_from_the_preset(level, monkeypatch):
     assert _cube_values(custom.cube_action(CONTACT)) == pytest.approx(_cube_values(preset), abs=1e-6)
 
 
+def test_aggregate_xg_pr_rolls_out_a_move_the_filter_dropped(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent.parent / "scripts"))
+    import aggregate_xg_pr as agg
+
+    analyzer = BgBotAnalyzer(eval_level="truncated1")
+    monkeypatch.setattr(agg, "_re_eval_analyzer", analyzer)
+    moves = [{"board": m.board, "equity": m.equity, "eval_level": m.eval_level}
+             for m in analyzer.checker_play(CONTACT, 6, 2).moves]
+    rolled, dropped = moves[0], moves[-1]
+    assert (rolled["eval_level"], dropped["eval_level"]) == ("Rollout", "1-ply")
+    # The equity is on the same scale as the moves checker_play rolls out itself.
+    assert agg._evaluate_single_board_at_re_eval(
+        analyzer, rolled["board"], 1, "centered") == pytest.approx(rolled["equity"], abs=1e-6)
+    entry, updated = agg._ensure_boards_at_re_eval({"moves": moves}, [dropped["board"]], 1, "centered", 0)
+    assert updated
+    assert {m["eval_level"] for m in entry["moves"] if m["board"] == dropped["board"]} == {"Rollout"}
+
+
 def test_stage13_truncated_presets_reject_prefilter_threshold():
     for level in ("truncated2", "truncated3"):
         with pytest.raises(ValueError, match="prefilter_threshold"):

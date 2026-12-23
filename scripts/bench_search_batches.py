@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Compare public scalar and batch search on the five-point game from NG #76.
+"""Compare Stage 11R's public scalar and batch search on the five-point game from NG #76.
 
 Run with PYTHONPATH=build:python python scripts/bench_search_batches.py.
 Timings exclude model loading. Each sample starts with a fresh evaluator identity
@@ -13,7 +13,7 @@ import neongammon as ng
 
 
 def measure(run, threads):
-    models = ng.BatchModels()
+    models = ng.BatchModels(ng.WeightConfig.from_model("stage11r"))
     analyzer = ng.BgBotAnalyzer(eval_level="3ply", parallel_threads=threads, models=models)
     models.multipy(3, 5, 0.08)  # Preload the native search before starting the clock.
     options = dict(eval_level="3ply", models=models, n_threads=threads)

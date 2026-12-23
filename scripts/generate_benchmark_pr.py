@@ -388,7 +388,7 @@ def main():
                         help='Roll out only every Nth decision (1 = all). Needs '
                              '--resume, so the saved decisions are sampled rather '
                              'than re-simulated and overwritten.')
-    WeightConfig.add_model_arg(parser)
+    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
     args = parser.parse_args()
     if args.decision_step < 1:
         parser.error('--decision-step must be >= 1')

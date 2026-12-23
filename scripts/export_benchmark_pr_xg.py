@@ -322,7 +322,7 @@ def _gnubg_err(args):
 def cmd_sage(args) -> None:
     from concurrent.futures import ProcessPoolExecutor
 
-    from neongammon.weights import PRODUCTION_MODEL, WeightConfig
+    from neongammon.weights import WeightConfig
 
     rows = fx.read_jsonl(args.xg_dir / "xg_reference.jsonl")
     rows = [r for r in rows if xg_decision(r) is not None]
@@ -357,7 +357,7 @@ def cmd_sage(args) -> None:
     db = bgbot_cpp.BearoffDB()
     if not db.load(bearoff_db_path() or ""):
         raise SystemExit("bearoff database not found")
-    model = args.model or PRODUCTION_MODEL
+    model = args.model
     w = WeightConfig.from_model(model)
     nets = dict(RACE_NETS)
     for spec in args.race_net:
@@ -429,7 +429,7 @@ def main() -> None:
     v = sub.add_parser("sage", help="score Neongammon (and GNUbg) against XG's analysis "
                                     "and against the Stage 5 rollout reference")
     v.add_argument("--xg-dir", type=Path, required=True)
-    v.add_argument("--model", default=None, help="default: the production model")
+    v.add_argument("--model", default="stage11r", help="a Stage 11 model (default: %(default)s)")
     v.add_argument("--gnubg", action="store_true", help="also score GNUbg 1-ply / 2-ply")
     v.add_argument("--race-net", action="append", default=[],
                    help='extra pure-race net "label=file:hidden" (file under models/ or a '

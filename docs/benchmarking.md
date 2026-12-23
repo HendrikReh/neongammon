@@ -9,13 +9,13 @@ to override. Scripts live in `scripts/`.
 
 | Script | What it measures | Key args |
 |--------|-----------------|----------|
-| `score_benchmark_pr.py` | Benchmark PR (equity error vs rollout reference, 103k decisions). Any registered model type (5-NN, pair, backgame) via `bgbot_cpp.score_benchmark_pr_strategy`. | `--model`, `--plies N`, `--all-models`, `--all-plies`, `--decision-step N`, `--no-bearoff` |
+| `score_benchmark_pr.py` | Benchmark PR (equity error vs rollout reference, 103k decisions). Stage 11 models only (default `stage11r`), via `bgbot_cpp.score_benchmark_pr_strategy`. | `--model`, `--plies N`, `--all-models`, `--all-plies`, `--decision-step N`, `--no-bearoff` |
 | `score_benchmark_pr_gnubg.py` | GNUbg's Benchmark PR (parallel GNUbg CLI subprocesses) | `--plies N`, `--workers N`, `--decision-step N` |
 | `eval_position.py` | Side-by-side NeonGammon vs GNUbg evaluation (cube action or checker play, 1-4 ply + rollout, money or match play) | `cube`/`checker` subcommand, `--checkers`, `--dice`, `--match`, `--score`, `--cube-value`, `--cube-owner` |
 | `profile_cube_benchmark.py` | Profiling benchmark: 8 fixed cube positions (mix of money/match, bearoff/contact) evaluated serially with timing. For verifying optimisations don't change values. | level positional arg: `1ply`–`4ply`, `1T`, `2T`, `3T` |
 
 ```bash
-# Score all registered models on Benchmark PR
+# Score all Stage 11 models on Benchmark PR
 python scripts/score_benchmark_pr.py --all-models
 
 # Side-by-side NeonGammon vs GNUbg cube analysis (money game)
@@ -34,7 +34,7 @@ python scripts/eval_position.py checker --checkers "..." --dice 3 1 --match 5 --
 ### Native batch scheduling
 
 Run `PYTHONPATH=build:python python scripts/bench_search_batches.py --threads 4`
-to compare scalar 3-ply checker play with batches of four and 64 on the same
+to compare Stage 11R's scalar 3-ply checker play with batches of four and 64 on the same
 seeded five-point game. The cube cases combine one contact row with zero to
 three bearoff rows. The script checks complete results against scalar and
 reports median wall time with models loaded. Each sample uses a fresh
@@ -657,7 +657,7 @@ Saved-baseline regression scripts (each supports `--save`/`--compare` with a mat
 - `scripts/bench_3t.py` — cube action
 - `scripts/bench_3t_checker.py` — checker play (fixed dice in `scripts/bench_checker_dice.json`)
 - `scripts/bench_3t_postmove.py` — post-move eval
-- `scripts/bench_3t_cubeless.py` — cubeless rollout of post-move positions
+- `scripts/bench_3t_cubeless.py` — cubeless rollout of post-move positions (Stage 11R; Stage 13 has none)
 
 ### Fixed Open Sage corpus on Apple Silicon
 

@@ -383,7 +383,7 @@ def print_cube_result(label, result):
 
 def main():
     parser = argparse.ArgumentParser(description='Score strategies on Cubeful Benchmark PR')
-    WeightConfig.add_model_arg(parser)
+    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
     parser.add_argument('--plies', type=int, default=1,
                         help='Ply depth for cube scoring (default: 1)')
     parser.add_argument('--checker-plies', type=int, default=None,

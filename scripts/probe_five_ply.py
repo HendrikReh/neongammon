@@ -151,11 +151,11 @@ def main():
         parser.error("--threads must be positive")
 
     import bgbot_cpp as native
-    from neongammon import BatchModels
+    from neongammon import BatchModels, WeightConfig
     from neongammon.cubeful import _CubefulAnalyzer
     from neongammon.strategies import _MultiPlyAnalyzer
 
-    models = BatchModels(bearoff_db=True)
+    models = BatchModels(WeightConfig.from_model("stage11r"), bearoff_db=True)
     if models.bearoff_db is None:
         raise RuntimeError("The default bearoff database did not load")
     inners = {ply: _MultiPlyAnalyzer(models, n_plies=ply, parallel_threads=args.threads)
