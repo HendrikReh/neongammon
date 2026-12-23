@@ -147,90 +147,6 @@ def _load_jsonl_by_key(path: Path) -> dict[str, dict]:
     return out
 
 
-# Alias used by several XG PR scoring scripts.
-_load_jsonl = _load_jsonl_by_key
-
-
-def _seeds_with_xg_files(xg_dir: Path, prefix: str = "seed") -> list[int]:
-    """Seeds that have a ``{prefix}_<N>.xg`` file in *xg_dir*."""
-    seeds = []
-    for p in sorted(xg_dir.glob(f"{prefix}_*.xg")):
-        try:
-            seeds.append(int(p.stem.split("_")[-1]))
-        except (IndexError, ValueError):
-            continue
-    return sorted(set(seeds))
-
-
-def _xg_norm_bars(board) -> tuple:
-    """Normalise XG's signed-bar convention to neongammon's (bars are non-negative counts).
-
-    XG signs the bars by owner, so the opponent's bar comes out negative; neongammon stores
-    both bars (index 0 = opponent, index 25 = mover) as positive counts.
-    """
-    b = list(board)
-    b[0] = abs(b[0])
-    b[25] = abs(b[25])
-    return tuple(b)
-
-
-def _xg_to_mover(board_before, player) -> tuple:
-    """XG ``board_before`` (player-1 perspective) -> mover's perspective, neongammon bars."""
-    from neongammon.board import flip_board
-    b = list(board_before) if player == "user" else list(flip_board(board_before))
-    return _xg_norm_bars(b)
-
-
-def _xg_turn_decisions(turns):
-    """Yield ``(kind, mover_board, dice_key, choice)`` for each XG decision in a game.
-
-    ``board_before`` is player-1 perspective -> convert to mover's perspective (flip on
-    bot turns) + normalise bars.
-    """
-    for t in turns:
-        bb = t.get("board_before")
-        if bb is None:
-            continue
-        mb = _xg_to_mover(bb, t["player"])
-
-        ca = t.get("cube_analysis")
-        if ca is not None:
-            yield ("cube", mb, None,
-                   {"should_double": ca["should_double"], "should_take": ca["should_take"]})
-
-        cha = t.get("checker_analysis")
-        dice = t.get("dice")
-        if cha and dice:
-            yield ("checker", mb, tuple(sorted(dice)), {"best_board": _xg_norm_bars(cha[0]["board"])})
-
-
-def _score_xg_checker(refined: dict, xg_best_board: tuple):
-    """XG's #1 move scored against the saved reference. None if it isn't a legal ref move."""
-    ref_by_board = {tuple(m["board"]): m["equity"] for m in refined["moves"]}
-    chosen_eq = ref_by_board.get(tuple(xg_best_board))
-    if chosen_eq is None:
-        return None
-    best_eq = refined["moves"][0]["equity"]
-    return _scored("checker", "checker", refined.get("game_plan"),
-                   max(0.0, best_eq - chosen_eq))
-
-
-def _score_xg_cube(refined: dict, should_double: bool, should_take: bool) -> list:
-    """XG's cube recommendation scored against the saved reference (doubler + receiver)."""
-    nd, dt, dp = refined["equity_nd"], refined["equity_dt"], refined["equity_dp"]
-    plan = refined.get("game_plan")
-    out = []
-    if refined.get("has_double"):
-        optimal = max(nd, min(dt, dp))
-        actual = min(dt, dp) if should_double else nd
-        out.append(_scored("cube", "double", plan, max(0.0, optimal - actual)))
-    if refined.get("has_take"):
-        optimal = min(dt, dp)
-        actual = dt if should_take else dp
-        out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
-    return out
-
-
 def _unique_by_key(decisions: list[dict]) -> dict[str, dict]:
     """Collapse repeated positions to one decision each (first occurrence wins)."""
     by_key: dict[str, dict] = {}
@@ -1024,6 +940,48 @@ def _scored(bucket: str, sub: str, plan: str | None, err: float) -> dict:
             "is_blunder": err > BLUNDER_THRESHOLD}
 
 
+def reference_equities(moves: Iterable[dict]) -> dict[tuple, float]:
+    """``{board: equity}`` of reference moves given best first."""
+    return {tuple(m["board"]): m["equity"] for m in moves}
+
+
+def score_checker_pick(decision: dict, equities: dict[tuple, float], board: Sequence[int],
+                       *, charge_off_book: bool = False) -> dict | None:
+    """Score a chosen move against :func:`reference_equities`.
+
+    A move the reference does not have scores None, or with ``charge_off_book``
+    the largest error among the reference moves, so that weak picks are not
+    flattered by being dropped.
+    """
+    chosen = equities.get(tuple(board))
+    if chosen is None:
+        if not charge_off_book:
+            return None
+        chosen = min(equities.values())
+    best = next(iter(equities.values()))
+    return _scored("checker", "checker", decision.get("game_plan"), max(0.0, best - chosen))
+
+
+def score_cube_action(decision: dict, reference: dict, should_double: bool,
+                      should_take: bool) -> list[dict]:
+    """Score a cube action (doubler and/or receiver) with the reference's equities.
+
+    ``decision`` says which of the two decisions count.
+    """
+    nd, dt, dp = reference["equity_nd"], reference["equity_dt"], reference["equity_dp"]
+    plan = decision.get("game_plan")
+    out = []
+    if decision.get("has_double"):
+        optimal = max(nd, min(dt, dp))
+        actual = min(dt, dp) if should_double else nd
+        out.append(_scored("cube", "double", plan, max(0.0, optimal - actual)))
+    if decision.get("has_take"):
+        optimal = min(dt, dp)
+        actual = dt if should_take else dp
+        out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
+    return out
+
+
 def score_checker(bot: Any, entry: dict, *, match_mode: bool = False) -> dict | None:
     """Scored checker decision (bot's chosen play vs the reference best). None on mismatch."""
     if match_mode:
@@ -1039,21 +997,15 @@ def score_checker(bot: Any, entry: dict, *, match_mode: bool = False) -> dict | 
         )
     if not cands:
         return None
-    chosen = tuple(cands[0].board)
-    ref_by_board = {tuple(m["board"]): m["equity"] for m in entry["moves"]}
-    chosen_eq = ref_by_board.get(chosen)
-    if chosen_eq is None:
-        return None
-    best_eq = entry["moves"][0]["equity"]
-    s = _scored("checker", "checker", entry.get("game_plan"), max(0.0, best_eq - chosen_eq))
-    s["pick"] = list(chosen)
+    chosen = cands[0].board
+    s = score_checker_pick(entry, reference_equities(entry["moves"]), chosen)
+    if s is not None:
+        s["pick"] = list(chosen)
     return s
 
 
 def score_cube(bot: Any, entry: dict, *, match_mode: bool = False) -> list[dict]:
     """Scored cube sub-decisions (doubler and/or receiver), standard PR formulas."""
-    nd, dt, dp = entry["equity_nd"], entry["equity_dt"], entry["equity_dp"]
-    plan = entry.get("game_plan")
     if match_mode:
         a = bot.cube_action(
             entry["board"], entry["cube_value"], entry["cube_owner"],
@@ -1061,15 +1013,7 @@ def score_cube(bot: Any, entry: dict, *, match_mode: bool = False) -> list[dict]
         )
     else:
         a = bot.cube_action(entry["board"], entry["cube_value"], entry["cube_owner"])
-    out: list[dict] = []
-    if entry.get("has_double"):
-        optimal = max(nd, min(dt, dp))
-        actual = min(dt, dp) if a.should_double else nd
-        out.append(_scored("cube", "double", plan, max(0.0, optimal - actual)))
-    if entry.get("has_take"):
-        optimal = min(dt, dp)
-        actual = dt if a.should_take else dp
-        out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
+    out = score_cube_action(entry, entry, a.should_double, a.should_take)
     for o in out:
         o["pick"] = {"should_double": bool(a.should_double), "should_take": bool(a.should_take)}
     return out

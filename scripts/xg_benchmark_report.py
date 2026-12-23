@@ -43,6 +43,7 @@ import argparse
 import sys
 
 import benchmark_pr_xg_levels as levels
+import xg_batch_common as xbc
 import xg_dispute_analysis as dispute
 import xg_harvest_results
 
@@ -52,8 +53,7 @@ _RULE = "=" * 78
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
+    xbc.add_benchmark_args(ap)
     ap.add_argument("--no-harvest", action="store_true",
                     help="Skip harvesting new XG rollout results; use cached data as-is")
     args = ap.parse_args(argv)

@@ -18,7 +18,7 @@ and scores two players against it:
 Only decisions from games that have XG *rollout* data (the seeds present in
 rollout.jsonl) are considered; 3P-tier decisions are excluded (no XG reference).
 
-Error formulas are the benchmark's own (bm._scored / bm._aggregate), so the PR
+Error formulas are the benchmark's own (benchmark_common), so the PR
 numbers are directly comparable to the Neongammon-referenced benchmark PRs.
 
 Caveats surfaced in the report:
@@ -39,66 +39,35 @@ import json
 import sys
 from collections import defaultdict
 
-import benchmark_money as bm
+import benchmark_common as bc
 import xg_batch_common as xbc
 
-# Canonical definition in benchmark_common; re-exported for downstream importers.
-_load_jsonl = bm._load_jsonl
-
-
-def _checker_pick(record: dict, level_filter: str | None = None) -> tuple | None:
-    """argmax-equity move board from a cache/stage record's move list."""
-    moves = record.get("moves") or []
-    if level_filter:
-        moves = [m for m in moves if m.get("eval_level") == level_filter] or moves
-    if not moves:
-        return None
-    return tuple(max(moves, key=lambda m: m["equity"])["board"])
-
-
-def _xg_checker_reference(record: dict) -> list[dict] | None:
-    """Reference move list (board+equity, best first) from an XG cache record.
-
-    Rollout records: only the rolled moves carry an XG rollout equity, so the
-    reference is restricted to those. Roller++ records: all XG-stored moves.
-    """
-    rolled = [m for m in record["moves"] if m.get("eval_level") == "rollout"]
-    moves = rolled if rolled else record["moves"]
-    if not moves:
-        return None
-    return sorted(({"board": list(m["board"]), "equity": m["equity"]} for m in moves),
-                  key=lambda m: m["equity"], reverse=True)
-
-
-def _cube_action(nd: float, dt: float, dp: float) -> tuple[bool, bool]:
-    return (min(dt, dp) > nd, dt <= dp)
+BOTS = ("sage3t", "xgpp")
 
 
 def score(benchmark: str, match_length: int = 5) -> dict:
     paths = xbc.paths_for(benchmark, match_length)
-    dataset = json.loads(paths.dataset.read_text(encoding="utf-8"))
-    by_key = {d["key"]: d for d in dataset["decisions"]}
+    decisions = xbc.load_decisions(paths)
+    stage2 = xbc.load_cache(paths.stage2_file)
+    xg_rollout = xbc.load_cache(paths.cache_file("rollout"))
+    xg_rollerpp = xbc.load_cache(paths.cache_file("rollerpp"))
 
-    stage2 = _load_jsonl(paths.dataset.parent / "build" / "stage2_3t.jsonl")
-    xg_rollout = _load_jsonl(paths.cache_file("rollout"))
-    xg_rollerpp = _load_jsonl(paths.cache_file("rollerpp"))
-
-    processed_seeds = {by_key[k]["seed"] for k in xg_rollout if k in by_key}
+    processed_seeds = {d["seed"] for d in decisions if d["key"] in xg_rollout}
 
     # per-bot, per-tier, per-decision scored items; plus mismatch counts.
     # keyed by decision so a fair (common-set) comparison can be aggregated.
     scored = {b: {"3T": defaultdict(list), "rollout": defaultdict(list)}
-              for b in ("sage3t", "xgpp")}
-    mismatch = {b: defaultdict(int) for b in ("sage3t", "xgpp")}
+              for b in BOTS}
+    mismatch = {b: defaultdict(int) for b in BOTS}
     n_considered = 0
 
-    for d in dataset["decisions"]:
+    for d in decisions:
         if d.get("seed") not in processed_seeds:
             continue
         tier = d.get("tier")
-        if tier == bm.TIER_ROLLOUT and d["key"] in xg_rollout:
+        if tier == bc.TIER_ROLLOUT and d["key"] in xg_rollout:
             ref_rec, ref_tier = xg_rollout[d["key"]], "rollout"
-        elif tier == bm.TIER_3T and d["key"] in xg_rollerpp:
+        elif tier == bc.TIER_3T and d["key"] in xg_rollerpp:
             ref_rec, ref_tier = xg_rollerpp[d["key"]], "3T"
         else:
             continue  # 3P, or a rollout-tier decision not yet rolled
@@ -110,46 +79,28 @@ def score(benchmark: str, match_length: int = 5) -> dict:
             continue
 
         if d["kind"] == "checker":
-            ref_moves = _xg_checker_reference(ref_rec)
-            if not ref_moves:
+            equities = xbc.xg_reference_equities(ref_rec)
+            if not equities:
                 continue
-            ref_by_board = {tuple(m["board"]): m["equity"] for m in ref_moves}
-            best_eq = ref_moves[0]["equity"]
-            # off-book picks are charged the biggest error among the rolled moves
-            worst_avail_err = max(0.0, best_eq - min(ref_by_board.values()))
-            picks = {"sage3t": _checker_pick(s2), "xgpp": _checker_pick(xgpp_rec)}
+            picks = {"sage3t": xbc.best_move(s2), "xgpp": xbc.best_move(xgpp_rec)}
             for bot, pick in picks.items():
                 if pick is None:
                     continue  # pick unknown (no stored moves) -> not scoreable
-                err = (worst_avail_err if pick not in ref_by_board
-                       else max(0.0, best_eq - ref_by_board[pick]))
-                if pick not in ref_by_board:
-                    mismatch[bot][ref_tier] += 1
+                mismatch[bot][ref_tier] += pick not in equities
                 scored[bot][ref_tier][d["key"]].append(
-                    bm._scored("checker", "checker", d.get("game_plan"), err))
+                    bc.score_checker_pick(d, equities, pick, charge_off_book=True))
         else:  # cube
-            nd, dt, dp = ref_rec["equity_nd"], ref_rec["equity_dt"], ref_rec["equity_dp"]
             actions = {
-                "sage3t": _cube_action(s2["equity_nd"], s2["equity_dt"], s2["equity_dp"]),
+                "sage3t": xbc.cube_action(s2),
                 "xgpp": (xgpp_rec["should_double"], xgpp_rec["should_take"]),
             }
-            for bot, (sd, stk) in actions.items():
-                items = []
-                if d.get("has_double"):
-                    opt = max(nd, min(dt, dp))
-                    act = min(dt, dp) if sd else nd
-                    items.append(bm._scored("cube", "double", d.get("game_plan"),
-                                            max(0.0, opt - act)))
-                if d.get("has_take"):
-                    opt = min(dt, dp)
-                    act = dt if stk else dp
-                    items.append(bm._scored("cube", "take", d.get("game_plan"),
-                                            max(0.0, act - opt)))
+            for bot, action in actions.items():
+                items = bc.score_cube_action(d, ref_rec, *action)
                 if items:
-                    scored[bot][ref_tier][d["key"]].extend(items)
+                    scored[bot][ref_tier][d["key"]] += items
 
     def agg(items):
-        return bm._aggregate([{"scored": [s]} for s in items])
+        return bc._aggregate([{"scored": items}])
 
     def flat(bot, tiers, keys=None):
         items = []
@@ -165,7 +116,7 @@ def score(benchmark: str, match_length: int = 5) -> dict:
 
     out = {"processed_seeds": sorted(processed_seeds), "n_considered": n_considered,
            "bots": {}, "common_rollout": {}}
-    for bot in ("sage3t", "xgpp"):
+    for bot in BOTS:
         by_tier = {}
         for tier in ("3T", "rollout"):
             by_tier[tier] = {"pr": agg(flat(bot, [tier])),
@@ -188,8 +139,7 @@ NAMES = {"sage3t": "Neongammon 3T", "xgpp": "XG Roller++"}
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
+    xbc.add_benchmark_args(ap)
     ap.add_argument("--json", action="store_true", help="dump raw result JSON")
     args = ap.parse_args(argv)
 
@@ -203,7 +153,7 @@ def main(argv=None):
     print("  reference: 3T-tier -> XG Roller++, rollout-tier -> XG full rollout")
     print(f"  {len(seeds)} processed seeds: {seeds}")
     print(f"  {res['n_considered']} scoreable decisions (3T + rollout tiers)\n")
-    for bot in ("sage3t", "xgpp"):
+    for bot in BOTS:
         b = res["bots"][bot]
         print(f"{NAMES[bot]}:")
         print(f"  combined : {_fmt(b['combined'])}")
@@ -217,7 +167,7 @@ def main(argv=None):
           "the reference),")
     print(f"restricted to the {res['common_rollout']['n_keys']} decisions BOTH players "
           "can be scored on:")
-    for bot in ("sage3t", "xgpp"):
+    for bot in BOTS:
         print(f"  {NAMES[bot]:>12}: {_fmt(res['common_rollout'][bot])}")
 
 
