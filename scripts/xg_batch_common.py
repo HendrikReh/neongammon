@@ -19,13 +19,14 @@ The harvest also has a ``rollerpp`` mode that reads the *existing* Roller++
 batch-analysis files directly (no new XG run) to cache XG Roller++ evaluations
 for 3T-tier positions.
 
-Matching follows benchmark_pr_xg(_match).py: decisions are located inside a
+Matching follows benchmark_pr_xg.py: decisions are located inside a
 game file by content — ``(game_number, kind, mover-board, sorted-dice)`` — not
 by turn index.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,19 @@ from pathlib import Path
 from repo_paths import PROJECT_ROOT
 from neongammon import xg_file
 from neongammon.board import invert_probs
+
+from benchmark_common import _load_jsonl_by_key, _read_dataset, reference_equities
+
+# Caches are ``{key: record}``; a missing file is an empty cache.
+load_cache = _load_jsonl_by_key
+
+# XG's batch-analyze levels, as used in the file names below.
+XG_LEVEL_NAMES = {"ply1": "XG 1-ply", "ply2": "XG 2-ply", "ply3": "XG 3-ply", "ply4": "XG 4-ply",
+                  "roller": "XG Roller", "rollerplus": "XG Roller+", "rollerpp": "XG Roller++"}
+
+# Neongammon evaluation-level choice caches (per-decision equity error vs the Neongammon
+# reference; the chosen move is recovered from the error). Money benchmark names.
+SAGE_SCORE_CACHES = {"Neongammon 1T": "sage_1t_clean72", "Neongammon 2T": "sage_2t_clean"}
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +91,15 @@ class BenchmarkPaths:
     def cache_file(self, batch_set: str) -> Path:
         return self.results_dir / f"{batch_set}.jsonl"
 
+    @property
+    def stage2_file(self) -> Path:
+        """Neongammon's 3T results from the benchmark build."""
+        return self.dataset.parent / "build" / "stage2_3t.jsonl"
+
+    @property
+    def scores_dir(self) -> Path:
+        return self.dataset.parent / "scores"
+
 
 def money_paths() -> BenchmarkPaths:
     data = PROJECT_ROOT / "data" / "money_benchmark"
@@ -113,28 +136,21 @@ def paths_for(benchmark: str, match_length: int = 5) -> BenchmarkPaths:
     raise ValueError(f"unknown benchmark {benchmark!r}")
 
 
+def add_benchmark_args(parser: argparse.ArgumentParser) -> None:
+    """Add the options that :func:`paths_for` takes."""
+    parser.add_argument("--benchmark", choices=["money", "match"], default="money")
+    parser.add_argument("--match-length", type=int, default=5)
+
+
 # ---------------------------------------------------------------------------
 # Dataset + cache IO
 # ---------------------------------------------------------------------------
 
 
-def load_decisions(paths: BenchmarkPaths, tiers: set[str]) -> list[dict]:
-    """Benchmark decisions whose tier is in ``tiers``, in dataset order."""
-    data = json.loads(paths.dataset.read_text(encoding="utf-8"))
-    return [d for d in data["decisions"] if d.get("tier") in tiers]
-
-
-def load_cache(path: Path) -> dict[str, dict]:
-    """Key-indexed contents of a results cache jsonl (empty if absent)."""
-    out: dict[str, dict] = {}
-    if path.exists():
-        with path.open(encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    rec = json.loads(line)
-                    out[rec["key"]] = rec
-    return out
+def load_decisions(paths: BenchmarkPaths, tiers: set[str] | None = None) -> list[dict]:
+    """Benchmark decisions in dataset order, optionally only those of some tiers."""
+    decisions = _read_dataset(paths.dataset)["decisions"]
+    return decisions if tiers is None else [d for d in decisions if d.get("tier") in tiers]
 
 
 def append_cache(path: Path, records: list[dict]) -> None:
@@ -142,6 +158,35 @@ def append_cache(path: Path, records: list[dict]) -> None:
     with path.open("a", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Choices and references in cache records
+# ---------------------------------------------------------------------------
+
+
+def best_move(record: dict) -> tuple | None:
+    """Board of the highest-equity move in a record, or None if it has no moves."""
+    moves = record.get("moves")
+    return tuple(max(moves, key=lambda m: m["equity"])["board"]) if moves else None
+
+
+def cube_action(record: dict) -> tuple[bool, bool]:
+    """``(should_double, should_take)`` by the record's equities."""
+    nd, dt, dp = record["equity_nd"], record["equity_dt"], record["equity_dp"]
+    return min(dt, dp) > nd, dt <= dp
+
+
+def xg_reference_equities(record: dict, *, prefer_rolled: bool = True) -> dict[tuple, float]:
+    """``{board: equity}`` of an XG cache record, best first (empty without moves).
+
+    In a rollout record only the rolled moves carry a rollout equity, so with
+    ``prefer_rolled`` the others are left out.
+    """
+    moves = record.get("moves") or []
+    if prefer_rolled:
+        moves = [m for m in moves if m.get("eval_level") == "rollout"] or moves
+    return reference_equities(sorted(moves, key=lambda m: -m["equity"]))
 
 
 # ---------------------------------------------------------------------------

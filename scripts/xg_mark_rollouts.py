@@ -60,9 +60,6 @@ Next steps in XG (one time for this folder):
 --benchmark {benchmark} --set rollout
 """
 
-# Neongammon evaluation-level choice caches (per-decision equity error vs the Neongammon
-# reference; the chosen move is recovered from the error). Money benchmark names.
-SAGE_SCORE_CACHES = {"Neongammon 1T": "sage_1t_clean72", "Neongammon 2T": "sage_2t_clean"}
 XG_PICK_LEVELS = ("roller", "rollerplus", "rollerpp")
 
 
@@ -81,7 +78,7 @@ def _extra_level_boards(d, xg_maps, stage2, sage_caches):
             extra.add(p["checker"])
     s2 = stage2.get(key)
     if s2 and s2.get("moves"):
-        extra.add(tuple(max(s2["moves"], key=lambda mv: mv["equity"])["board"]))
+        extra.add(xbc.best_move(s2))
     for sc in sage_caches:
         r = sc.get(key)
         if not r:
@@ -96,8 +93,7 @@ def _extra_level_boards(d, xg_maps, stage2, sage_caches):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
+    xbc.add_benchmark_args(ap)
     ap.add_argument("--seeds", type=int, nargs="*", default=None,
                     help="Only stage these seeds (default: all with target decisions)")
     ap.add_argument("--limit", type=int, default=None,
@@ -133,12 +129,11 @@ def main(argv=None):
         seeds = seeds[:args.limit]
 
     # Caches for each evaluation level's own pick (flagged so nothing is a mismatch).
-    stage2 = xbc.load_cache(paths.dataset.parent / "build" / "stage2_3t.jsonl")
-    scores_dir = paths.dataset.parent / "scores"
-    sage_caches = [xbc.load_cache(scores_dir / f"{name}.jsonl")
-                   for name in SAGE_SCORE_CACHES.values()]
-    missing_sage = [lbl for lbl, name in SAGE_SCORE_CACHES.items()
-                    if not (scores_dir / f"{name}.jsonl").exists()]
+    stage2 = xbc.load_cache(paths.stage2_file)
+    sage_caches = [xbc.load_cache(paths.scores_dir / f"{name}.jsonl")
+                   for name in xbc.SAGE_SCORE_CACHES.values()]
+    missing_sage = [lbl for lbl, name in xbc.SAGE_SCORE_CACHES.items()
+                    if not (paths.scores_dir / f"{name}.jsonl").exists()]
     if not stage2:
         print("  WARNING: stage2_3t.jsonl not found -- Neongammon 3T picks won't be flagged")
     if missing_sage:

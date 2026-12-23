@@ -130,8 +130,7 @@ def _harvest_file(path, paths, targets_by_seed, seed, batch_set, stats, new_reco
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
+    xbc.add_benchmark_args(ap)
     ap.add_argument("--set", dest="batch_set", choices=["rollout", "rollerpp"],
                     default="rollout")
     ap.add_argument("--src", type=Path, default=None,

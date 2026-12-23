@@ -31,138 +31,167 @@ Usage:
 import argparse
 import json
 import logging
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-# benchmark_money sets up the neongammon import path at import time and
-# supplies the scoring/aggregate/report helpers we reuse. Its neongammon imports are
-# deferred, so importing it here does NOT load the engine -- and this script never
-# needs it (pure parse + match + score).
+import benchmark_common as bc
 import benchmark_money as bm
+from neongammon.board import flip_board
 from neongammon.xg_compare import parse_xg_game
 
 log = logging.getLogger("benchmark_pr_xg")
 
-_XG_DIR = bm._XG_DIR
-_STAGE1_DIR = bm._STAGE1_DIR
-DEFAULT_DATASET = bm.DEFAULT_DATASET
 
-# Shared helpers — canonical definitions live in benchmark_common.py.
-_seeds_with_xg = bm._seeds_with_xg_files
-_xg_turn_decisions = bm._xg_turn_decisions
-_score_xg_checker = bm._score_xg_checker
-_score_xg_cube = bm._score_xg_cube
+def _seeds_with_xg_files(xg_dir: Path, prefix: str) -> list[int]:
+    """Seeds that have a ``{prefix}_<N>.xg`` file in *xg_dir*."""
+    seeds = []
+    for p in sorted(xg_dir.glob(f"{prefix}_*.xg")):
+        try:
+            seeds.append(int(p.stem.split("_")[-1]))
+        except (IndexError, ValueError):
+            continue
+    return sorted(set(seeds))
 
 
-def _seed_lookup(seed: int) -> dict:
-    """``{(kind, board_tuple, dice_key): decision}`` for one captured game.
+def _xg_norm_bars(board) -> tuple:
+    """Normalise XG's signed-bar convention to neongammon's (bars are non-negative counts).
+
+    XG signs the bars by owner, so the opponent's bar comes out negative; neongammon stores
+    both bars (index 0 = opponent, index 25 = mover) as positive counts.
+    """
+    b = list(board)
+    b[0] = abs(b[0])
+    b[25] = abs(b[25])
+    return tuple(b)
+
+
+def _xg_to_mover(board_before, player) -> tuple:
+    """XG ``board_before`` (player-1 perspective) -> mover's perspective, neongammon bars."""
+    b = list(board_before) if player == "user" else list(flip_board(board_before))
+    return _xg_norm_bars(b)
+
+
+def _xg_turn_decisions(turns):
+    """Yield ``(kind, mover_board, dice_key, choice)`` for each XG decision in a game.
+
+    ``board_before`` is player-1 perspective -> convert to mover's perspective (flip on
+    bot turns) + normalise bars.
+    """
+    for t in turns:
+        bb = t.get("board_before")
+        if bb is None:
+            continue
+        mb = _xg_to_mover(bb, t["player"])
+
+        ca = t.get("cube_analysis")
+        if ca is not None:
+            yield ("cube", mb, None,
+                   {"should_double": ca["should_double"], "should_take": ca["should_take"]})
+
+        cha = t.get("checker_analysis")
+        dice = t.get("dice")
+        if cha and dice:
+            yield ("checker", mb, tuple(sorted(dice)), {"best_board": _xg_norm_bars(cha[0]["board"])})
+
+
+def _decision_lookup(stage1_path: Path) -> dict:
+    """``{(game_number, kind, board_tuple, dice_key): decision}`` for one captured file.
 
     ``dice_key`` is the sorted dice tuple for checker plays, ``None`` for cube
-    decisions. Unique within a single game (positions don't recur mid-game).
+    decisions. A position is unique within a game; ``game_number`` tells the games
+    of a match apart and is ``None`` for money games.
     """
-    data = json.loads((_STAGE1_DIR / f"seed_{seed}.json").read_text(encoding="utf-8"))
-    lookup = {}
-    for d in data["decisions"]:
-        dice_key = tuple(sorted(d["dice"])) if d["kind"] == "checker" else None
-        lookup[(d["kind"], tuple(d["board"]), dice_key)] = d
-    return lookup
+    decisions = json.loads(stage1_path.read_text(encoding="utf-8"))["decisions"]
+    return {(d.get("game_number"), d["kind"], tuple(d["board"]),
+             tuple(sorted(d["dice"])) if d["kind"] == "checker" else None): d
+            for d in decisions}
 
 
-def benchmark_pr(xg_dir: Path | str = _XG_DIR,
-                 dataset_path: Path | str = DEFAULT_DATASET,
-                 progress: bool = True, max_seed: int | None = None,
-                 picks_path: Path | str | None = None) -> dict:
-    """Score XG against the benchmark for every game that has a ``.xg`` file.
+def score_xg_files(
+    xg_dir: Path, stage1_dir: Path, dataset_path: Path, prefix: str, unit: str,
+    read_games: Callable[[bytes], Iterable[tuple[int | None, list]]],
+    max_seed: int | None = None,
+) -> dict:
+    """Score XG against the benchmark for every ``<prefix>_<N>.xg`` file in ``xg_dir``.
 
-    Returns the same result dict as ``benchmark_money.benchmark_pr`` (total/checker/cube
-    PR + per-game-plan breakdown + blunders), plus ``skipped`` / ``mismatches`` /
-    ``unmatched`` / ``n_games`` coverage counts.
+    ``read_games`` parses a file into ``(game_number, turns)`` pairs. Returns the
+    same result dict as ``benchmark_money.benchmark_pr`` (total/checker/cube PR +
+    per-game-plan breakdown + blunders), plus ``skipped`` / ``mismatches`` /
+    ``unmatched`` / ``n_files`` / ``n_games`` coverage counts.
     """
-    xg_dir = Path(xg_dir)
-    refined_by_key = {d["key"]: d for d in bm._read_dataset(dataset_path)["decisions"]}
+    refined_by_key = {d["key"]: d for d in bc._read_dataset(dataset_path)["decisions"]}
 
-    seeds = _seeds_with_xg(xg_dir)
-    if max_seed is not None:
-        seeds = [s for s in seeds if s <= max_seed]
+    seeds = [s for s in _seeds_with_xg_files(xg_dir, prefix) if max_seed is None or s <= max_seed]
     if not seeds:
-        raise SystemExit(f"No .xg files found in {xg_dir}"
+        raise SystemExit(f"No {prefix}_*.xg files found in {xg_dir}"
                          + (f" with seed <= {max_seed}" if max_seed is not None else ""))
-    log.info("Found .xg files for %d games: seeds %d-%d", len(seeds), seeds[0], seeds[-1])
+    log.info("Found .xg files for %d %s: seeds %d-%d", len(seeds), unit, seeds[0], seeds[-1])
 
     seen: set = set()
     records: list = []
-    picks: list = []          # XG's chosen decision per position, when picks_path is set
     skipped = {"rollout": 0, "3t": 0}
-    unmatched = 0
-    mismatches = 0
-    n_xg_decisions = 0
+    unmatched = mismatches = n_xg_decisions = n_games = 0
 
     for seed in seeds:
-        stage1_path = _STAGE1_DIR / f"seed_{seed}.json"
+        stage1_path = stage1_dir / f"{prefix}_{seed}.json"
         if not stage1_path.exists():
             log.warning("seed %d has a .xg file but no stage1 capture -- skipping", seed)
             continue
-        lookup = _seed_lookup(seed)
-        turns = parse_xg_game((xg_dir / f"seed_{seed}.xg").read_bytes())
-
-        for kind, mb, dk, choice in _xg_turn_decisions(turns):
-            n_xg_decisions += 1
-            sd = lookup.get((kind, mb, dk))
-            if sd is None:
-                unmatched += 1
-                continue
-            key = sd["key"]
-            if key in seen:
-                continue  # already scored (e.g. a shared opening from an earlier seed)
-            refined = refined_by_key.get(key)
-            if refined is None:
-                unmatched += 1
-                continue
-            seen.add(key)
-            miss = bm._missing_tier(refined)
-            if miss is not None:
-                skipped[miss] += 1
-                continue
-            if kind == "checker":
-                picks.append({"key": key, "kind": "checker", "pick": list(choice["best_board"])})
-                s = _score_xg_checker(refined, choice["best_board"])
-                if s is None:
-                    mismatches += 1
+        lookup = _decision_lookup(stage1_path)
+        for game_number, turns in read_games((xg_dir / f"{prefix}_{seed}.xg").read_bytes()):
+            n_games += 1
+            for kind, mb, dk, choice in _xg_turn_decisions(turns):
+                n_xg_decisions += 1
+                captured = lookup.get((game_number, kind, mb, dk))
+                refined = refined_by_key.get(captured["key"]) if captured else None
+                if refined is None:
+                    unmatched += 1
                     continue
-                records.append({"key": key, "scored": [s]})
-            else:
-                picks.append({"key": key, "kind": "cube",
-                              "pick": {"should_double": bool(choice["should_double"]),
-                                       "should_take": bool(choice["should_take"])}})
-                records.append({"key": key, "scored": _score_xg_cube(
-                    refined, choice["should_double"], choice["should_take"])})
+                if refined["key"] in seen:
+                    continue  # already scored (e.g. a shared opening from an earlier seed)
+                seen.add(refined["key"])
+                miss = bc._missing_tier(refined)
+                if miss is not None:
+                    skipped[miss] += 1
+                    continue
+                if kind == "cube":
+                    scored = bc.score_cube_action(refined, refined, **choice)
+                else:
+                    s = bc.score_checker_pick(
+                        refined, bc.reference_equities(refined["moves"]), choice["best_board"])
+                    if s is None:
+                        mismatches += 1
+                        continue
+                    scored = [s]
+                records.append({"scored": scored})
 
-    if picks_path is not None:
-        Path(picks_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(picks_path).write_text(
-            "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in picks), encoding="utf-8")
-
-    result = bm._aggregate(records)
-    n_skipped = skipped["rollout"] + skipped["3t"]
-    result["skipped"] = n_skipped
-    result["skipped_missing_rollout"] = skipped["rollout"]
-    result["skipped_missing_3t"] = skipped["3t"]
-    result["mismatches"] = mismatches
-    result["unmatched"] = unmatched
-    result["n_games"] = len(seeds)
-
-    if progress:
-        log.info("XG: %d games, %d XG decisions parsed, %d unique positions scored, "
-                 "%d skipped (missing precision), %d unmatched, %d mismatches",
-                 len(seeds), n_xg_decisions, result["n_decisions"], n_skipped,
-                 unmatched, mismatches)
+    result = bc._aggregate(records)
+    n_skipped = sum(skipped.values())
+    result.update(skipped=n_skipped, skipped_missing_rollout=skipped["rollout"],
+                  skipped_missing_3t=skipped["3t"], mismatches=mismatches, unmatched=unmatched,
+                  n_files=len(seeds), n_games=n_games)
+    log.info("XG: %d %s (%d games scored), %d XG decisions parsed, %d unique positions scored, "
+             "%d skipped (missing precision), %d unmatched, %d mismatches",
+             len(seeds), unit, n_games, n_xg_decisions, result["n_decisions"], n_skipped,
+             unmatched, mismatches)
     return result
+
+
+def report(result: dict, coverage: str) -> None:
+    """Print the PR report for the files described by ``coverage``."""
+    print(f"\nScored: XG (eXtreme Gammon) over {coverage}")
+    bc._print_report(result)
+    if result["unmatched"]:
+        print(f"Outside benchmark: {result['unmatched']} XG decisions are positions the "
+              f"dataset does not capture (forced moves, trivial checker spreads, trivial "
+              f"cube actions) -- correctly not scored")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Score XG against the money benchmark via .xg files")
-    parser.add_argument("--xg-dir", type=Path, default=_XG_DIR,
+    parser.add_argument("--xg-dir", type=Path, default=bm._XG_DIR,
                         help="Folder of seed_<N>.xg files (default: data/money_benchmark/xg)")
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET, help="Benchmark dataset JSON")
+    parser.add_argument("--dataset", type=Path, default=bm.DEFAULT_DATASET, help="Benchmark dataset JSON")
     parser.add_argument("--max-seed", type=int, default=None,
                         help="Only score the first N games (.xg files with seed <= MAX_SEED)")
     args = parser.parse_args(argv)
@@ -170,13 +199,9 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S")
 
-    result = benchmark_pr(xg_dir=args.xg_dir, dataset_path=args.dataset, max_seed=args.max_seed)
-    print(f"\nScored: XG (eXtreme Gammon) over {result['n_games']} games")
-    bm._print_report(result)
-    if result.get("unmatched"):
-        print(f"Outside benchmark: {result['unmatched']} XG decisions are positions the "
-              f"dataset does not capture (forced moves, trivial checker spreads, trivial "
-              f"cube actions) -- correctly not scored")
+    result = score_xg_files(args.xg_dir, bm._STAGE1_DIR, args.dataset, "seed", "games",
+                            lambda data: [(None, parse_xg_game(data))], args.max_seed)
+    report(result, f"{result['n_files']} games")
 
 
 if __name__ == "__main__":

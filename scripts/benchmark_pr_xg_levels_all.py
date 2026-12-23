@@ -29,11 +29,8 @@ import argparse
 import json
 from pathlib import Path
 
-import benchmark_money as bm
+import benchmark_common as bc
 import xg_batch_common as xbc
-
-XG_LEVELS = [("ply1", "XG 1-ply"), ("ply2", "XG 2-ply"), ("ply3", "XG 3-ply"), ("ply4", "XG 4-ply"), ("roller", "XG Roller"),
-             ("rollerplus", "XG Roller+"), ("rollerpp", "XG Roller++")]
 
 
 def score_level(paths: xbc.BenchmarkPaths, level: str, decisions: list[dict]) -> tuple[list[dict], dict]:
@@ -50,59 +47,40 @@ def score_level(paths: xbc.BenchmarkPaths, level: str, decisions: list[dict]) ->
             if p is None:
                 counts["unmatched"] += 1
                 continue
-            plan = d.get("game_plan")
             if d["kind"] == "checker":
-                board = list(p["checker"])
-                ref = {tuple(m["board"]): m["equity"] for m in d["moves"]}
-                eq = ref.get(tuple(board))
-                if eq is None:
+                pick = list(p["checker"])
+                s = bc.score_checker_pick(d, bc.reference_equities(d["moves"]), pick)
+                if s is None:
                     counts["mismatch"] += 1
-                    records.append({"key": d["key"], "kind": "checker", "scored": None, "pick": board})
+                    records.append({"key": d["key"], "kind": "checker", "scored": None, "pick": pick})
                     continue
-                err = max(0.0, d["moves"][0]["equity"] - eq)
-                records.append({"key": d["key"], "kind": "checker", "pick": board,
-                                "scored": [bm._scored("checker", "checker", plan, err)]})
+                scored = [s]
             else:
-                sd, st = p["cube"]
-                nd, dt, dp = d["equity_nd"], d["equity_dt"], d["equity_dp"]
-                scored = []
-                if d.get("has_double"):
-                    optimal = max(nd, min(dt, dp))
-                    actual = min(dt, dp) if sd else nd
-                    scored.append(bm._scored("cube", "double", plan, max(0.0, optimal - actual)))
-                if d.get("has_take"):
-                    optimal = min(dt, dp)
-                    actual = dt if st else dp
-                    scored.append(bm._scored("cube", "take", plan, max(0.0, actual - optimal)))
-                records.append({"key": d["key"], "kind": "cube", "scored": scored,
-                                "pick": {"should_double": bool(sd), "should_take": bool(st)}})
+                pick = dict(zip(("should_double", "should_take"), p["cube"], strict=True))
+                scored = bc.score_cube_action(d, d, **pick)
+            records.append({"key": d["key"], "kind": d["kind"], "scored": scored, "pick": pick})
             counts["scored"] += 1
     return records, counts
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
-    ap.add_argument("--level", nargs="+", default=[level for level, _ in XG_LEVELS])
+    xbc.add_benchmark_args(ap)
+    ap.add_argument("--level", nargs="+", choices=xbc.XG_LEVEL_NAMES, default=list(xbc.XG_LEVEL_NAMES))
     ap.add_argument("--json", type=Path, default=None, help="also write the per-level breakdowns here")
     args = ap.parse_args(argv)
 
     paths = xbc.paths_for(args.benchmark, args.match_length)
-    data = json.loads(paths.dataset.read_text(encoding="utf-8")) if paths.dataset.exists() else None
-    if data is None:
-        import gzip
-        data = json.loads(gzip.decompress(Path(str(paths.dataset) + ".gz").read_bytes()).decode("utf-8"))
-    decisions = [d for d in data["decisions"] if bm._missing_tier(d) is None]
-    scores_dir = paths.dataset.parent / "scores"
+    decisions = [d for d in xbc.load_decisions(paths) if bc._missing_tier(d) is None]
+    scores_dir = paths.scores_dir
     scores_dir.mkdir(parents=True, exist_ok=True)
     print(f"{args.benchmark}: {len(decisions)} scoreable decisions")
     out = {}
-    names = dict(XG_LEVELS)
     for level in args.level:
+        name = xbc.XG_LEVEL_NAMES[level]
         records, counts = score_level(paths, level, decisions)
-        agg = bm._aggregate(r for r in records if r["scored"] is not None)
-        agg.update(level=level, name=names.get(level, level), counts=counts)
+        agg = bc._aggregate(r for r in records if r["scored"] is not None)
+        agg.update(level=level, name=name, counts=counts)
         out[level] = agg
         (scores_dir / f"xg_{level}.jsonl").write_text(
             "".join(json.dumps({"key": r["key"], "scored": r["scored"]}, separators=(",", ":")) + "\n"
@@ -110,8 +88,8 @@ def main(argv=None) -> None:
         (scores_dir / f"xg_{level}.picks.jsonl").write_text(
             "".join(json.dumps({"key": r["key"], "kind": r["kind"], "pick": r["pick"]}, separators=(",", ":")) + "\n"
                     for r in records), encoding="utf-8")
-        plans = " ".join(f"{p[:4]} {agg['by_game_plan'][p]['pr']:.2f}" for p in bm.GAME_PLANS)
-        print(f"  {names.get(level, level):13s} PR {agg['total_pr']:.2f}  checker {agg['checker_pr']:.2f}  "
+        plans = " ".join(f"{p[:4]} {agg['by_game_plan'][p]['pr']:.2f}" for p in bc.GAME_PLANS)
+        print(f"  {name:13s} PR {agg['total_pr']:.2f}  checker {agg['checker_pr']:.2f}  "
               f"cube {agg['cube_pr']:.2f}  n {agg['n_decisions']}  | {plans}  | {counts}")
     if args.json:
         args.json.write_text(json.dumps(out, indent=1), encoding="utf-8")

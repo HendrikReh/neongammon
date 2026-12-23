@@ -34,30 +34,19 @@ Usage:
 import argparse
 import json
 import sys
-from collections import defaultdict
 
-import benchmark_money as bm
+import benchmark_common as bc
 import xg_batch_common as xbc
-from benchmark_pr_xg_reference import _load_jsonl, _xg_checker_reference, _cube_action
 
-SAGE_LEVELS = [
-    ("Neongammon 1T", "sage_1t_clean72"),
-    ("Neongammon 2T", "sage_2t_clean"),
-    ("Neongammon 3T", "stage2_3t"),          # special-cased: direct choices, not error recovery
-]
-XG_LEVELS = [
-    ("XG Roller", "roller"),
-    ("XG Roller+", "rollerplus"),
-    ("XG Roller++", "rollerpp"),
-]
+SAGE_3T = "Neongammon 3T"   # its choices are stored directly; 1T and 2T are recovered from errors
+XG_LEVELS = {xbc.XG_LEVEL_NAMES[level]: level for level in ("roller", "rollerplus", "rollerpp")}
+PLAYERS = [*xbc.SAGE_SCORE_CACHES, SAGE_3T, *XG_LEVELS]
 
 
 def _recover_cube_action(decision: dict, scored: list):
     """Recover (should_double, should_take) from the cube errors + Neongammon reference."""
-    nd, dt, dp = decision["equity_nd"], decision["equity_dt"], decision["equity_dp"]
     errs = {s["sub"]: s["error"] for s in scored if s["bucket"] == "cube"}
-    opt_double = min(dt, dp) > nd
-    opt_take = dt <= dp
+    opt_double, opt_take = xbc.cube_action(decision)
     sd = (opt_double if errs.get("double", 0.0) == 0.0 else not opt_double)
     st = (opt_take if errs.get("take", 0.0) == 0.0 else not opt_take)
     return sd, st
@@ -70,129 +59,72 @@ def score(benchmark: str, match_length: int = 5) -> dict:
     conservative lower bound: the pick sat outside Neongammon's within-0.02 candidate
     set, so its true error is probably larger than the worst rolled move's."""
     paths = xbc.paths_for(benchmark, match_length)
-    dataset = json.loads(paths.dataset.read_text(encoding="utf-8"))
-    by_key = {d["key"]: d for d in dataset["decisions"]}
-    xg_rollout = _load_jsonl(paths.cache_file("rollout"))
-    processed = {by_key[k]["seed"] for k in xg_rollout if k in by_key}
+    by_key = {d["key"]: d for d in xbc.load_decisions(paths)}
+    xg_rollout = xbc.load_cache(paths.cache_file("rollout"))
+    rolled = [by_key[k] for k in xg_rollout if k in by_key]
 
     # rollout-tier decisions we can reference
-    decisions = [by_key[k] for k in xg_rollout
-                 if by_key.get(k) and by_key[k]["tier"] == bm.TIER_ROLLOUT]
-    by_seed = defaultdict(list)
-    for d in decisions:
-        by_seed[d["seed"]].append(d)
+    decisions = [d for d in rolled if d["tier"] == bc.TIER_ROLLOUT]
 
-    stage2 = _load_jsonl(paths.dataset.parent / "build" / "stage2_3t.jsonl")
-    scores_dir = paths.dataset.parent / "scores"
-    sage_scores = {name: _load_jsonl(scores_dir / f"{name}.jsonl")
-                   for _, name in SAGE_LEVELS if name != "stage2_3t"}
+    stage2 = xbc.load_cache(paths.stage2_file)
+    sage_scores = {label: xbc.load_cache(paths.scores_dir / f"{name}.jsonl")
+                   for label, name in xbc.SAGE_SCORE_CACHES.items()}
+    xg_picks = {label: {} for label in XG_LEVELS}
+    for seed, decs in sorted(xbc.group_by_seed(decisions).items()):
+        for label, level in XG_LEVELS.items():
+            xg_picks[label].update(xbc.xg_level_picks(paths, level, seed, decs))
 
-    # XG per-level file picks
-    xg_picks = {label: {} for label, _ in XG_LEVELS}
-    for label, lvl in XG_LEVELS:
-        for seed in sorted(by_seed):
-            xg_picks[label].update(xbc.xg_level_picks(paths, lvl, seed, by_seed[seed]))
-
-    players = [lbl for lbl, _ in SAGE_LEVELS] + [lbl for lbl, _ in XG_LEVELS]
-    scored = {p: defaultdict(list) for p in players}   # key -> [scored items]
-    mismatch = {p: 0 for p in players}
-    ambiguous = {p: 0 for p in players}
+    scored = {p: [] for p in PLAYERS}
+    mismatch = {p: 0 for p in PLAYERS}
+    ambiguous = {p: 0 for p in PLAYERS}
 
     for d in decisions:
-        key = d["key"]
-        if d["kind"] == "checker":
-            ref_moves = _xg_checker_reference(xg_rollout[key])
-            if not ref_moves:
+        key, kind = d["key"], d["kind"]
+        ref = xg_rollout[key]
+        picks = {label: found[key][kind] for label, found in xg_picks.items() if key in found}
+        s2 = stage2.get(key)
+        errors = {label: scores[key]["scored"] for label, scores in sage_scores.items()
+                  if key in scores}
+
+        if kind == "checker":
+            equities = xbc.xg_reference_equities(ref)
+            if not equities:
                 continue
-            ref_by = {tuple(m["board"]): m["equity"] for m in ref_moves}
-            best_eq = ref_moves[0]["equity"]
-            # biggest error among the moves XG actually rolled (best - worst)
-            worst_avail_err = max(0.0, best_eq - min(ref_by.values()))
-
-            picks = {}
-            # Neongammon levels
-            s2 = stage2.get(key)
             if s2 and s2.get("moves"):
-                picks["Neongammon 3T"] = tuple(max(s2["moves"], key=lambda m: m["equity"])["board"])
-            for label, name in [("Neongammon 1T", "sage_1t_clean72"), ("Neongammon 2T", "sage_2t_clean")]:
-                sc = sage_scores[name].get(key)
-                if not sc:
+                picks[SAGE_3T] = xbc.best_move(s2)
+            for label, items in errors.items():
+                checker_errors = [s["error"] for s in items if s["bucket"] == "checker"]
+                if not checker_errors:
                     continue
-                cerr = [s["error"] for s in sc["scored"] if s["bucket"] == "checker"]
-                if not cerr:
-                    continue
-                pk = xbc.recover_checker_pick(d, cerr[0])
-                if pk is None:
+                pick = xbc.recover_checker_pick(d, checker_errors[0])
+                if pick is None:
                     ambiguous[label] += 1
                 else:
-                    picks[label] = pk
-            # XG levels
-            for label, _ in XG_LEVELS:
-                p = xg_picks[label].get(key)
-                if p and "checker" in p:
-                    picks[label] = p["checker"]
-
-            for p in players:
-                pk = picks.get(p)
-                if pk is None:
-                    continue
-                if pk not in ref_by:
-                    # off-book pick: penalise with the worst rolled move's error
-                    mismatch[p] += 1
-                    scored[p][key].append(bm._scored("checker", "checker",
-                                                     d.get("game_plan"), worst_avail_err))
-                    continue
-                scored[p][key].append(bm._scored("checker", "checker",
-                                                 d.get("game_plan"), max(0.0, best_eq - ref_by[pk])))
-        else:  # cube
-            nd, dt, dp = (xg_rollout[key]["equity_nd"], xg_rollout[key]["equity_dt"],
-                          xg_rollout[key]["equity_dp"])
-            actions = {}
-            s2 = stage2.get(key)
+                    picks[label] = pick
+            for p, pick in picks.items():
+                mismatch[p] += pick not in equities
+                scored[p].append(bc.score_checker_pick(d, equities, pick, charge_off_book=True))
+        else:
             if s2:
-                actions["Neongammon 3T"] = _cube_action(s2["equity_nd"], s2["equity_dt"], s2["equity_dp"])
-            for label, name in [("Neongammon 1T", "sage_1t_clean72"), ("Neongammon 2T", "sage_2t_clean")]:
-                sc = sage_scores[name].get(key)
-                if sc:
-                    actions[label] = _recover_cube_action(d, sc["scored"])
-            for label, _ in XG_LEVELS:
-                p = xg_picks[label].get(key)
-                if p and "cube" in p:
-                    actions[label] = p["cube"]
-
-            for p in players:
-                act = actions.get(p)
-                if act is None:
-                    continue
-                sd, st = act
-                items = []
-                if d.get("has_double"):
-                    opt = max(nd, min(dt, dp))
-                    a = min(dt, dp) if sd else nd
-                    items.append(bm._scored("cube", "double", d.get("game_plan"), max(0.0, opt - a)))
-                if d.get("has_take"):
-                    opt = min(dt, dp)
-                    a = dt if st else dp
-                    items.append(bm._scored("cube", "take", d.get("game_plan"), max(0.0, a - opt)))
-                if items:
-                    scored[p][key].extend(items)
-
-    def agg(p):
-        return bm._aggregate([{"scored": [s]} for its in scored[p].values() for s in its])
+                picks[SAGE_3T] = xbc.cube_action(s2)
+            for label, items in errors.items():
+                picks[label] = _recover_cube_action(d, items)
+            for p, action in picks.items():
+                scored[p] += bc.score_cube_action(d, ref, *action)
 
     return {
-        "processed_seeds": sorted(processed),
+        "processed_seeds": sorted({d["seed"] for d in rolled}),
         "n_decisions": len(decisions),
-        "players": players,
-        "results": {p: {"pr": agg(p), "mismatch": mismatch[p], "ambiguous": ambiguous[p]}
-                    for p in players},
+        "players": PLAYERS,
+        "results": {p: {"pr": bc._aggregate([{"scored": scored[p]}]), "mismatch": mismatch[p],
+                        "ambiguous": ambiguous[p]}
+                    for p in PLAYERS},
     }
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--benchmark", choices=["money", "match"], default="money")
-    ap.add_argument("--match-length", type=int, default=5)
+    xbc.add_benchmark_args(ap)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     res = score(args.benchmark, args.match_length)

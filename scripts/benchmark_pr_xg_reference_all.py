@@ -33,20 +33,14 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-import benchmark_money as bm
+import benchmark_common as bc
 import xg_batch_common as xbc
 from neongammon import xg_file
 
 SAGE_LEVELS = [("truncated3", "Neongammon 3T"), ("truncated2", "Neongammon 2T"), ("truncated1", "Neongammon 1T"),
                ("4ply", "Neongammon 4P"), ("3ply", "Neongammon 3P"), ("2ply", "Neongammon 2P"), ("1ply", "Neongammon 1P")]
-XG_LEVELS = [("rollerpp", "XG Roller++"), ("rollerplus", "XG Roller+"), ("roller", "XG Roller"),
-             ("ply4", "XG 4-ply"), ("ply3", "XG 3-ply")]
 ROW_ORDER = ["Neongammon 3T", "XG Roller++", "Neongammon 2T", "XG Roller+", "Neongammon 1T", "XG Roller",
              "Neongammon 4P", "XG 4-ply", "Neongammon 3P", "XG 3-ply", "Neongammon 2P", "Neongammon 1P"]
-
-
-# Canonical definition in benchmark_common.
-_load_jsonl = bm._load_jsonl
 
 
 def _xg_3ply_reference(paths: xbc.BenchmarkPaths, decisions: list[dict]) -> dict[str, dict]:
@@ -76,85 +70,45 @@ def _xg_3ply_reference(paths: xbc.BenchmarkPaths, decisions: list[dict]) -> dict
     return out
 
 
-def _ref_moves(record: dict, tier: str) -> list[dict] | None:
-    moves = record.get("moves") or []
-    if tier == "rollout":
-        rolled = [m for m in moves if m.get("eval_level") == "rollout"]
-        moves = rolled if rolled else moves
-    if not moves:
-        return None
-    return sorted(({"board": list(m["board"]), "equity": m["equity"]} for m in moves), key=lambda m: -m["equity"])
-
-
-def score(sage_suffix: str, match_length: int = 5, tiers: tuple = ("3P", "3T", "rollout")) -> dict:
-    paths = xbc.paths_for("money", match_length)
-    data = json.loads(paths.dataset.read_text(encoding="utf-8"))
-    decisions = [d for d in data["decisions"] if bm._missing_tier(d) is None]
-    tier_name = {bm.TIER_ROLLOUT: "rollout", bm.TIER_3T: "3T", bm.TIER_3P: "3P"}
-    decisions = [d for d in decisions if tier_name.get(d.get("tier")) in tiers]
-    by_tier = defaultdict(list)
-    for d in decisions:
-        by_tier[d.get("tier")].append(d)
-    refs = {"rollout": _load_jsonl(paths.cache_file("rollout")),
-            "3T": _load_jsonl(paths.cache_file("rollerpp")),
-            "3P": _xg_3ply_reference(paths, by_tier.get(bm.TIER_3P, []))}
-    scores_dir = paths.dataset.parent / "scores"
-    picks = {}
-    for level, name in SAGE_LEVELS:
-        picks[name] = _load_jsonl(scores_dir / f"sage_{level}_{sage_suffix}.picks.jsonl")
-    for level, name in XG_LEVELS:
-        picks[name] = _load_jsonl(scores_dir / f"xg_{level}.picks.jsonl")
-    evaluators = [n for n in ROW_ORDER if picks.get(n)]
+def score(sage_suffix: str, tiers: tuple = ("3P", "3T", "rollout")) -> dict:
+    paths = xbc.paths_for("money")
+    decisions = [d for d in xbc.load_decisions(paths, set(tiers)) if bc._missing_tier(d) is None]
+    refs = {bc.TIER_ROLLOUT: xbc.load_cache(paths.cache_file("rollout")),
+            bc.TIER_3T: xbc.load_cache(paths.cache_file("rollerpp")),
+            bc.TIER_3P: _xg_3ply_reference(paths, [d for d in decisions if d["tier"] == bc.TIER_3P])}
+    pick_files = {name: f"sage_{level}_{sage_suffix}" for level, name in SAGE_LEVELS}
+    pick_files.update({name: f"xg_{level}" for level, name in xbc.XG_LEVEL_NAMES.items()})
+    picks = {name: xbc.load_cache(paths.scores_dir / f"{pick_files[name]}.picks.jsonl")
+             for name in ROW_ORDER}
+    evaluators = [n for n in ROW_ORDER if picks[n]]
 
     records = {n: [] for n in evaluators}
     mismatch = {n: 0 for n in evaluators}
     n_by_tier = defaultdict(int)
     for d in decisions:
-        tier = {bm.TIER_ROLLOUT: "rollout", bm.TIER_3T: "3T", bm.TIER_3P: "3P"}.get(d.get("tier"))
-        ref = refs.get(tier, {}).get(d["key"]) if tier else None
+        tier, kind = d["tier"], d["kind"]
+        ref = refs[tier].get(d["key"])
         if ref is None:
             continue
-        n_by_tier[tier] += 1
-        plan = d.get("game_plan")
-        if d["kind"] == "checker":
-            moves = _ref_moves(ref, tier)
-            if not moves:
-                n_by_tier[tier] -= 1
+        equities = {}
+        if kind == "checker":
+            equities = xbc.xg_reference_equities(ref, prefer_rolled=tier == bc.TIER_ROLLOUT)
+            if not equities:
                 continue
-            by_board = {tuple(m["board"]): m["equity"] for m in moves}
-            best = moves[0]["equity"]
-            worst_err = max(0.0, best - min(by_board.values()))
-            for n in evaluators:
-                p = picks[n].get(d["key"])
-                if not p or p.get("kind") != "checker" or p.get("pick") is None:
-                    continue
-                b = tuple(p["pick"])
-                if b in by_board:
-                    err = max(0.0, best - by_board[b])
-                else:
-                    err = worst_err
-                    mismatch[n] += 1
-                records[n].append({"key": d["key"], "scored": [bm._scored("checker", "checker", plan, err)]})
-        else:
-            nd, dt, dp = ref["equity_nd"], ref["equity_dt"], ref["equity_dp"]
-            for n in evaluators:
-                p = picks[n].get(d["key"])
-                if not p or p.get("kind") != "cube" or p.get("pick") is None:
-                    continue
-                sd, st = p["pick"]["should_double"], p["pick"]["should_take"]
-                scored = []
-                if d.get("has_double"):
-                    optimal = max(nd, min(dt, dp))
-                    actual = min(dt, dp) if sd else nd
-                    scored.append(bm._scored("cube", "double", plan, max(0.0, optimal - actual)))
-                if d.get("has_take"):
-                    optimal = min(dt, dp)
-                    actual = dt if st else dp
-                    scored.append(bm._scored("cube", "take", plan, max(0.0, actual - optimal)))
-                records[n].append({"key": d["key"], "scored": scored})
+        n_by_tier[tier] += 1
+        for n in evaluators:
+            p = picks[n].get(d["key"])
+            if not p or p.get("kind") != kind or p.get("pick") is None:
+                continue
+            if kind == "checker":
+                mismatch[n] += tuple(p["pick"]) not in equities
+                scored = [bc.score_checker_pick(d, equities, p["pick"], charge_off_book=True)]
+            else:
+                scored = bc.score_cube_action(d, ref, **p["pick"])
+            records[n].append({"scored": scored})
     out = {"n_by_tier": dict(n_by_tier), "rows": {}}
     for n in evaluators:
-        agg = bm._aggregate(records[n])
+        agg = bc._aggregate(records[n])
         agg["mismatches"] = mismatch[n]
         out["rows"][n] = agg
     return out
@@ -168,9 +122,9 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
     res = score(args.sage_suffix, tiers=tuple(args.tiers))
     print(f"money benchmark scored against XG's tiered reference: {res['n_by_tier']}")
-    print(f"{'Bot':13s} {'PR':>6s} {'Chk':>6s} {'Cube':>6s} " + " ".join(f"{p[:5]:>6s}" for p in bm.GAME_PLANS) + "   n   mism")
+    print(f"{'Bot':13s} {'PR':>6s} {'Chk':>6s} {'Cube':>6s} " + " ".join(f"{p[:5]:>6s}" for p in bc.GAME_PLANS) + "   n   mism")
     for n, a in res["rows"].items():
-        plans = " ".join(f"{a['by_game_plan'][p]['pr']:6.2f}" for p in bm.GAME_PLANS)
+        plans = " ".join(f"{a['by_game_plan'][p]['pr']:6.2f}" for p in bc.GAME_PLANS)
         print(f"{n:13s} {a['total_pr']:6.2f} {a['checker_pr']:6.2f} {a['cube_pr']:6.2f} {plans} {a['n_decisions']:6d} {a['mismatches']:5d}")
     if args.json:
         args.json.write_text(json.dumps(res, indent=1), encoding="utf-8")

@@ -24,6 +24,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **Benchmark PR generators end a game on the winning move:** `scripts/generate_benchmark_pr.py` and
   `scripts/generate_cubeful_benchmark_pr.py` gave the loser one more turn, so some saved decisions came from finished
   games. The cubeful generator also stored the loser as the winner and never counted gammons or backgammons.
+- **XG benchmark scripts read the shipped data:** `benchmark_pr_xg_levels.py`, `benchmark_pr_xg_reference.py`,
+  `benchmark_pr_xg_reference_all.py`, `xg_dispute_analysis.py`, `xg_mark_rollouts.py` and `xg_harvest_results.py` in
+  `scripts/` stopped with an error unless `benchmark.json.gz` had been unpacked.
 - **Stage 11R scripts run again:** nine benchmark scripts crashed because they picked the production model, Stage 13,
   which their native calls cannot run. They now default to `stage11r`. So do `scripts/fit_contact_cube_life.py` and
   `scripts/export_money_cube_xg.py sage`: they vary a cube life that Stage 13 ignores, so their comparisons were empty.
