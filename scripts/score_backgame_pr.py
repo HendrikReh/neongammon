@@ -56,8 +56,8 @@ import time
 from pathlib import Path
 
 from backgame_benchmark import benchmark_file
-from benchmark_money import (
-    BLUNDER_THRESHOLD, PR_MULTIPLIER, TRIVIAL_SPREAD, _is_trivial_cube,
+from benchmark_common import (
+    BLUNDER_THRESHOLD, PR_MULTIPLIER, TRIVIAL_SPREAD, _is_trivial_cube, cube_action_errors,
 )
 
 DEFAULT_LEVELS = ("1ply", "2ply", "3ply")
@@ -151,21 +151,13 @@ def score_level(rows: list[dict], level: str, threads: int,
             has_double, has_take = cube_subdecisions(entry)
             if not (has_double or has_take):
                 continue
-            nd, dt, dp = entry["equity_nd"], entry["equity_dt"], entry["equity_dp"]
             action = analyzer.cube_action(
                 entry["board"], cube_value=entry["cube_value"],
                 cube_owner=entry["cube_owner"], jacoby=True, beaver=True)
-            if has_double:
-                optimal = max(nd, min(dt, dp))
-                actual = min(dt, dp) if action.should_double else nd
-                error = max(0.0, optimal - actual)
-                sums["cube"] += error
-                counts["cube"] += 1
-                blunders["cube"] += error > BLUNDER_THRESHOLD
-            if has_take:
-                optimal = min(dt, dp)
-                actual = dt if action.should_take else dp
-                error = max(0.0, actual - optimal)
+            for error in cube_action_errors(
+                    entry["equity_nd"], entry["equity_dt"], entry["equity_dp"],
+                    has_double=has_double, has_take=has_take, should_double=action.should_double,
+                    should_take=action.should_take).values():
                 sums["cube"] += error
                 counts["cube"] += 1
                 blunders["cube"] += error > BLUNDER_THRESHOLD

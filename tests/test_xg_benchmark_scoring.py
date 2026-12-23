@@ -40,6 +40,23 @@ def test_cube_action_scores_only_the_decisions_that_count():
     assert bc.score_cube_action({}, reference, False, False) == []
 
 
+def test_folder_and_money_cube_scripts_use_the_same_errors():
+    """Each script passes its own field names and pick format to the shared function."""
+    import export_folder_benchmark_xg
+    import export_money_cube_xg
+    import score_folder_vs_xg
+
+    nd, dt, dp = 0.5, 0.8, 1.0
+    entry = {"equity_nd": nd, "equity_dt": dt, "equity_dp": dp, "should_double_ref": True}
+    for double, take, errors in ((True, True, [0.0, 0.0]), (False, False, [0.3, 0.2])):
+        pick = {"should_double": double, "should_take": take}
+        folder = export_folder_benchmark_xg.score_cube(entry, double, take)
+        assert [s["error"] for s in folder] == pytest.approx(errors)
+        assert export_money_cube_xg.errors({"nd": nd, "dt": dt, "dp": dp}, True, True, double, take) \
+            == pytest.approx(errors)
+        assert score_folder_vs_xg.cube_errors(nd, dt, dp, True, True, pick) == pytest.approx(errors)
+
+
 def test_checker_pick_outside_the_reference():
     equities = bc.reference_equities([{"board": BOARD_A, "equity": 0.3}, {"board": BOARD_B, "equity": 0.1}])
     assert bc.score_checker_pick({}, equities, BOARD_A)["error"] == 0.0

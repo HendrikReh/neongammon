@@ -57,7 +57,7 @@ from pathlib import Path
 
 from repo_paths import PROJECT_ROOT
 import export_folder_benchmark_xg as fx
-from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER
+from benchmark_common import BLUNDER_THRESHOLD, PR_MULTIPLIER, cube_action_errors
 from neongammon import xg_file as xf
 from score_backgame_pr import cube_subdecisions, load_reference
 
@@ -203,14 +203,8 @@ def harvest_completion(comp_dir: Path | None, folder: str) -> dict[tuple, float]
 
 
 def cube_errors(nd, dt, dp, has_double, has_take, pick) -> list[float]:
-    errs = []
-    if has_double:
-        actual = min(dt, dp) if pick["should_double"] else nd
-        errs.append(max(0.0, max(nd, min(dt, dp)) - actual))
-    if has_take:
-        actual = dt if pick["should_take"] else dp
-        errs.append(max(0.0, actual - min(dt, dp)))
-    return errs
+    return list(cube_action_errors(nd, dt, dp, has_double=has_double, has_take=has_take,
+                                   **pick).values())
 
 
 def errors_vs_rollout(entry: dict, pick) -> tuple[list[float], bool]:

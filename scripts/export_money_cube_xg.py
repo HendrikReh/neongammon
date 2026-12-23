@@ -50,6 +50,7 @@ from pathlib import Path
 
 from repo_paths import PROJECT_ROOT
 import benchmark_money as bm
+from benchmark_common import cube_action_errors
 import export_folder_benchmark_xg as fx
 from neongammon import xg_file as xf
 from xg_export_common import _templates, write_xg
@@ -169,13 +170,9 @@ def errors(ref: dict, has_double: bool, has_take: bool, should_double: bool,
            should_take: bool) -> list[float]:
     """``benchmark_common.score_cube``'s sub-decision errors against ``ref``
     (keys nd / dt / dp)."""
-    nd, dt, dp = ref["nd"], ref["dt"], ref["dp"]
-    out = []
-    if has_double:
-        out.append(max(0.0, max(nd, min(dt, dp)) - (min(dt, dp) if should_double else nd)))
-    if has_take:
-        out.append(max(0.0, (dt if should_take else dp) - min(dt, dp)))
-    return out
+    return list(cube_action_errors(
+        ref["nd"], ref["dt"], ref["dp"], has_double=has_double, has_take=has_take,
+        should_double=should_double, should_take=should_take).values())
 
 
 def sage_ref(entry: dict) -> dict:

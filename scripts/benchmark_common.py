@@ -962,24 +962,31 @@ def score_checker_pick(decision: dict, equities: dict[tuple, float], board: Sequ
     return _scored("checker", "checker", decision.get("game_plan"), max(0.0, best - chosen))
 
 
+def cube_action_errors(nd: float, dt: float, dp: float, *, has_double: Any, has_take: Any,
+                       should_double: bool, should_take: bool) -> dict[str, float]:
+    """Equity lost by the doubler (``double``) and by the receiver (``take``).
+
+    Only the decisions that count, ``has_double`` and ``has_take``, are included.
+    """
+    errors = {}
+    if has_double:
+        errors["double"] = max(0.0, max(nd, min(dt, dp)) - (min(dt, dp) if should_double else nd))
+    if has_take:
+        errors["take"] = max(0.0, (dt if should_take else dp) - min(dt, dp))
+    return errors
+
+
 def score_cube_action(decision: dict, reference: dict, should_double: bool,
                       should_take: bool) -> list[dict]:
     """Score a cube action (doubler and/or receiver) with the reference's equities.
 
     ``decision`` says which of the two decisions count.
     """
-    nd, dt, dp = reference["equity_nd"], reference["equity_dt"], reference["equity_dp"]
-    plan = decision.get("game_plan")
-    out = []
-    if decision.get("has_double"):
-        optimal = max(nd, min(dt, dp))
-        actual = min(dt, dp) if should_double else nd
-        out.append(_scored("cube", "double", plan, max(0.0, optimal - actual)))
-    if decision.get("has_take"):
-        optimal = min(dt, dp)
-        actual = dt if should_take else dp
-        out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
-    return out
+    errors = cube_action_errors(
+        reference["equity_nd"], reference["equity_dt"], reference["equity_dp"],
+        has_double=decision.get("has_double"), has_take=decision.get("has_take"),
+        should_double=should_double, should_take=should_take)
+    return [_scored("cube", sub, decision.get("game_plan"), err) for sub, err in errors.items()]
 
 
 def score_checker(bot: Any, entry: dict, *, match_mode: bool = False) -> dict | None:
