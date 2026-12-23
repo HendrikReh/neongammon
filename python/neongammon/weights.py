@@ -257,7 +257,7 @@ class WeightConfig:
     @property
     def weight_paths(self) -> dict[str, str]:
         """Dict mapping plan name to weight file path."""
-        return {name: path for name, path in zip(self.plan_names, self.paths)}
+        return {name: path for name, path in zip(self.plan_names, self.paths, strict=True)}
 
     # ------------------------------------------------------------------
     # Factory methods
@@ -343,7 +343,7 @@ class WeightConfig:
         SHA-256 digest does not match :data:`BUNDLED_ASSET_SHA256`.
         """
         seen: set[str] = set()
-        for name, path in zip(self.plan_names, self.paths):
+        for name, path in zip(self.plan_names, self.paths, strict=True):
             if not os.path.exists(path):
                 raise FileNotFoundError(f"{name} weights not found: {path}")
             if verify_hashes and path not in seen:

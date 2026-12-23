@@ -67,7 +67,7 @@ def test_bar_fans_partial_doubles_hits_and_bearoff():
         for side in (tuple(board), flip(board)):
             actual = arrays.possible_moves_all(side)
             expected = reference(side)
-            assert all(np.array_equal(x, y) for x, y in zip(actual, expected))
+            assert all(np.array_equal(x, y) for x, y in zip(actual, expected, strict=True))
     boards, masks = arrays.possible_moves_all(fan)
     assert boards.tolist() == [fan] and masks.tolist() == [(1 << 21) - 1]
     boards, masks = arrays.possible_moves_all(partial)
@@ -124,8 +124,8 @@ def test_native_calls_are_independent_when_gil_is_released():
     expected = [reference(board) for board in boards]
     with ThreadPoolExecutor(max_workers=4) as workers:
         actual = list(workers.map(arrays.possible_moves_all, boards))
-    assert all(np.array_equal(x, y) for first, second in zip(actual, expected)
-               for x, y in zip(first, second))
+    assert all(np.array_equal(x, y) for first, second in zip(actual, expected, strict=True)
+               for x, y in zip(first, second, strict=True))
 
 
 def test_eight_native_threads_preserve_256_ordered_results_and_owned_storage():

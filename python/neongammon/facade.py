@@ -1152,7 +1152,7 @@ class BgBotAnalyzer:
                         progress=progress_callback,
                     )
             except bgbot_cpp.RolloutCancelled:
-                raise RolloutCancelled()
+                raise RolloutCancelled() from None
             eval_level = "Rollout"
         else:
             r = inner._strategy_1ply.evaluate_board(board, board)

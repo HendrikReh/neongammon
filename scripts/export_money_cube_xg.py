@@ -147,12 +147,12 @@ def harvest(xg_dir: Path, gen_dir: Path) -> tuple[list[dict], int]:
         side = Path(str(shard) + fx.SIDECAR_SUFFIX)
         if not side.exists():
             side = gen_dir / side.name
-        sc = [json.loads(line) for line in open(side) if line.strip()]
+        sc = fx.read_jsonl(side)
         tx = xf.XgArchive.load(shard).get("temp.xg")
         games = fx.iter_games(tx)
         if len(games) != len(sc):
             raise SystemExit(f"{shard.name}: {len(games)} games, sidecar has {len(sc)}")
-        for row, g in zip(sc, games):
+        for row, g in zip(sc, games, strict=True):
             pick, rec = fx.extract_cube_pick(tx, g["cube"][0])
             if list(rec["mover_board"]) != row["board"]:
                 raise SystemExit(f"{shard.name} game {row['game_index']}: cube record does "
@@ -236,7 +236,7 @@ def sage_picks(rows: list[dict], level: str, policy: str, threads: int) -> list[
 
 
 def paired(a: list[float], b: list[float]) -> tuple[float, float]:
-    d = [y - x for x, y in zip(a, b)]
+    d = [y - x for x, y in zip(a, b, strict=True)]
     n = len(d)
     mean = sum(d) / n
     var = sum((x - mean) ** 2 for x in d) / (n - 1)
@@ -244,7 +244,7 @@ def paired(a: list[float], b: list[float]) -> tuple[float, float]:
 
 
 def cmd_sage(args) -> None:
-    rows = [json.loads(line) for line in open(args.xg_dir / "xg_reference.jsonl") if line.strip()]
+    rows = fx.read_jsonl(args.xg_dir / "xg_reference.jsonl")
     by_key = {e["key"]: e for e in load_cube_entries()}
     refs = {"sage": [sage_ref(by_key[r["key"]]) for r in rows],
             "xg": [r["xg"] for r in rows]}
@@ -252,7 +252,7 @@ def cmd_sage(args) -> None:
     def per_position(picks, ref_name):
         # one summed error per position, so pairing works across sub-decisions
         out, flat = [], []
-        for r, ref, (sd, st) in zip(rows, refs[ref_name], picks):
+        for r, ref, (sd, st) in zip(rows, refs[ref_name], picks, strict=True):
             e = errors(ref, r["has_double"], r["has_take"], sd, st)
             out.append(sum(e))
             flat += e

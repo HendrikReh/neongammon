@@ -183,7 +183,7 @@ def score_decision_gnubg(dec, n_plies):
     best_rollout_eq = max(rollout_eqs)
     worst_rollout_eq = min(rollout_eqs)
 
-    cand_set = {tuple(c): eq for c, eq in zip(candidates, rollout_eqs)}
+    cand_set = {tuple(c): eq for c, eq in zip(candidates, rollout_eqs, strict=True)}
     if best_move in cand_set:
         chosen_rollout_eq = cand_set[best_move]
         is_outside = False

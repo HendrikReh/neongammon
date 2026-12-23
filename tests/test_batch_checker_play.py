@@ -30,7 +30,7 @@ class TestBatchCheckerPlay(unittest.TestCase):
         )
 
         self.assertEqual(len(serial), len(parallel))
-        for i, (s, p) in enumerate(zip(serial, parallel)):
+        for i, (s, p) in enumerate(zip(serial, parallel, strict=True)):
             with self.subTest(position=i):
                 if s.moves and p.moves:
                     self.assertAlmostEqual(

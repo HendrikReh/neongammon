@@ -462,7 +462,8 @@ def _find_disputes_in_game(
 
         cube_re_eval = None
 
-        def _ensure_cube_re_eval(turn=turn):
+        def _ensure_cube_re_eval(turn=turn, cube_value=cube_value, cube_owner=cube_owner_mover,
+                                 away1=away_mover, away2=away_opp):
             nonlocal cube_re_eval
             if cube_re_eval is not None:
                 return cube_re_eval
@@ -477,9 +478,9 @@ def _find_disputes_in_game(
             cube_re_eval = _get_or_compute_re_eval_cube(
                 re_eval_cache, re_eval_cache_path,
                 file_name, turn["turn_number"], board_re,
-                cube_value, cube_owner_mover, re_eval_threads,
+                cube_value, cube_owner, re_eval_threads,
                 game_number=game_number,
-                away1=away_mover, away2=away_opp, is_crawford=is_crawford,
+                away1=away1, away2=away2, is_crawford=is_crawford,
             )
             return cube_re_eval
 

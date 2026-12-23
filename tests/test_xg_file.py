@@ -133,7 +133,7 @@ def test_archive_roundtrip_unmodified(tmp_path):
     arch.save(out)
     arch2 = xg_file.XgArchive.load(out)  # implies trailer CRC verified
     assert [e.name for e in arch2.entries] == [e.name for e in arch.entries]
-    for e1, e2 in zip(arch.entries, arch2.entries):
+    for e1, e2 in zip(arch.entries, arch2.entries, strict=True):
         assert e1.data() == e2.data()
         assert e1.crc == e2.crc
     assert arch2.prefix == arch.prefix
@@ -197,10 +197,10 @@ def test_move_record_fields_match_xg_compare():
                  for off, t in xg_file.iter_records(tempxg) if t == xg_file.TS_MOVE]
     with_analysis = [r for r in move_recs if r["n_moves"] > 0]
     assert len(with_analysis) == len(turns)
-    for rec, turn in zip(with_analysis, turns):
+    for rec, turn in zip(with_analysis, turns, strict=True):
         ca = turn["checker_analysis"]
         assert len(ca) == rec["n_moves"]
-        for m_rec, m_turn in zip(rec["moves"], ca):
+        for m_rec, m_turn in zip(rec["moves"], ca, strict=True):
             assert m_rec["eval"][6] == pytest.approx(m_turn["equity"], abs=1e-6)
 
 

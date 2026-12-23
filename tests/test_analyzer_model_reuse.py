@@ -31,7 +31,7 @@ CONTACT = [0, 0, 0, 0, 2, 2, 4, -2, 2, 0, 2, 0, -2, 3, -1, 0, -1, -2, 0, -2, -3,
 class _Count:
     def __enter__(self):
         self._patches = [patch.object(bgbot_cpp, n, wraps=getattr(bgbot_cpp, n)) for n in FACTORIES]
-        self.mocks = {n: p.start() for n, p in zip(FACTORIES, self._patches)}
+        self.mocks = {n: p.start() for n, p in zip(FACTORIES, self._patches, strict=True)}
         load_bearoff_db.cache_clear()
         return self
 

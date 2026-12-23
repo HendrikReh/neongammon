@@ -90,7 +90,7 @@ def test_batch_one_ply_matches_the_analyzer():
                   "away1": 5, "away2": 3}]
     # One batch for both: the money row keeps Jacoby beside the match row.
     batch = neongammon.batch_evaluate(positions, eval_level="1ply", n_threads=1)
-    for pos, b in zip(positions, batch):
+    for pos, b in zip(positions, batch, strict=True):
         a = analyzer.cube_action(CONTACT, away1=pos.get("away1", 0), away2=pos.get("away2", 0))
         assert b.equity_nd == pytest.approx(a.equity_nd, abs=1e-6)
         assert b.equity_dt == pytest.approx(a.equity_dt, abs=1e-6)
@@ -261,7 +261,7 @@ def test_two_ply_interior_picks_match_explicit_cube_x_override(weights):
     )
     assert got_contact["equity_nd"] == pytest.approx(got_override["equity_nd"], abs=1e-6)
     assert got_contact["equity_dt"] == pytest.approx(got_override["equity_dt"], abs=1e-6)
-    for r_c, r_o in zip(got_contact["details"]["nd"], got_override["details"]["nd"]):
+    for r_c, r_o in zip(got_contact["details"]["nd"], got_override["details"]["nd"], strict=True):
         assert list(r_c["checkers"]) == list(r_o["checkers"])
 
 

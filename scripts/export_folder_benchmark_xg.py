@@ -334,7 +334,7 @@ def verify_shard(path: Path, games: list[dict]) -> None:
     parsed = iter_games(tx)
     if len(parsed) != len(games):
         raise AssertionError(f"{path.name}: {len(parsed)} games in stream, {len(games)} written")
-    for gi, (g, pg) in enumerate(zip(games, parsed)):
+    for gi, (g, pg) in enumerate(zip(games, parsed, strict=True)):
         board, tag = list(g["board"]), f"{path.name} game {gi}"
         if pg["game_number"] != gi + 1:
             raise AssertionError(f"{tag}: game number {pg['game_number']}")
@@ -572,6 +572,11 @@ def finish_tally(t: dict, level: str, folder: str) -> dict:
     }
 
 
+def read_jsonl(path: Path) -> list[dict]:
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
 def load_sidecar(path: Path, gen_dir: Path | None) -> list[dict]:
     """The shard's sidecar rows: beside the analysed file, else the generated tree's copy."""
     candidates = [Path(str(path) + SIDECAR_SUFFIX)]
@@ -581,8 +586,7 @@ def load_sidecar(path: Path, gen_dir: Path | None) -> list[dict]:
             candidates.append(gen_dir / (path.name.split("__", 1)[1] + SIDECAR_SUFFIX))
     for p in candidates:
         if p.exists():
-            return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()
-                    if line.strip()]
+            return read_jsonl(p)
     raise FileNotFoundError(f"{path}: no sidecar found at {' or '.join(map(str, candidates))}")
 
 
@@ -606,7 +610,7 @@ def harvest_folder(xg_dir: Path, gen_dir: Path, folder: str) -> tuple[dict, list
         if len(games) != len(sidecar):
             raise ValueError(f"{path}: {len(games)} games in file, {len(sidecar)} sidecar rows")
         tally["n_shards"] += 1
-        for sc, pg in zip(sidecar, games):
+        for sc, pg in zip(sidecar, games, strict=True):
             tally["n_games"] += 1
             entry = ref.get(sc["key"])
             if entry is None:

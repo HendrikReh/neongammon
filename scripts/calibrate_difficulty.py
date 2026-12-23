@@ -94,7 +94,7 @@ def _fit():
             errors = cube_errors
             for losses, ref in checker:
                 weights = _choice_weights(losses, profile.checker_limit, temperature)
-                errors += sum(weight * loss for weight, loss in zip(weights, ref)) / sum(weights)
+                errors += sum(weight * loss for weight, loss in zip(weights, ref, strict=True)) / sum(weights)
             curve[temperature] = 500 * errors / (len(checker) + len(cube))
         selected = min(temperatures[:-1], key=lambda temperature: abs(curve[temperature] - target))
         results[level.value] = {
@@ -118,7 +118,7 @@ def _score_turn(turn, side, reference, errors):
     )) or (offered and not on_roll)):
         cube = reference.cube_decision(turn["board"], **ctx)
         equities = cube.equity_nd, cube.equity_dt, cube.equity_dp
-        analysis = dict(zip(("equity_nd", "equity_dt", "equity_dp"), equities))
+        analysis = dict(zip(("equity_nd", "equity_dt", "equity_dp"), equities, strict=True))
         if on_roll:
             loss = cube_loss("double", offered, equities)
             # An actual offer counts even in a position with an obvious cube action.
@@ -168,11 +168,11 @@ def summarize(rows):
         (sum(sum(row[kind]) for kind in _KINDS), sum(len(row[kind]) for kind in _KINDS))
         for row in rows
     ]
-    errors, decisions = map(sum, zip(*totals))
+    errors, decisions = map(sum, zip(*totals, strict=True))
     rng = Random(329)
     draws = []
     for _ in range(4000):
-        loss, count = map(sum, zip(*rng.choices(totals, k=len(totals))))
+        loss, count = map(sum, zip(*rng.choices(totals, k=len(totals)), strict=True))
         if count:
             draws.append(500 * loss / count)
     limits = quantiles(draws, n=40, method="inclusive") if len(draws) > 1 else []

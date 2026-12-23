@@ -65,6 +65,7 @@ import random
 import sys
 import time
 from collections import Counter
+from functools import partial
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -135,9 +136,7 @@ def _append_jsonl(path: Path, row: dict) -> None:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+    return fx.read_jsonl(path) if path.exists() else []
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +257,7 @@ def play_game(seed: int, pair: int, sage_seat: int, sage: SageOracle, xg: XgAnsw
             if mover == sage_seat:
                 ans, src = sage.cube(board, cv, owner), "sage"
             else:
-                ans, src = xg_or_predict(ck, lambda: sage.cube(board, cv, owner), q)
+                ans, src = xg_or_predict(ck, partial(sage.cube, board, cv, owner), q)
             events.append({"t": t, "seat": mover, "kind": "offer", "double": ans["double"],
                            "src": src, "key": ck, "cv": cv, "owner": owner, "board": list(board)})
             if ans["double"]:
@@ -266,7 +265,7 @@ def play_game(seed: int, pair: int, sage_seat: int, sage: SageOracle, xg: XgAnsw
                 if responder == sage_seat:
                     resp, rsrc = sage.cube(board, cv, owner), "sage"
                 else:
-                    resp, rsrc = xg_or_predict(ck, lambda: sage.cube(board, cv, owner), q)
+                    resp, rsrc = xg_or_predict(ck, partial(sage.cube, board, cv, owner), q)
                 events.append({"t": t, "seat": responder, "kind": "response",
                                "take": resp["take"], "src": rsrc, "key": ck, "cv": cv,
                                "owner": owner, "board": list(board)})
@@ -288,7 +287,7 @@ def play_game(seed: int, pair: int, sage_seat: int, sage: SageOracle, xg: XgAnsw
             else:
                 q = {"kind": "checker", "key": key, "board": list(board), "cv": cv,
                      "owner": owner, "dice": [d1, d2], "opening": t == 0}
-                ans, src = xg_or_predict(key, lambda: sage.checker(board, cv, owner, d1, d2), q)
+                ans, src = xg_or_predict(key, partial(sage.checker, board, cv, owner, d1, d2), q)
                 q["predicted"] = sage.checker(board, cv, owner, d1, d2)["board"]
             post = list(ans["board"])
             if tuple(post) not in set(legal):
@@ -360,7 +359,7 @@ def harvest(run: Run) -> dict:
             games = fx.iter_games(tx)
             if len(games) != len(rows):
                 raise SystemExit(f"{shard}: {len(games)} games but {len(rows)} sidecar rows")
-            for row, g in zip(rows, games):
+            for row, g in zip(rows, games, strict=True):
                 meta = {"round": rd.name, "shard": shard.name, "game_index": row["game_index"]}
                 if row.get("cube_key"):
                     st["cube_records"] += 1

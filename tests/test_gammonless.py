@@ -64,7 +64,7 @@ def test_mixed_batch_and_cache(level, weights):
         [dict(r, die1=6, die2=4) for r in rows], weights=weights, eval_level=level, n_threads=2
     )
     posts = batch_post_move_evaluate(rows, weights=weights, eval_level=level, n_threads=2)
-    for row, cube, cube_n, play, post in zip(rows, cubes, cubes_nply, plays, posts):
+    for row, cube, cube_n, play, post in zip(rows, cubes, cubes_nply, plays, posts, strict=True):
         c = a.cube_action(**row)
         m = a.checker_play(die1=6, die2=4, **row).moves[0]
         assert (cube.equity_nd, cube.equity_dt) == pytest.approx((c.equity_nd, c.equity_dt), abs=2e-6)

@@ -632,7 +632,7 @@ class GnuBgAnalyzer:
             )
 
         move_analyses = []
-        for cand_board, r in zip(candidates, eval_results):
+        for cand_board, r in zip(candidates, eval_results, strict=True):
             # Invert to mover's perspective
             probs = Probabilities.from_list(invert_probs((
                 r['p_win'], r['p_gw'], r['p_bw'], r['p_gl'], r['p_bl'],

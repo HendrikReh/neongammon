@@ -232,7 +232,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             for move in moves_to_show
         ]
         width = max((len(n) for n in notations), default=0)
-        for idx, (move, notation) in enumerate(zip(moves_to_show, notations), start=1):
+        for idx, (move, notation) in enumerate(zip(moves_to_show, notations, strict=True), start=1):
             p = move.probs
             assert p is not None  # Every bundled model reports probabilities.
             print(

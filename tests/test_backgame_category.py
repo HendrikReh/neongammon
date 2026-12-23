@@ -140,7 +140,7 @@ class TestStage11Selection(unittest.TestCase):
         try:
             cls.prod.validate()
         except FileNotFoundError:
-            raise unittest.SkipTest("production model weights not present")
+            raise unittest.SkipTest("production model weights not present") from None
         cls.ref_paths = cls.prod.paths[:17]
         cls.ref_hiddens = cls.prod.hiddens[:17]
 
@@ -199,14 +199,14 @@ class TestStage11Selection(unittest.TestCase):
         routed = self.s11.evaluate_board(exit_board, pre)["probs"]
         deep_nn = bgbot_cpp.NNStrategy(self.paths[17], 400, 244)
         direct = deep_nn.evaluate_board(exit_board, exit_board)["probs"]
-        for r, d in zip(routed, direct):
+        for r, d in zip(routed, direct, strict=True):
             self.assertAlmostEqual(r, d, places=5)
 
         # By its own classification the same candidate routes to a standard
         # pair NN, whose value differs from the random-init deep NN's.
         self_routed = self.s11.evaluate_board(exit_board, exit_board)["probs"]
         self.assertGreater(
-            max(abs(a - b) for a, b in zip(self_routed, direct)), 1e-4)
+            max(abs(a - b) for a, b in zip(self_routed, direct, strict=True)), 1e-4)
 
     def test_phased_layout_routes_out_of_region_containment(self):
         """The 21-NN phased layout keeps the trio's routing everywhere the
@@ -281,7 +281,7 @@ class TestStage11Selection(unittest.TestCase):
                 if n_cont <= 20:
                     want = bgbot_cpp.NNStrategy(extras[1], 400, 244).evaluate_board(b, b)["probs"]
                     got = phased.evaluate_board(b, b)["probs"]
-                    for g, w in zip(got, want):
+                    for g, w in zip(got, want, strict=True):
                         self.assertAlmostEqual(g, w, places=5)
         self.assertGreater(n_cont, 2500)
         self.assertGreater(n_anchored, 100)
@@ -401,7 +401,7 @@ class TestStage11Selection(unittest.TestCase):
                 if n_snake <= 20:
                     want = bgbot_cpp.NNStrategy(extras[2], 400, 244).evaluate_board(b, b)["probs"]
                     got = snaked.evaluate_board(b, b)["probs"]
-                    for g, w in zip(got, want):
+                    for g, w in zip(got, want, strict=True):
                         self.assertAlmostEqual(g, w, places=5)
         self.assertGreater(n_snake, 0.9 * n_total)
 

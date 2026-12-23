@@ -62,7 +62,7 @@ def profile(extension):
                 wheel_first.append(public_first)
                 wheel_warm.extend(public_warm)
     for name, rows, wheel in (("first", first, wheel_first), ("warm", warm, wheel_warm)):
-        cube, cubeless = zip(*rows)
+        cube, cubeless = zip(*rows, strict=True)
         print(f"{name} ({len(rows)} calls): cube {median(cube):.3f} ms, "
               f"cubeless {median(cubeless):.3f} ms, "
               f"cubeless share {median(b/(a+b) for a,b in rows):.1%}, "

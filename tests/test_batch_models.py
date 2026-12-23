@@ -85,7 +85,7 @@ def test_results_equal_the_old_construction(model, level):
     old = bgbot_cpp.batch_evaluate_positions(_cpp_pre_roll(PRE_ROLL), strategy, 2, **kw)
     new = batch_evaluate(PRE_ROLL, eval_level=level, weights=w, n_threads=2,
                          bearoff_db=False)
-    for o, r in zip(old, new):
+    for o, r in zip(old, new, strict=True):
         assert r.cubeful_equity == o["cubeful_equity"]
         assert r.equity_nd == o["equity_nd"] and r.equity_dt == o["equity_dt"]
         assert list(r.probs.to_list()) == pytest.approx(list(o["probs"]), abs=0)
@@ -108,7 +108,7 @@ def test_results_equal_the_old_construction(model, level):
             cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES))
     new_cp = batch_checker_play(POSITIONS, eval_level=level, weights=w, n_threads=2,
                                 bearoff_db=False)
-    for o, r in zip(old_cp, new_cp):
+    for o, r in zip(old_cp, new_cp, strict=True):
         assert [(tuple(m["board"]), m["equity"], m["eval_level"]) for m in o["moves"]] == \
             [(tuple(m.board), m.equity, m.eval_level) for m in r.moves]
 
@@ -140,7 +140,7 @@ class _Count:
     def __enter__(self):
         self._patches = [patch.object(bgbot_cpp, name, wraps=getattr(bgbot_cpp, name))
                          for name in FACTORIES]
-        self.mocks = {name: p.start() for name, p in zip(FACTORIES, self._patches)}
+        self.mocks = {name: p.start() for name, p in zip(FACTORIES, self._patches, strict=True)}
         return self
 
     def __exit__(self, *exc):
