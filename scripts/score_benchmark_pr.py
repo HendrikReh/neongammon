@@ -15,69 +15,22 @@ Usage:
   python scripts/score_benchmark_pr.py --all-models         # all Stage 11 models
 """
 
-import os
+import argparse
 import sys
 import time
-import argparse
 
-from repo_paths import PROJECT_ROOT
+import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
 from neongammon.weights import MODELS, WeightConfig, bearoff_db_path, is_direct_cubeful_model
 
-from benchmark_common import load_benchmark_pr_data
-
-DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
-BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
-
-GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-
-FILTER_MAX_MOVES = 5
-FILTER_THRESHOLD = 0.08
-
-
-def load_benchmark_data(decision_step=1):
-    """Load decisions and rollout equities — delegates to benchmark_common."""
-    return load_benchmark_pr_data(BENCHMARK_DIR, decision_step)
-
-
-def print_result(label, result):
-    """Print PR scoring result from C++ dict."""
-    total = result['total_decisions']
-    if total == 0:
-        print(f"  {label}: No decisions could be scored!")
-        return None
-
-    overall = result['overall_pr']
-    n_outside = result['n_outside']
-    n_skipped = result['n_skipped']
-    gp_pr = result['per_plan_pr']
-    gp_n = result['per_plan_n']
-    gp_n_err = result['per_plan_n_with_error']
-
-    total_with_error = sum(gp_n_err.values())
-    print(f"  {label}: PR = {overall:.2f} "
-          f"({total} decisions, "
-          f"{total_with_error}/{total} with error, "
-          f"{n_outside} outside filtered set)")
-    if n_skipped:
-        print(f"    ({n_skipped} decisions skipped)")
-
-    parts = []
-    for gp in GAME_PLANS:
-        if gp_n[gp] > 0:
-            parts.append(f"{gp}={gp_pr[gp]:.2f}({gp_n[gp]})")
-    print(f"    Per plan: {', '.join(parts)}")
-
-    return {
-        'overall': overall,
-        'per_plan': {gp: gp_pr[gp] if gp_n[gp] > 0 else None for gp in GAME_PLANS},
-        'per_plan_n': dict(gp_n),
-    }
+from benchmark_pr_common import (
+    FILTER_MAX_MOVES, FILTER_THRESHOLD, add_model_arg, create_base_strategy,
+    load_benchmark_pr_data, print_checker_result, print_summary, score_checker_decisions)
 
 
 def main():
     parser = argparse.ArgumentParser(description='Score strategies on Benchmark PR')
-    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
+    add_model_arg(parser)
     parser.add_argument('--plies', type=int, default=1,
                         help='Ply depth (default: 1)')
     parser.add_argument('--all-models', action='store_true',
@@ -96,11 +49,7 @@ def main():
 
     bgbot_cpp.init_escape_tables()
 
-    print("Loading benchmark data...")
-    decisions, meta = load_benchmark_data(args.decision_step)
-    print(f"  {len(decisions)} scoreable decisions")
-    print(f"  Data from {meta['n_games']} games, {meta['n_turns']} turns")
-    print()
+    decisions = load_benchmark_pr_data(args.decision_step)
 
     # Determine which models and plies to score
     if args.all_models:
@@ -141,8 +90,7 @@ def main():
 
         # create_strategy / create_multipy build every Stage 11 model
         # the same way BgBotAnalyzer does.
-        base = bgbot_cpp.create_strategy(
-            w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
+        base = create_base_strategy(w)
         if bearoff_db is not None:
             base = bgbot_cpp.BearoffStrategy(base, bearoff_db)
 
@@ -150,10 +98,8 @@ def main():
             label = f"{model_name} ({plies}-ply)"
             t0 = time.perf_counter()
 
-            if plies == 1:
-                raw = bgbot_cpp.score_benchmark_pr_strategy(
-                    decisions, base, n_threads=args.threads)
-            else:
+            strat = None
+            if plies != 1:
                 strat = bgbot_cpp.create_multipy(
                     w.strategy_type, w.weight_paths_list, w.hidden_sizes_list,
                     n_plies=plies,
@@ -161,52 +107,10 @@ def main():
                     filter_threshold=FILTER_THRESHOLD)
                 if bearoff_db is not None:
                     bgbot_cpp.multipy_set_bearoff_db(strat, bearoff_db)
-                raw = bgbot_cpp.score_benchmark_pr_strategy(
-                    decisions, strat, base,
-                    filter_max_moves=FILTER_MAX_MOVES,
-                    filter_threshold=FILTER_THRESHOLD,
-                    n_threads=args.threads)
+            results[label] = score_checker_decisions(decisions, base, strat, args.threads)
+            print_checker_result(label, results[label], time.perf_counter() - t0)
 
-            elapsed = time.perf_counter() - t0
-            print(f"  [{elapsed:.1f}s] ", end='')
-            result = print_result(label, raw)
-            if result is not None:
-                results[label] = result
-
-    if results:
-        print()
-        print("=" * 60)
-        print("Benchmark PR Results (lower is better)")
-        print("=" * 60)
-
-        # Header
-        gp_short = {'purerace': 'PureRace', 'racing': 'Racing',
-                     'attacking': 'Attacking', 'priming': 'Priming',
-                     'anchoring': 'Anchoring'}
-        header = f"  {'Strategy':<22} {'Overall':>7}"
-        for gp in GAME_PLANS:
-            header += f"  {gp_short[gp]:>9}"
-        print(header)
-        print("  " + "-" * 58)
-
-        for label, res in results.items():
-            row = f"  {label:<22} {res['overall']:>7.2f}"
-            for gp in GAME_PLANS:
-                pr = res['per_plan'].get(gp)
-                if pr is not None:
-                    row += f"  {pr:>9.2f}"
-                else:
-                    row += f"  {'---':>9}"
-            print(row)
-
-        # Print decision counts
-        print()
-        first_res = next(iter(results.values()))
-        counts = f"  {'(N decisions)':<22} {'':>7}"
-        for gp in GAME_PLANS:
-            n = first_res['per_plan_n'].get(gp, 0)
-            counts += f"  {n:>9}"
-        print(counts)
+    print_summary(results)
 
 
 if __name__ == '__main__':

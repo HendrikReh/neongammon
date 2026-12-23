@@ -16,40 +16,23 @@ Usage:
   python scripts/score_benchmark_pr_gnubg.py --plies 1 --plies 2  # Both
 """
 
-import os
-import time
 import argparse
+import os
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from repo_paths import PROJECT_ROOT
+import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
+from neongammon import flip_board
 from neongammon.settings import gnubg_path
 
-from benchmark_common import load_benchmark_pr_data
+from benchmark_common import GAME_PLANS
+from benchmark_pr_common import load_benchmark_pr_data, print_checker_result, print_summary
 
-DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
-BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
-# NEONGAMMON_GNUBG, the user settings file, or auto-detection (CLAUDE.md "GNUbg Path")
+# NEONGAMMON_GNUBG, the user settings file, or auto-detection (docs/api.md)
 GNUBG_CLI = gnubg_path()
-
-GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-
-
-def load_benchmark_data(decision_step=1):
-    """Load decisions with rollout equities pre-attached — delegates to benchmark_common."""
-    return load_benchmark_pr_data(BENCHMARK_DIR, decision_step, verbose=False)
-
-
-def _flip_board(checkers):
-    """Flip board to opponent's perspective."""
-    flipped = [0] * 26
-    flipped[0] = checkers[25]
-    flipped[25] = checkers[0]
-    for i in range(1, 25):
-        flipped[i] = -checkers[25 - i]
-    return flipped
 
 
 def _build_batch_eval_command(boards, n_plies):
@@ -69,7 +52,7 @@ def _build_batch_eval_command(boards, n_plies):
     cmd += 'set cube value 1\n'
 
     for board in boards:
-        opp_board = _flip_board(board)
+        opp_board = flip_board(board)
         cmd += 'set board simple '
         cmd += str(opp_board[25]) + ' '
         for n in opp_board[1:25]:
@@ -187,7 +170,7 @@ def score_decision_gnubg(dec, n_plies):
 
 
 def score_gnubg(decisions, n_plies, n_workers=8):
-    """Score GNUbg against benchmark PR decisions in parallel."""
+    """Score GNUbg in parallel; same result format as score_benchmark_pr_strategy."""
     gp_total_error = [0.0] * 5
     gp_n_decisions = [0] * 5
     gp_n_with_error = [0] * 5
@@ -234,41 +217,18 @@ def score_gnubg(decisions, n_plies, n_workers=8):
                 print(f"  {n_done}/{total} done ({elapsed:.0f}s, "
                       f"~{eta:.0f}s remaining)...", flush=True)
 
-    elapsed = time.perf_counter() - t0
-    total_dec = sum(gp_n_decisions)
-    total_err = sum(gp_total_error)
-    total_with_err = sum(gp_n_with_error)
-
-    if total_dec == 0:
-        print("  No decisions scored!")
-        return None
-
-    overall_pr = (total_err / total_dec) * 500
-
-    print(f"  GNUbg ({n_plies}-ply): PR = {overall_pr:.2f} "
-          f"({total_dec} decisions, {elapsed:.1f}s, "
-          f"{total_with_err}/{total_dec} with error, "
-          f"{n_outside} outside filtered set)")
-    if n_skipped:
-        print(f"    ({n_skipped} decisions skipped)")
     if n_errors:
-        print(f"    ({n_errors} decisions failed with errors)")
-
-    gp_pr = {}
-    parts = []
-    for i, gp in enumerate(GAME_PLANS):
-        if gp_n_decisions[i] > 0:
-            pr = (gp_total_error[i] / gp_n_decisions[i]) * 500
-            gp_pr[gp] = pr
-            parts.append(f"{gp}={pr:.2f}({gp_n_decisions[i]})")
-        else:
-            gp_pr[gp] = None
-    print(f"    Per plan: {', '.join(parts)}")
-
+        print(f"  ({n_errors} decisions failed with errors)")
+    total_dec = sum(gp_n_decisions)
     return {
-        'overall': overall_pr,
-        'per_plan': gp_pr,
-        'per_plan_n': {gp: gp_n_decisions[i] for i, gp in enumerate(GAME_PLANS)},
+        'overall_pr': sum(gp_total_error) / total_dec * 500 if total_dec else 0.0,
+        'total_decisions': total_dec,
+        'n_outside': n_outside,
+        'n_skipped': n_skipped,
+        'per_plan_pr': {gp: err / n * 500 if n else 0.0 for gp, err, n in
+                        zip(GAME_PLANS, gp_total_error, gp_n_decisions, strict=True)},
+        'per_plan_n': dict(zip(GAME_PLANS, gp_n_decisions, strict=True)),
+        'per_plan_n_with_error': dict(zip(GAME_PLANS, gp_n_with_error, strict=True)),
     }
 
 
@@ -288,58 +248,21 @@ def main():
         args.plies = [1]
 
     if args.workers <= 0:
-        import multiprocessing
-        args.workers = multiprocessing.cpu_count()
+        args.workers = os.cpu_count()
 
     bgbot_cpp.init_escape_tables()
 
-    print("Loading benchmark data...")
-    decisions, meta = load_benchmark_data(args.decision_step)
-    print(f"  {len(decisions)} scoreable decisions")
-    print(f"  Data from {meta['n_games']} games, {meta['n_turns']} turns")
-    print()
+    decisions = load_benchmark_pr_data(args.decision_step)
 
     results = {}
-
     for plies in args.plies:
         label = f"GNUbg ({plies}-ply)"
         print(f"Scoring {label} with {args.workers} workers...")
-        result = score_gnubg(decisions, plies, n_workers=args.workers)
-        if result is not None:
-            results[label] = result
-        print()
+        t0 = time.perf_counter()
+        results[label] = score_gnubg(decisions, plies, n_workers=args.workers)
+        print_checker_result(label, results[label], time.perf_counter() - t0)
 
-    if results:
-        print("=" * 60)
-        print("Benchmark PR Results (lower is better)")
-        print("=" * 60)
-
-        gp_short = {'purerace': 'PureRace', 'racing': 'Racing',
-                     'attacking': 'Attacking', 'priming': 'Priming',
-                     'anchoring': 'Anchoring'}
-        header = f"  {'Strategy':<22} {'Overall':>7}"
-        for gp in GAME_PLANS:
-            header += f"  {gp_short[gp]:>9}"
-        print(header)
-        print("  " + "-" * 58)
-
-        for label, res in results.items():
-            row = f"  {label:<22} {res['overall']:>7.2f}"
-            for gp in GAME_PLANS:
-                pr = res['per_plan'].get(gp)
-                if pr is not None:
-                    row += f"  {pr:>9.2f}"
-                else:
-                    row += f"  {'—':>9}"
-            print(row)
-
-        print()
-        first_res = next(iter(results.values()))
-        counts = f"  {'(N decisions)':<22} {'':>7}"
-        for gp in GAME_PLANS:
-            n = first_res['per_plan_n'].get(gp, 0)
-            counts += f"  {n:>9}"
-        print(counts)
+    print_summary(results)
 
 
 if __name__ == '__main__':
