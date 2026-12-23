@@ -56,12 +56,3 @@ def _flip(board):
 
 def snake(board) -> bool:
     return _p1_holds_snake(board) or _p1_holds_snake(_flip(board))
-
-
-def holder_is_p1(board) -> bool | None:
-    """Which side holds the prime (None if not a snake)."""
-    if _p1_holds_snake(board):
-        return True
-    if _p1_holds_snake(_flip(board)):
-        return False
-    return None

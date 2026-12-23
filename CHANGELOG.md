@@ -73,6 +73,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **Duplicate C++ equity helper:** `NeuralNetwork::compute_equity` is gone; call `bgbot::compute_equity`, which it
   forwarded to. The Python `NeuralNetwork.compute_equity` stays. `compute_contact_aux_56` and its delta version had no
   callers and were removed.
+- **Unused Python helpers:** `Probabilities.clamp_list` (creating a `Probabilities` clamps the values the same way),
+  `IntuitiveCubefulAnalytics.from_probs78_array`, and `WeightConfig.print_summary`, `weight_args` and `hidden_sizes`
+  are gone. Use `weight_paths_list` and `hidden_sizes_list` instead of the last two.
 
 ### Upgrade notes
 

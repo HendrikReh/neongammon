@@ -52,12 +52,3 @@ def _flip(board):
 
 def containment(board) -> bool:
     return _p2_escaper(board) or _p2_escaper(_flip(board))
-
-
-def escaper_is_p2(board) -> bool | None:
-    """Which side is the escaper (None if not a containment game)."""
-    if _p2_escaper(board):
-        return True
-    if _p2_escaper(_flip(board)):
-        return False
-    return None

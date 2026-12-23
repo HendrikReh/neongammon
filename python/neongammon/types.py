@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from ._primitives import cubeless_equity
@@ -66,25 +66,6 @@ class Probabilities:
     @classmethod
     def from_list(cls, probs: list[float]) -> Probabilities:
         return cls(*probs[:5])
-
-    @staticmethod
-    def clamp_list(probs: list[float]) -> list[float]:
-        """Return a new 5-element list with the nested-probability invariants enforced.
-
-        Same logic as :meth:`__post_init__`, but operates on a raw list for
-        callers that haven't wrapped their probs in a :class:`Probabilities`.
-        """
-        win, gw, bw, gl, bl = probs[:5]
-        if gw > win:
-            gw = win
-        if bw > gw:
-            bw = gw
-        loss = 1.0 - win
-        if gl > loss:
-            gl = loss
-        if bl > gl:
-            bl = gl
-        return [win, gw, bw, gl, bl]
 
     @property
     def equity(self) -> float:

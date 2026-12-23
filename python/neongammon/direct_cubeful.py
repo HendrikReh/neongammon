@@ -258,12 +258,6 @@ class IntuitiveCubefulAnalytics:
     def from_cpp(cls, o: Any) -> "IntuitiveCubefulAnalytics":
         return _LazyIntuitiveCubefulAnalytics(cls._eager_from_cpp, o)
 
-    @classmethod
-    def from_probs78_array(
-        cls, p78_arr: Any, row_idx: int, start_cube: int, start_owner: int
-    ) -> "IntuitiveCubefulAnalytics":
-        return _lazy_probs78(p78_arr, row_idx, start_cube, start_owner)
-
     def flip_perspective(self) -> "IntuitiveCubefulAnalytics":
         """Exact 78-way perspective inversion (player <-> opponent, matching C++ flip_outcomes)."""
         inp = self.probs78

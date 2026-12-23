@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import functools
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ._native import extension_constant as _extension_constant, load_native
 from ._primitives import (

@@ -235,16 +235,6 @@ class WeightConfig:
     _plan_names: tuple[str, ...] | None = None
 
     @property
-    def weight_args(self) -> tuple[list[str], list[int]]:
-        """(weight_paths, hidden_sizes) for passing to C++ routed bindings."""
-        return (self.paths, self.hiddens)
-
-    @property
-    def hidden_sizes(self) -> tuple[int, ...]:
-        """Hidden sizes as a tuple."""
-        return tuple(self.hiddens)
-
-    @property
     def weight_paths_list(self) -> list[str]:
         """Weight paths as a list."""
         return self.paths
@@ -359,11 +349,3 @@ class WeightConfig:
             if verify_hashes and path not in seen:
                 seen.add(path)
                 verify_file_sha256(path)
-
-    def print_summary(self, label: str | None = None) -> None:
-        """Print a short summary of the model configuration."""
-        if label:
-            print(f"=== {label} ===")
-        for name, path, h in zip(self.plan_names, self.paths, self.hiddens):
-            print(f"  {name:14s}: {path} ({h}h)")
-        print()

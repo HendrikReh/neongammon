@@ -18,7 +18,7 @@ SNAKE = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2, 3, 3, 2, 2, 1, -
 def test_registered_routes_match_legacy_factory(name):
     weights = WeightConfig.from_model(name)
     configured = BatchModels(weights, bearoff_db=False).base()
-    legacy = bgbot_cpp.create_strategy(weights.strategy_type, *weights.weight_args)
+    legacy = bgbot_cpp.create_strategy(weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
 
     assert configured.root_pinned() == legacy.root_pinned()
     for board in (STARTING_BOARD, SNAKE):

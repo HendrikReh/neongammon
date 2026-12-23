@@ -141,19 +141,12 @@ def _get_re_eval_analyzer(n_threads: int = 0):
     return _re_eval_analyzer
 
 
-_get_two_t_analyzer = _get_re_eval_analyzer
-
-
 def _re_eval_cache_key(
     file: str, turn_number: int, kind: str, game_number: int | None = None,
 ) -> str:
     if game_number is None:
         return f"{file}#{turn_number}#{kind}"
     return f"{file}#{game_number}#{turn_number}#{kind}"
-
-
-def _two_t_cache_key(file: str, turn_number: int, kind: str) -> str:
-    return _re_eval_cache_key(file, turn_number, kind, game_number=None)
 
 
 def _load_re_eval_cache(path: Path, *, match_mode: bool = False) -> dict[str, dict]:
