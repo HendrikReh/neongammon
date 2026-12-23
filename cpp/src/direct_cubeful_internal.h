@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +69,55 @@ inline std::pair<double, int>* filter_scores(size_t n) {
     if (scores.size() < n) scores.resize(n);
     return scores.data();
 }
+
+// Buffers for scoring a batch of plays. Every thread has one set, which all
+// functions that score a batch take turns using through PlayBatchLease.
+struct PlayBatch {
+    std::vector<Board> plays;
+    std::vector<int> live;  // The entries that need the network.
+    std::vector<float> h0;  // One row of MAX_S floats per live entry.
+    std::vector<dcfn_v6::BoardSummaryV6> sums;
+
+    // Make room for n rows. Existing rows are kept, but may move.
+    void reserve_h0(size_t n) {
+        if (h0.size() < n * dcfn_v6::MAX_S) h0.resize(grown(n) * dcfn_v6::MAX_S);
+    }
+    void reserve_rows(size_t n) {
+        reserve_h0(n);
+        if (sums.size() < n) sums.resize(grown(n));
+    }
+    float* h0_row(size_t i) { return h0.data() + i * dcfn_v6::MAX_S; }
+
+private:
+    static size_t grown(size_t n) { return std::max<size_t>(64, n + n / 2); }
+};
+
+// Borrows this thread's PlayBatch. A function that holds a lease must not call
+// another that takes one, nor hand work to the thread pool: the calling thread
+// runs pool tasks too. Debug builds assert this.
+class PlayBatchLease {
+public:
+    PlayBatchLease() {
+        assert(!slot_.leased);
+        slot_.leased = true;
+    }
+    ~PlayBatchLease() { slot_.leased = false; }
+    PlayBatchLease(const PlayBatchLease&) = delete;
+    PlayBatchLease& operator=(const PlayBatchLease&) = delete;
+
+    PlayBatch* operator->() const { return &slot_.batch; }
+
+private:
+    struct Slot {
+        PlayBatch batch;
+        bool leased = false;
+    };
+    static Slot& thread_slot() {
+        static thread_local Slot slot;
+        return slot;
+    }
+    Slot& slot_ = thread_slot();
+};
 
 // Copy the `keep` best plays by PubEval score to `out`, best first.
 inline void pubeval_shortlist(const Board* cands, int n, int keep, bool race, Board* out) {

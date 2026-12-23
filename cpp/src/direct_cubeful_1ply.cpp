@@ -22,10 +22,13 @@ dcfn_v6::CompiledCtxV6& DirectCubefulEngine::get_compiled_ctx_v6(const CubeInfo&
     // A consecutive batch of up to four contexts must stay resident
     // until all its readouts complete (2P roots and fused VR).
     static constexpr size_t WAYS = 8;
-    static thread_local std::vector<V6CtxSlot> tls_cache;
-    static thread_local uint64_t keys[WAYS]{};
-    static thread_local uint64_t tls_stamp = 0;
-    if (tls_cache.size() != WAYS) tls_cache.resize(WAYS);
+    struct V6CtxCache {
+        std::vector<V6CtxSlot> slots = std::vector<V6CtxSlot>(WAYS);
+        uint64_t keys[WAYS]{};
+        uint64_t stamp = 0;
+    };
+    static thread_local V6CtxCache cache;
+    auto& [slots, keys, stamp] = cache;
 
     const uint64_t key = (dcfn_detail::context_key(engine_id_, ci) << 1) ^ (ica ? 1ULL : 0ULL);
 
@@ -33,7 +36,7 @@ dcfn_v6::CompiledCtxV6& DirectCubefulEngine::get_compiled_ctx_v6(const CubeInfo&
     size_t lru_w = 0;
     uint64_t min_st = std::numeric_limits<uint64_t>::max();
     for (size_t w = 0; w < WAYS; ++w) {
-        auto& sl = tls_cache[w];
+        auto& sl = slots[w];
         if (sl.stamp && keys[w] == key && sl.cctx.cached_ica == ica && dcfn_detail::same_cube_slot_ci(sl.cctx.cached_ci, ci)) {
             hit = &sl;
             break;
@@ -44,7 +47,7 @@ dcfn_v6::CompiledCtxV6& DirectCubefulEngine::get_compiled_ctx_v6(const CubeInfo&
         }
     }
     if (!hit) {
-        hit = &tls_cache[lru_w];
+        hit = &slots[lru_w];
         keys[lru_w] = key;
         hit->cctx.cache_key = key;
         hit->cctx.cached_ci = ci;
@@ -54,7 +57,7 @@ dcfn_v6::CompiledCtxV6& DirectCubefulEngine::get_compiled_ctx_v6(const CubeInfo&
         hit->cctx.spec_out_mask = 0;
         dcfn_v6::encode_ctx23(ci, ica, dcfn_detail::universal_payoff_psi20, hit->cctx.ctx23);
     }
-    hit->stamp = ++tls_stamp;
+    hit->stamp = ++stamp;
     return hit->cctx;
 }
 
@@ -140,29 +143,34 @@ void DirectCubefulEngine::run_v6_grouped_trunks(
         else if (sid != first_sid) all_same = false;
     }
 
-    static thread_local std::vector<float> tls_grp_h0;
-    static thread_local std::vector<float> tls_grp_head;
-    static thread_local std::vector<int> tls_grp_orig;
-    static thread_local std::vector<int> tls_grp_dst;
+    // Rows gathered by specialist. The callers' rows are in their PlayBatch.
+    struct Groups {
+        std::vector<float> h0;
+        std::vector<float> head;
+        std::vector<int> orig;
+        std::vector<int> dst;
+    };
+    static thread_local Groups groups;
+    auto& [grp_h0, grp_head, grp_orig, grp_dst] = groups;
 
     if (all_same) {
         const int S_sp = v6_.specs[static_cast<size_t>(first_sid)].S;
-        if (tls_grp_h0.size() < static_cast<size_t>(cnt) * static_cast<size_t>(S_sp)) {
-            tls_grp_h0.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_S);
+        if (grp_h0.size() < static_cast<size_t>(cnt) * static_cast<size_t>(S_sp)) {
+            grp_h0.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_S);
         }
-        if (tls_grp_head.size() < static_cast<size_t>(cnt) * static_cast<size_t>(v6_.head_out)) {
-            tls_grp_head.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_HEAD_OUT);
+        if (grp_head.size() < static_cast<size_t>(cnt) * static_cast<size_t>(v6_.head_out)) {
+            grp_head.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_HEAD_OUT);
         }
         for (int k = 0; k < cnt; ++k) {
-            std::memcpy(tls_grp_h0.data() + static_cast<size_t>(k) * static_cast<size_t>(S_sp),
+            std::memcpy(grp_h0.data() + static_cast<size_t>(k) * static_cast<size_t>(S_sp),
                         h0_stride_maxS + static_cast<size_t>(k) * dcfn_v6::MAX_S,
                         static_cast<size_t>(S_sp) * sizeof(float));
         }
-        v6_.forward_specialist_h0_to_head(first_sid, tls_grp_h0.data(), cnt, tls_grp_head.data(), v6_.head_out, need_cl6);
+        v6_.forward_specialist_h0_to_head(first_sid, grp_h0.data(), cnt, grp_head.data(), v6_.head_out, need_cl6);
         for (int k = 0; k < cnt; ++k) {
             const int dst_i = uids ? uids[k] : k;
             std::memcpy(summaries[dst_i].head_buf,
-                        tls_grp_head.data() + static_cast<size_t>(k) * static_cast<size_t>(v6_.head_out),
+                        grp_head.data() + static_cast<size_t>(k) * static_cast<size_t>(v6_.head_out),
                         static_cast<size_t>(v6_.head_out) * sizeof(float));
         }
         return;
@@ -173,23 +181,24 @@ void DirectCubefulEngine::run_v6_grouped_trunks(
     int sp_cur[dcfn_v6::MAX_SPECS]{};
     std::memcpy(sp_cur, sp_off, static_cast<size_t>(nsp) * sizeof(int));
 
-    if (static_cast<int>(tls_grp_orig.size()) < cnt) {
-        tls_grp_orig.resize(static_cast<size_t>(std::max(64, cnt)));
-        tls_grp_dst.resize(static_cast<size_t>(std::max(64, cnt)));
+    // Test the one that grows last, in case an earlier call ran out of memory.
+    if (static_cast<int>(grp_dst.size()) < cnt) {
+        grp_orig.resize(static_cast<size_t>(std::max(64, cnt)));
+        grp_dst.resize(static_cast<size_t>(std::max(64, cnt)));
     }
-    if (tls_grp_h0.size() < static_cast<size_t>(cnt) * dcfn_v6::MAX_S) {
-        tls_grp_h0.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_S);
+    if (grp_h0.size() < static_cast<size_t>(cnt) * dcfn_v6::MAX_S) {
+        grp_h0.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_S);
     }
-    if (tls_grp_head.size() < static_cast<size_t>(cnt) * static_cast<size_t>(v6_.head_out)) {
-        tls_grp_head.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_HEAD_OUT);
+    if (grp_head.size() < static_cast<size_t>(cnt) * static_cast<size_t>(v6_.head_out)) {
+        grp_head.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_HEAD_OUT);
     }
 
     for (int k = 0; k < cnt; ++k) {
         const int dst_i = uids ? uids[k] : k;
         const int sid = summaries[dst_i].spec_id;
         const int pos = sp_cur[sid]++;
-        tls_grp_orig[static_cast<size_t>(pos)] = k;
-        tls_grp_dst[static_cast<size_t>(pos)] = dst_i;
+        grp_orig[static_cast<size_t>(pos)] = k;
+        grp_dst[static_cast<size_t>(pos)] = dst_i;
     }
 
     for (int sid = 0; sid < nsp; ++sid) {
@@ -197,8 +206,8 @@ void DirectCubefulEngine::run_v6_grouped_trunks(
         if (gn <= 0) continue;
         const int g0 = sp_off[sid];
         if (gn == 1) {
-            const int orig_k = tls_grp_orig[static_cast<size_t>(g0)];
-            const int dst_i = tls_grp_dst[static_cast<size_t>(g0)];
+            const int orig_k = grp_orig[static_cast<size_t>(g0)];
+            const int dst_i = grp_dst[static_cast<size_t>(g0)];
             v6_.forward_specialist_h0_to_head(
                 sid, h0_stride_maxS + static_cast<size_t>(orig_k) * dcfn_v6::MAX_S,
                 1, summaries[dst_i].head_buf, v6_.head_out, need_cl6);
@@ -206,16 +215,16 @@ void DirectCubefulEngine::run_v6_grouped_trunks(
         }
         const int S_sp = v6_.specs[static_cast<size_t>(sid)].S;
         for (int r = 0; r < gn; ++r) {
-            const int orig_k = tls_grp_orig[static_cast<size_t>(g0 + r)];
-            std::memcpy(tls_grp_h0.data() + static_cast<size_t>(r) * static_cast<size_t>(S_sp),
+            const int orig_k = grp_orig[static_cast<size_t>(g0 + r)];
+            std::memcpy(grp_h0.data() + static_cast<size_t>(r) * static_cast<size_t>(S_sp),
                         h0_stride_maxS + static_cast<size_t>(orig_k) * dcfn_v6::MAX_S,
                         static_cast<size_t>(S_sp) * sizeof(float));
         }
-        v6_.forward_specialist_h0_to_head(sid, tls_grp_h0.data(), gn, tls_grp_head.data(), v6_.head_out, need_cl6);
+        v6_.forward_specialist_h0_to_head(sid, grp_h0.data(), gn, grp_head.data(), v6_.head_out, need_cl6);
         for (int r = 0; r < gn; ++r) {
-            const int dst_i = tls_grp_dst[static_cast<size_t>(g0 + r)];
+            const int dst_i = grp_dst[static_cast<size_t>(g0 + r)];
             std::memcpy(summaries[dst_i].head_buf,
-                        tls_grp_head.data() + static_cast<size_t>(r) * static_cast<size_t>(v6_.head_out),
+                        grp_head.data() + static_cast<size_t>(r) * static_cast<size_t>(v6_.head_out),
                         static_cast<size_t>(v6_.head_out) * sizeof(float));
         }
     }
@@ -304,53 +313,48 @@ std::vector<DirectMoveEval> DirectCubefulEngine::eval_checker_1ply_v6(
 
 void DirectCubefulEngine::eval_checker_1ply_chunk_v6(
     const CheckerRequest* reqs, size_t n_turns, bool with_outcomes, std::vector<DirectMoveEval>* outs) const {
-    // The plays of one turn that need the network: [begin, end) in tls_nn_idx.
+    // The plays of one turn that need the network: [begin, end) in batch->live.
     struct PendingTurn { size_t turn; size_t begin; size_t end; };
-    static thread_local std::vector<Board> tls_cands;
-    static thread_local std::vector<int> tls_nn_idx;
-    static thread_local std::vector<float> tls_h0;
-    static thread_local std::vector<dcfn_v6::BoardSummaryV6> tls_sum;
-    static thread_local std::vector<PendingTurn> tls_pend;
+    static thread_local std::vector<PendingTurn> pending;
+    const dcfn_detail::PlayBatchLease batch;
+    auto& cands = batch->plays;
+    auto& nn_idx = batch->live;
     const bool want_cl = with_outcomes && v6_.has_cubeless6;
 
-    tls_pend.clear();
-    tls_nn_idx.clear();
+    pending.clear();
+    nn_idx.clear();
     for (size_t t = 0; t < n_turns; ++t) {
         const CubeInfo opp_ci = flip_cube_perspective(reqs[t].ci);
         auto& out = outs[t];
-        tls_cands.clear();
-        possible_boards_unsorted(reqs[t].b, reqs[t].d1, reqs[t].d2, tls_cands);
+        cands.clear();
+        possible_boards_unsorted(reqs[t].b, reqs[t].d1, reqs[t].d2, cands);
         out.clear();
-        out.resize(tls_cands.size());
+        out.resize(cands.size());
 
-        const size_t begin = tls_nn_idx.size();
+        const size_t begin = nn_idx.size();
         for (size_t i = 0; i < out.size(); ++i) {
-            out[i].board = tls_cands[i];
-            const auto exact = dcfn_detail::exact_award(flip(tls_cands[i]));
-            if (exact.award == 0) tls_nn_idx.push_back(static_cast<int>(i));
+            out[i].board = cands[i];
+            const auto exact = dcfn_detail::exact_award(flip(cands[i]));
+            if (exact.award == 0) nn_idx.push_back(static_cast<int>(i));
             else score_exact_move_v6(exact, reqs[t].ci, opp_ci, with_outcomes, want_cl, out[i]);
         }
-        const size_t end = tls_nn_idx.size();
+        const size_t end = nn_idx.size();
         if (end == begin) continue;
 
-        if (tls_sum.size() < end) {
-            const size_t cap = std::max<size_t>(256u, end + 128u);
-            tls_sum.resize(cap);
-            tls_h0.resize(cap * dcfn_v6::MAX_S);
-        }
-        encode_candidates_v6(reqs[t].b, tls_cands, &tls_nn_idx[begin], static_cast<int>(end - begin),
-                             &tls_sum[begin], &tls_h0[begin * dcfn_v6::MAX_S]);
-        tls_pend.push_back({t, begin, end});
+        batch->reserve_rows(end);
+        encode_candidates_v6(reqs[t].b, cands, &nn_idx[begin], static_cast<int>(end - begin),
+                             &batch->sums[begin], batch->h0_row(begin));
+        pending.push_back({t, begin, end});
     }
 
-    run_v6_grouped_trunks(tls_h0.data(), static_cast<int>(tls_nn_idx.size()), nullptr, tls_sum.data());
-    for (const auto& pd : tls_pend) {
+    run_v6_grouped_trunks(batch->h0.data(), static_cast<int>(nn_idx.size()), nullptr, batch->sums.data());
+    for (const auto& pd : pending) {
         const CubeInfo& mover_ci = reqs[pd.turn].ci;
         const CubeInfo opp_ci = flip_cube_perspective(mover_ci);
         auto& ctx = get_compiled_ctx_v6(opp_ci, can_double(opp_ci));
         for (size_t s = pd.begin; s < pd.end; ++s) {
-            score_move_v6(tls_sum[s], ctx, mover_ci, opp_ci, with_outcomes, want_cl,
-                          outs[pd.turn][static_cast<size_t>(tls_nn_idx[s])]);
+            score_move_v6(batch->sums[s], ctx, mover_ci, opp_ci, with_outcomes, want_cl,
+                          outs[pd.turn][static_cast<size_t>(nn_idx[s])]);
         }
     }
 
@@ -361,16 +365,10 @@ void DirectCubefulEngine::eval_checker_1ply_chunk_v6(
 
 void DirectCubefulEngine::eval_cube_1ply_chunk_v6(
     const CubeRequest* reqs, size_t n_pos, bool with_outcomes, DirectCubeDecision* outs) const {
-    static thread_local std::vector<size_t> tls_live_pos;
-    static thread_local std::vector<float> tls_h0;
-    static thread_local std::vector<dcfn_v6::BoardSummaryV6> tls_sum;
-
-    tls_live_pos.clear();
-    if (tls_sum.size() < n_pos) {
-        const size_t cap = std::max<size_t>(32u, n_pos + 8u);
-        tls_sum.resize(cap);
-        tls_h0.resize(cap * dcfn_v6::MAX_S);
-    }
+    const dcfn_detail::PlayBatchLease batch;
+    auto& live_pos = batch->live;
+    live_pos.clear();
+    batch->reserve_rows(n_pos);
 
     for (size_t i = 0; i < n_pos; ++i) {
         const Board& rb = reqs[i].b;
@@ -379,21 +377,21 @@ void DirectCubefulEngine::eval_cube_1ply_chunk_v6(
             outs[i] = evaluate_cube_1ply(rb, rci, with_outcomes);
             continue;
         }
-        const size_t slot = tls_live_pos.size();
-        v6_.encode_board_stem(rb, flip(rb), tls_sum[slot], tls_h0.data() + slot * dcfn_v6::MAX_S,
+        const size_t slot = live_pos.size();
+        v6_.encode_board_stem(rb, flip(rb), batch->sums[slot], batch->h0_row(slot),
                               /*use_deep_cube=*/true);
-        tls_live_pos.push_back(i);
+        live_pos.push_back(static_cast<int>(i));
     }
 
-    const int tot_live = static_cast<int>(tls_live_pos.size());
+    const int tot_live = static_cast<int>(live_pos.size());
     if (tot_live <= 0) return;
 
-    run_v6_grouped_trunks(tls_h0.data(), tot_live, nullptr, tls_sum.data());
+    run_v6_grouped_trunks(batch->h0.data(), tot_live, nullptr, batch->sums.data());
 
     for (int s = 0; s < tot_live; ++s) {
-        const size_t pos_idx = tls_live_pos[static_cast<size_t>(s)];
+        const auto pos_idx = static_cast<size_t>(live_pos[static_cast<size_t>(s)]);
         const CubeInfo& rci = reqs[pos_idx].ci;
-        const auto& sum = tls_sum[static_cast<size_t>(s)];
+        const auto& sum = batch->sums[static_cast<size_t>(s)];
 
         outs[pos_idx] = eval_cube_from_summary_v6(sum, rci, with_outcomes);
     }
@@ -450,19 +448,25 @@ void DirectCubefulEngine::eval_checker_1ply_v6_lazy(
     const Board& mover_board, int die1, int die2, const CubeInfo& mover_ci,
     std::vector<DirectMoveEval>& out_mvs, std::vector<V6LazyMoveItem>& out_lazy_sorted,
     V6LazyMoveHeader& out_hdr) const {
-    static thread_local std::vector<Board> tls_cands;
-    static thread_local std::vector<int> tls_nn_idx;
-    static thread_local std::vector<float> tls_h0;
-    static thread_local std::vector<dcfn_v6::BoardSummaryV6> tls_sum;
-    static thread_local std::vector<V6LazyMoveItem> tls_items;
-    static thread_local std::vector<DirectMoveEval> tls_mvs;
-    static thread_local std::vector<int> tls_ord;
+    // The plays before sorting.
+    struct Unsorted {
+        std::vector<V6LazyMoveItem> items;
+        std::vector<DirectMoveEval> mvs;
+        std::vector<int> ord;
+    };
+    static thread_local Unsorted unsorted;
+    auto& items = unsorted.items;
+    auto& mvs = unsorted.mvs;
+    auto& ord = unsorted.ord;
+    const dcfn_detail::PlayBatchLease batch;
+    auto& cands = batch->plays;
+    auto& nn_idx = batch->live;
 
     out_mvs.clear();
     out_lazy_sorted.clear();
-    tls_cands.clear();
-    possible_boards_unsorted(mover_board, die1, die2, tls_cands);
-    const int n = static_cast<int>(tls_cands.size());
+    cands.clear();
+    possible_boards_unsorted(mover_board, die1, die2, cands);
+    const int n = static_cast<int>(cands.size());
     const CubeInfo opp_ci = flip_cube_perspective(mover_ci);
     const bool opp_ica = can_double(opp_ci);
     const bool want_cl = v6_.has_cubeless6;
@@ -474,50 +478,46 @@ void DirectCubefulEngine::eval_checker_1ply_v6_lazy(
     out_hdr.opp_ci = opp_ci;
     if (n == 0) return;
 
-    if (static_cast<int>(tls_items.size()) < n) tls_items.resize(static_cast<size_t>(std::max(64, n)));
-    tls_mvs.resize(static_cast<size_t>(n));
-    tls_ord.resize(static_cast<size_t>(n));
-    tls_nn_idx.clear();
+    if (static_cast<int>(items.size()) < n) items.resize(static_cast<size_t>(std::max(64, n)));
+    mvs.resize(static_cast<size_t>(n));
+    ord.resize(static_cast<size_t>(n));
+    nn_idx.clear();
     for (int i = 0; i < n; ++i) {
-        tls_ord[static_cast<size_t>(i)] = i;
-        auto& mv = tls_mvs[static_cast<size_t>(i)];
-        mv.board = tls_cands[static_cast<size_t>(i)];
+        ord[static_cast<size_t>(i)] = i;
+        auto& mv = mvs[static_cast<size_t>(i)];
+        mv.board = cands[static_cast<size_t>(i)];
         mv.has_cubeless = false;
         const auto exact = dcfn_detail::exact_award(flip(mv.board));
-        auto& it = tls_items[static_cast<size_t>(i)];
+        auto& it = items[static_cast<size_t>(i)];
         it.exact_award = exact.award;
         it.is_game_over = exact.over ? 1u : 0u;
-        if (exact.award == 0) tls_nn_idx.push_back(i);
+        if (exact.award == 0) nn_idx.push_back(i);
         else score_exact_move_v6(exact, mover_ci, opp_ci, /*with_outcomes=*/false, want_cl, mv);
     }
 
-    const int nb = static_cast<int>(tls_nn_idx.size());
+    const int nb = static_cast<int>(nn_idx.size());
     if (nb > 0) {
-        if (static_cast<int>(tls_sum.size()) < nb) {
-            const size_t cap = static_cast<size_t>(std::max(64, nb));
-            tls_sum.resize(cap);
-            tls_h0.resize(cap * dcfn_v6::MAX_S);
-        }
-        encode_candidates_v6(mover_board, tls_cands, tls_nn_idx.data(), nb, tls_sum.data(), tls_h0.data());
-        run_v6_grouped_trunks(tls_h0.data(), nb, nullptr, tls_sum.data());
+        batch->reserve_rows(static_cast<size_t>(nb));
+        encode_candidates_v6(mover_board, cands, nn_idx.data(), nb, batch->sums.data(), batch->h0.data());
+        run_v6_grouped_trunks(batch->h0.data(), nb, nullptr, batch->sums.data());
         auto& ctx = get_compiled_ctx_v6(opp_ci, opp_ica);
         for (int j = 0; j < nb; ++j) {
-            const size_t i = static_cast<size_t>(tls_nn_idx[static_cast<size_t>(j)]);
-            const auto& sum = tls_sum[static_cast<size_t>(j)];
-            score_move_v6(sum, ctx, mover_ci, opp_ci, /*with_outcomes=*/false, want_cl, tls_mvs[i]);
-            tls_items[i].sum = sum;
+            const size_t i = static_cast<size_t>(nn_idx[static_cast<size_t>(j)]);
+            const auto& sum = batch->sums[static_cast<size_t>(j)];
+            score_move_v6(sum, ctx, mover_ci, opp_ci, /*with_outcomes=*/false, want_cl, mvs[i]);
+            items[i].sum = sum;
         }
     }
 
-    std::sort(tls_ord.begin(), tls_ord.end(), [&](int a, int b) {
-        return dcfn_detail::BetterMove{}(tls_mvs[static_cast<size_t>(a)], tls_mvs[static_cast<size_t>(b)]);
+    std::sort(ord.begin(), ord.end(), [&](int a, int b) {
+        return dcfn_detail::BetterMove{}(mvs[static_cast<size_t>(a)], mvs[static_cast<size_t>(b)]);
     });
     out_mvs.reserve(static_cast<size_t>(n));
     out_lazy_sorted.reserve(static_cast<size_t>(n));
-    for (const int src : tls_ord) {
-        auto& mv = out_mvs.emplace_back(tls_mvs[static_cast<size_t>(src)]);
+    for (const int src : ord) {
+        auto& mv = out_mvs.emplace_back(mvs[static_cast<size_t>(src)]);
         mv.equity_diff = mv.equity - out_mvs[0].equity;
-        auto& it = out_lazy_sorted.emplace_back(tls_items[static_cast<size_t>(src)]);
+        auto& it = out_lazy_sorted.emplace_back(items[static_cast<size_t>(src)]);
         if (want_cl) std::copy_n(mv.probs.data(), 5, it.probs5);
     }
 }

@@ -89,13 +89,21 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
     init_move_base_v6(roller_b, base);
 
     struct RollUidRef { int8_t roll_idx; int16_t uid; };
-    static thread_local std::vector<Board> tls_uniq_pb;
-    static thread_local std::vector<std::array<float, 5>> tls_probs;
-    static thread_local std::vector<RollUidRef> tls_refs;
-    static thread_local std::vector<Board> tls_cands;
-    static thread_local std::vector<float> tls_eq;
-    tls_uniq_pb.clear();
-    tls_refs.clear();
+    struct FanPlays {
+        std::vector<Board> uniq_pb;
+        std::vector<std::array<float, 5>> probs;
+        std::vector<RollUidRef> refs;
+        std::vector<float> eq;
+    };
+    static thread_local FanPlays fan_plays;
+    auto& uniq_pb = fan_plays.uniq_pb;
+    auto& uniq_probs = fan_plays.probs;
+    auto& refs = fan_plays.refs;
+    auto& uniq_eq = fan_plays.eq;
+    const dcfn_detail::PlayBatchLease batch;
+    auto& cands = batch->plays;
+    uniq_pb.clear();
+    refs.clear();
 
     dcfn_detail::BoardIndex<int16_t, 1024> index;
 
@@ -134,9 +142,9 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
 
     for (int r = 0; r < 21; ++r) {
         const auto& rl = dcfn_detail::ROLLS_21[r];
-        tls_cands.clear();
-        possible_boards_unsorted(roller_b, rl.d1, rl.d2, tls_cands);
-        const int n_raw = static_cast<int>(tls_cands.size());
+        cands.clear();
+        possible_boards_unsorted(roller_b, rl.d1, rl.d2, cands);
+        const int n_raw = static_cast<int>(cands.size());
         if constexpr (Recording) {
             if (r == fan->actual) fan->legal = std::max(1, n_raw);
         }
@@ -147,7 +155,7 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         }
         has_mv[r] = 1;
         Board pf_buf[MOVE_PF_KEEP_RO];
-        const Board* eval_ptr = tls_cands.data();
+        const Board* eval_ptr = cands.data();
         int nc = n_raw;
         if (!backgame && n_raw > MOVE_PF_THRESH_RO) {
             nc = MOVE_PF_KEEP_RO;
@@ -157,10 +165,10 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         for (int ci_idx = 0; ci_idx < nc; ++ci_idx) {
             const Board& pb = eval_ptr[ci_idx];
             const auto probe = index.find(pb, [&](int16_t id) -> const Board& {
-                return tls_uniq_pb[static_cast<size_t>(id)];
+                return uniq_pb[static_cast<size_t>(id)];
             });
             if (probe.id >= 0) {
-                tls_refs.push_back({static_cast<int8_t>(r), probe.id});
+                refs.push_back({static_cast<int8_t>(r), probe.id});
                 continue;
             }
 
@@ -182,10 +190,10 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
                 continue;
             }
 
-            const int16_t uid = static_cast<int16_t>(tls_uniq_pb.size());
+            const int16_t uid = static_cast<int16_t>(uniq_pb.size());
             index.add(probe, uid);
-            tls_uniq_pb.push_back(pb);
-            tls_refs.push_back({static_cast<int8_t>(r), uid});
+            uniq_pb.push_back(pb);
+            refs.push_back({static_cast<int8_t>(r), uid});
         }
     }
 
@@ -193,12 +201,12 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
     // The fan also selects checker plays and can supply a 2P cube search.
     // Breaking an anchor or a prime can change specialists. Use the
     // resulting board's specialist before testing the top-two gap.
-    const int n_uniq = static_cast<int>(tls_uniq_pb.size());
+    const int n_uniq = static_cast<int>(uniq_pb.size());
     if (n_uniq > 0) {
-        if (static_cast<int>(tls_eq.size()) < n_uniq * n_ctx) {
-            tls_eq.resize(static_cast<size_t>(std::max(64, n_uniq) * n_ctx));
+        if (static_cast<int>(uniq_eq.size()) < n_uniq * n_ctx) {
+            uniq_eq.resize(static_cast<size_t>(std::max(64, n_uniq) * n_ctx));
         }
-        if constexpr (Recording) tls_probs.resize(n_uniq);
+        if constexpr (Recording) uniq_probs.resize(n_uniq);
         dcfn_v6::CompiledCtxV6* cctx_ptrs[4]{};
         for (int c = 0; c < n_ctx; ++c) cctx_ptrs[c] = &get_compiled_ctx_v6(opp_ci[c], opp_ica[c]);
 
@@ -208,38 +216,38 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         for (int ts = 0; ts < n_uniq; ts += 32) {
             const int tc = std::min(32, n_uniq - ts);
             for (int i = 0; i < tc; ++i) {
-                const Board& pb = tls_uniq_pb[static_cast<size_t>(ts + i)];
+                const Board& pb = uniq_pb[static_cast<size_t>(ts + i)];
                 encode_move_v6(base, pb, flip(pb), tile_sum[i],
                                tile_h0 + static_cast<size_t>(i) * dcfn_v6::MAX_S, pin_arg);
             }
             run_v6_grouped_trunks(tile_h0, tc, nullptr, tile_sum, /*need_cl6=*/Recording);
             if constexpr (Recording) {
                 for (int i = 0; i < tc; ++i) {
-                    tls_probs[ts + i] = dcfn_detail::flip_cubeless_probs(
+                    uniq_probs[ts + i] = dcfn_detail::flip_cubeless_probs(
                         v6_.readout_cubeless5_from_summary(tile_sum[i]));
                 }
             }
             for (int c = 0; c < n_ctx; ++c) {
-                float* eq_dst = tls_eq.data() + static_cast<size_t>(c * n_uniq + ts);
+                float* eq_dst = uniq_eq.data() + static_cast<size_t>(c * n_uniq + ts);
                 for (int i = 0; i < tc; ++i) {
                     eq_dst[i] = -roller_equity_v6(tile_sum[i], *cctx_ptrs[c], opp_ci[c]);
                 }
             }
         }
         for (int c = 0; c < n_ctx; ++c) {
-            const float* eq_src = tls_eq.data() + static_cast<size_t>(c * n_uniq);
+            const float* eq_src = uniq_eq.data() + static_cast<size_t>(c * n_uniq);
             if (c == sel_ctx) {
-                for (const auto& rf : tls_refs) {
+                for (const auto& rf : refs) {
                     const auto uid = static_cast<size_t>(rf.uid);
-                    update_sel(rf.roll_idx, eq_src[uid], tls_uniq_pb[uid]);
+                    update_sel(rf.roll_idx, eq_src[uid], uniq_pb[uid]);
                     if constexpr (Recording) {
-                        if (top0_pb[rf.roll_idx] == tls_uniq_pb[uid]) fan->best[rf.roll_idx] = tls_probs[uid];
+                        if (top0_pb[rf.roll_idx] == uniq_pb[uid]) fan->best[rf.roll_idx] = uniq_probs[uid];
                         if (rf.roll_idx == fan->actual)
-                            fan->candidates.push_back({tls_uniq_pb[uid], eq_src[uid], tls_probs[uid], 1});
+                            fan->candidates.push_back({uniq_pb[uid], eq_src[uid], uniq_probs[uid], 1});
                     }
                 }
             } else {
-                for (const auto& rf : tls_refs) {
+                for (const auto& rf : refs) {
                     const float eq_c = eq_src[static_cast<size_t>(rf.uid)];
                     if (eq_c > best0_eq[c][rf.roll_idx]) best0_eq[c][rf.roll_idx] = eq_c;
                 }

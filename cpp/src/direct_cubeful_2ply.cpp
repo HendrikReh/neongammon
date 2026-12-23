@@ -28,11 +28,25 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
     const bool allow_bif = (bif_policy_ >= 1) && (cci > 1);
     const int n_out_br = with_outcomes ? cci : 0;
 
-    static thread_local std::vector<MoveBaseV6> tls_rbase;
-    if (static_cast<int>(tls_rbase.size()) < n_roots) {
-        tls_rbase.resize(static_cast<size_t>(std::max(8, n_roots)));
+    struct Bundle2PV6 {
+        int root_idx = 0;
+        int n_rolls = 0;
+        int rolls[21]{};
+        float sum_cf[3]{};
+        CubefulOutcomes acc_out[3]{};
+        std::array<float, 5> acc_cl{};
+    };
+    // Owned by the calling thread. The tasks below reach these through
+    // pointers: a thread_local name would mean the worker's own copy.
+    struct Roots {
+        std::vector<MoveBaseV6> bases;
+        std::vector<Bundle2PV6> bundles;
+    };
+    static thread_local Roots roots;
+    if (static_cast<int>(roots.bases.size()) < n_roots) {
+        roots.bases.resize(static_cast<size_t>(std::max(8, n_roots)));
     }
-    MoveBaseV6* rbase = tls_rbase.data();
+    MoveBaseV6* rbase = roots.bases.data();
     for (int m = 0; m < n_roots; ++m) init_move_base_v6(root_boards[m], rbase[m]);
 
     // LPT roll order: 6 doubles [0..5] followed by 15 non-doubles [6..20]
@@ -65,19 +79,10 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
     const int bpr = (eff_threads <= 1) ? 1 : ((n_roots == 1) ? 21 : ((n_roots == 2) ? 11 : 7));
     const int n_bundles = n_roots * bpr;
 
-    struct Bundle2PV6 {
-        int root_idx = 0;
-        int n_rolls = 0;
-        int rolls[21]{};
-        float sum_cf[3]{};
-        CubefulOutcomes acc_out[3]{};
-        std::array<float, 5> acc_cl{};
-    };
-    static thread_local std::vector<Bundle2PV6> tls_bundles;
-    if (static_cast<int>(tls_bundles.size()) < n_bundles) {
-        tls_bundles.resize(static_cast<size_t>(std::max(16, n_bundles)));
+    if (static_cast<int>(roots.bundles.size()) < n_bundles) {
+        roots.bundles.resize(static_cast<size_t>(std::max(16, n_bundles)));
     }
-    Bundle2PV6* bundles_ptr = tls_bundles.data();
+    Bundle2PV6* bundles_ptr = roots.bundles.data();
 
     // Global LPT shard layout: bundle index `b * n_roots + m` puts heavy double bundles across ALL roots first!
     for (int b = 0; b < bpr; ++b) {
@@ -133,15 +138,20 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
             int32_t live_k = -1;
             float eq_br[3]{};
         };
-        static thread_local std::vector<Board> loc_raw;
-        static thread_local std::vector<LocUniq> loc_uniq;
-        static thread_local std::vector<int32_t> loc_live_uids;
-        static thread_local std::vector<uint64_t> loc_live_hk;
-        static thread_local std::vector<float> loc_h0;
-        static thread_local std::vector<dcfn_v6::BoardSummaryV6> loc_live_sum;
-        static thread_local std::vector<int32_t> roll_uids[21];
+        struct BundlePlays {
+            std::vector<LocUniq> uniq;
+            std::vector<uint64_t> live_hk;
+            std::vector<int32_t> roll_uids[21];
+        };
+        static thread_local BundlePlays bundle_plays;
+        auto& loc_uniq = bundle_plays.uniq;
+        auto& loc_live_hk = bundle_plays.live_hk;
+        auto& roll_uids = bundle_plays.roll_uids;
+        const dcfn_detail::PlayBatchLease batch;
+        auto& loc_raw = batch->plays;
+        auto& loc_live_uids = batch->live;
+        auto& loc_live_sum = batch->sums;
 
-        if (loc_raw.capacity() < 64) loc_raw.reserve(64);
         loc_uniq.clear();
         loc_live_uids.clear();
         loc_live_hk.clear();
@@ -241,12 +251,8 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
                     if (use_shared_memo) store_memo(hk, u);
                 } else {
                     const size_t k_live = loc_live_uids.size();
-                    if (loc_live_sum.size() <= k_live) {
-                        const size_t cap = std::max<size_t>(64u, k_live + 64u);
-                        loc_live_sum.resize(cap);
-                        loc_h0.resize(cap * dcfn_v6::MAX_S);
-                    }
-                    encode_move_v6(rb, pb, ob, loc_live_sum[k_live], loc_h0.data() + k_live * dcfn_v6::MAX_S);
+                    batch->reserve_rows(k_live + 1);
+                    encode_move_v6(rb, pb, ob, loc_live_sum[k_live], batch->h0_row(k_live));
                     u.live_k = static_cast<int32_t>(k_live);
                     loc_live_uids.push_back(uid);
                     loc_live_hk.push_back(hk);
@@ -266,7 +272,7 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
             // (readout_cubeless5_from_summary), so compute them whenever
             // probabilities are wanted; skipping them left the readout on an
             // empty buffer (a uniform 50/33/17 spread at 2-ply).
-            run_v6_grouped_trunks(loc_h0.data(), n_live, nullptr, loc_live_sum.data(), /*need_cl6=*/want_cl);
+            run_v6_grouped_trunks(batch->h0.data(), n_live, nullptr, loc_live_sum.data(), /*need_cl6=*/want_cl);
             for (int k = 0; k < n_live; ++k) {
                 auto& u = loc_uniq[static_cast<size_t>(loc_live_uids[static_cast<size_t>(k)])];
                 const auto& lsum = loc_live_sum[static_cast<size_t>(k)];
