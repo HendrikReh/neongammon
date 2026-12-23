@@ -228,37 +228,23 @@ def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
 
     cands = [list(c) for c in possible_moves(CONTACT_BOARD, 3, 1)][:6]
 
-    def _bench(plain, with_db, iters):
-        # Warmup + parity check
-        plain.clear_cache()
-        ref = [plain.evaluate_board(c, CONTACT_BOARD)["probs"] for c in cands]
-        with_db.clear_cache()
-        got = [with_db.evaluate_board(c, CONTACT_BOARD)["probs"] for c in cands]
-        for r, g in zip(ref, got):
-            assert list(g) == pytest.approx(list(r), abs=1e-6)
+    def _evaluate(strategy):
+        strategy.clear_cache()
+        t0 = time.perf_counter()
+        probs = [strategy.evaluate_board(c, CONTACT_BOARD)["probs"] for c in cands]
+        return time.perf_counter() - t0, probs
 
-        # Interleave runs to avoid thermal/frequency skew
-        t_plain = 0.0
-        t_db = 0.0
-        for _ in range(iters):
-            plain.clear_cache()
-            t0 = time.perf_counter()
-            for c in cands:
-                plain.evaluate_board(c, CONTACT_BOARD)
-            t_plain += time.perf_counter() - t0
+    # Warmup + parity check
+    for r, g in zip(_evaluate(mp_plain)[1], _evaluate(mp_with_db)[1]):
+        assert list(g) == pytest.approx(list(r), abs=1e-6)
 
-            with_db.clear_cache()
-            t0 = time.perf_counter()
-            for c in cands:
-                with_db.evaluate_board(c, CONTACT_BOARD)
-            t_db += time.perf_counter() - t0
-        return t_plain, t_db
-
-    t_p, t_d = _bench(mp_plain, mp_with_db, iters=12)
-    ratio_std = t_d / t_p
-    assert ratio_std < 1.25, (
-        f"2-ply {PRODUCTION_MODEL} with BearoffDB regressed: plain={t_p*1000:.1f}ms, "
-        f"with_db={t_d*1000:.1f}ms, ratio={ratio_std:.2f}x"
+    # Compare the fastest runs: other work on the machine can only add time.
+    # Alternate the two so that both see the same conditions.
+    runs = [(_evaluate(mp_plain)[0], _evaluate(mp_with_db)[0]) for _ in range(40)]
+    t_p, t_d = (min(times) for times in zip(*runs))
+    assert t_d < 1.25 * t_p, (
+        f"2-ply {PRODUCTION_MODEL} with BearoffDB regressed: plain={t_p*1000:.2f}ms, "
+        f"with_db={t_d*1000:.2f}ms, ratio={t_d/t_p:.2f}x"
     )
 
 
