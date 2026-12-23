@@ -182,32 +182,22 @@ _write_two_t_cache_entry = _write_re_eval_cache_entry
 
 
 def _evaluate_single_board_at_re_eval(
-    analyzer, post_move_board: list[int], pre_move_board: list[int],
+    analyzer, post_move_board: list[int],
     cube_value: int, cube_owner: str,
     away1: int = 0, away2: int = 0, is_crawford: bool = False,
 ) -> float:
     """Evaluate one post-move board at the analyzer's full rollout cubeful quality."""
-    from neongammon.strategies import resolve_owner
-    is_match = away1 > 0 or away2 > 0
-    jacoby = not is_match
-    beaver = not is_match
-    inner = analyzer._analyzer
-    if hasattr(inner, "_inner"):
-        inner = inner._inner
-    r = inner._rollout_strategy.cubeful_evaluate_board(
-        list(post_move_board), list(pre_move_board),
-        cube_value=cube_value, owner=resolve_owner(cube_owner),
-        away1=away1, away2=away2, is_crawford=is_crawford,
-        jacoby=jacoby, beaver=beaver,
-    )
-    return float(r["cubeful_equity"])
+    return analyzer.post_move_analytics(
+        list(post_move_board), cube_value=cube_value, cube_owner=cube_owner,
+        **_context_kwargs(away1, away2, is_crawford),
+    ).cubeful_equity
 
 
 _evaluate_single_board_at_2t = _evaluate_single_board_at_re_eval
 
 
 def _ensure_boards_at_re_eval(
-    entry: dict, pre_move_board: list[int],
+    entry: dict,
     target_boards,
     cube_value: int, cube_owner: str,
     n_threads: int,
@@ -231,7 +221,7 @@ def _ensure_boards_at_re_eval(
         if analyzer is None:
             analyzer = _get_re_eval_analyzer(n_threads)
         eq = _evaluate_single_board_at_re_eval(
-            analyzer, tb_norm, pre_move_board, cube_value, cube_owner,
+            analyzer, tb_norm, cube_value, cube_owner,
             away1=away1, away2=away2, is_crawford=is_crawford,
         )
         moves = [m for m in moves if tuple(m["board"]) != tb_tuple]
@@ -288,14 +278,14 @@ def _get_or_compute_re_eval_checker(
             for m in result.moves
         ]
         entry, _ = _ensure_boards_at_re_eval(
-            entry, board, important_boards, cube_value, cube_owner, n_threads,
+            entry, important_boards, cube_value, cube_owner, n_threads,
             away1=away1, away2=away2, is_crawford=is_crawford,
         )
         cache[key] = entry
         _write_re_eval_cache_entry(cache_path, entry)
         return entry
     updated, was_updated = _ensure_boards_at_re_eval(
-        entry, board, important_boards, cube_value, cube_owner, n_threads,
+        entry, important_boards, cube_value, cube_owner, n_threads,
         away1=away1, away2=away2, is_crawford=is_crawford,
     )
     if was_updated:
@@ -664,7 +654,7 @@ def _classify_case(sage_err: float, xg_err: float, tol: float = 1e-6) -> str:
 
 
 def _rollout_quality_equity(
-    analyzer, moves, target_board, pre_move_board,
+    analyzer, moves, target_board,
     cube_value: int, cube_owner: str,
     away1: int = 0, away2: int = 0, is_crawford: bool = False,
 ) -> tuple[float | None, str | None]:
@@ -674,7 +664,7 @@ def _rollout_quality_equity(
             if m.eval_level == "Rollout":
                 return float(m.equity), "Rollout"
             eq = _evaluate_single_board_at_re_eval(
-                analyzer, target_board, pre_move_board,
+                analyzer, target_board,
                 cube_value, cube_owner,
                 away1=away1, away2=away2, is_crawford=is_crawford,
             )
@@ -698,12 +688,12 @@ def _rollout_checker(analyzer, dispute: Dispute) -> dict:
     xg_board = dispute.xg_choice["board"]
 
     sage_eq, sage_eval = _rollout_quality_equity(
-        analyzer, moves, sage_board, dispute.board,
+        analyzer, moves, sage_board,
         dispute.cube_value, dispute.cube_owner,
         dispute.away1, dispute.away2, dispute.is_crawford,
     )
     xg_eq, xg_eval = _rollout_quality_equity(
-        analyzer, moves, xg_board, dispute.board,
+        analyzer, moves, xg_board,
         dispute.cube_value, dispute.cube_owner,
         dispute.away1, dispute.away2, dispute.is_crawford,
     )

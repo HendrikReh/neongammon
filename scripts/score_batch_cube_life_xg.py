@@ -38,7 +38,7 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
 import bgbot_cpp
 import export_folder_benchmark_xg as fx
 import export_money_cube_xg as mx
-from neongammon import BatchModels
+from neongammon import BatchModels, WeightConfig
 from neongammon.strategies import (
     MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE, resolve_owner,
 )
@@ -58,7 +58,7 @@ class Scorer:
         self.n_dec = sum(r["has_double"] + r["has_take"] for r in self.rows)
         self.cpp = [(r["board"], r["cube_value"], resolve_owner(r["cube_owner"]))
                     for r in self.rows]
-        self.models = BatchModels()
+        self.models = BatchModels(WeightConfig.from_model("stage11r"))  # Stage 13 has no cube life.
         self.threads = threads
 
     def picks(self, n_plies: int, x: float, slope: float):

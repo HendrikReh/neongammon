@@ -318,14 +318,14 @@ class WeightConfig:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def add_model_arg(parser: argparse.ArgumentParser) -> None:
+    def add_model_arg(parser: argparse.ArgumentParser, default: str = PRODUCTION_MODEL) -> None:
         """Add a ``--model`` argument that defaults to the production model."""
         parser.add_argument(
             "--model",
             type=str,
-            default=PRODUCTION_MODEL,
+            default=default,
             help=(
-                f"Model name from the registry (default: {PRODUCTION_MODEL}). "
+                f"Model name from the registry (default: {default}). "
                 f"Available: {', '.join(sorted(MODELS))}"
             ),
         )

@@ -433,7 +433,7 @@ def main():
                         help='Parallel workers for game simulation')
     parser.add_argument('--skip-rollout', action='store_true',
                         help='Stop after saving decisions')
-    WeightConfig.add_model_arg(parser)
+    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
     args = parser.parse_args()
 
     weights = WeightConfig.from_args(args)

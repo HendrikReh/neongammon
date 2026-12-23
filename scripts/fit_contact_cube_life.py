@@ -39,7 +39,7 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
 
 import bgbot_cpp
 import neongammon.strategies as A
-from neongammon import BgBotAnalyzer
+from neongammon import BgBotAnalyzer, WeightConfig
 
 import benchmark_money as bm
 import export_money_cube_xg as X
@@ -50,6 +50,7 @@ B_GRID = [round(0.00025 * i, 5) for i in range(-4, 13)]        # -0.001 .. 0.003
 
 def sweep(rows: list[dict], levels: list[str], threads: int) -> dict:
     """picks[level][(a, b)] = [(should_double, should_take) per row]."""
+    weights = WeightConfig.from_model("stage11r")  # Stage 13 ignores the cube life.
     local = threading.local()
     saved = dict(A.MONEY_CONTACT_CUBE_LIFE), dict(A.MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE)
     picks: dict = {}
@@ -58,7 +59,7 @@ def sweep(rows: list[dict], levels: list[str], threads: int) -> dict:
         def one(i):
             if getattr(local, "level", None) != level:
                 local.level = level
-                local.an = BgBotAnalyzer(eval_level=level, cubeful=True, parallel_threads=1)
+                local.an = BgBotAnalyzer(weights, eval_level=level, cubeful=True, parallel_threads=1)
             r = rows[i]
             c = local.an.cube_action(r["board"], cube_value=r["cube_value"],
                                      cube_owner=r["cube_owner"], jacoby=True, beaver=True)

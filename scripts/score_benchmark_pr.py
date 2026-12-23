@@ -10,10 +10,9 @@ measuring the equity error against the rollout-determined best move.
 Benchmark PR = mean(error) * 500
 
 Usage:
-  python scripts/score_benchmark_pr.py                      # production model at 1-ply
-  python scripts/score_benchmark_pr.py --plies 2            # production model at 2-ply
-  python scripts/score_benchmark_pr.py --model stage3       # specific model
-  python scripts/score_benchmark_pr.py --all-models         # all registered models
+  python scripts/score_benchmark_pr.py                      # stage11r at 1-ply
+  python scripts/score_benchmark_pr.py --plies 2            # stage11r at 2-ply
+  python scripts/score_benchmark_pr.py --all-models         # all Stage 11 models
 """
 
 import os
@@ -30,7 +29,7 @@ sys.path.insert(0, build_dir)
 sys.path.insert(0, os.path.join(project_dir, 'python'))
 
 import bgbot_cpp
-from neongammon.weights import MODELS, WeightConfig, bearoff_db_path
+from neongammon.weights import MODELS, WeightConfig, bearoff_db_path, is_direct_cubeful_model
 
 sys.path.insert(0, script_dir)
 from benchmark_common import load_benchmark_pr_data
@@ -86,11 +85,11 @@ def print_result(label, result):
 
 def main():
     parser = argparse.ArgumentParser(description='Score strategies on Benchmark PR')
-    WeightConfig.add_model_arg(parser)
+    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
     parser.add_argument('--plies', type=int, default=1,
                         help='Ply depth (default: 1)')
     parser.add_argument('--all-models', action='store_true',
-                        help='Score all registered models at the given ply depth')
+                        help='Score all Stage 11 models at the given ply depth')
     parser.add_argument('--all-plies', action='store_true',
                         help='Score at 1-ply and 2-ply')
     parser.add_argument('--decision-step', type=int, default=1,
@@ -113,7 +112,7 @@ def main():
 
     # Determine which models and plies to score
     if args.all_models:
-        model_names = sorted(MODELS.keys())
+        model_names = sorted(name for name in MODELS if not is_direct_cubeful_model(name))
     else:
         model_names = [args.model]
 
@@ -148,8 +147,8 @@ def main():
             print(f"Model {model_name}: {e}, skipping.")
             continue
 
-        # create_strategy / create_multipy build every registered model type
-        # (5-NN, pair, backgame-aware), the same way BgBotAnalyzer does.
+        # create_strategy / create_multipy build every Stage 11 model
+        # the same way BgBotAnalyzer does.
         base = bgbot_cpp.create_strategy(
             w.strategy_type, w.weight_paths_list, w.hidden_sizes_list)
         if bearoff_db is not None:

@@ -32,9 +32,9 @@ sys.path.insert(0, str(_BUILD_DIR))
 sys.path.insert(0, str(_PY_PKG))
 
 import bgbot_cpp
-from neongammon.weights import (WeightConfig, PRODUCTION_MODEL,
-                            bearoff_db_path)
+from neongammon.weights import WeightConfig, bearoff_db_path
 
+MODEL = "stage11r"  # Stage 13 has no cubeless rollout.
 N_THREADS = 16
 EQUITY_BAND = 0.01
 PROB_BAND = 0.005
@@ -68,7 +68,7 @@ def parse_refpos(path: Path) -> list[list[int]]:
 
 
 def make_strategy():
-    w = WeightConfig.default()
+    w = WeightConfig.from_model(MODEL)
     strat = bgbot_cpp.create_rollout(
         w.strategy_type, w.weight_paths_list, w.hidden_sizes_list, **CONFIG)
     db = bgbot_cpp.BearoffDB()
@@ -160,7 +160,7 @@ def main() -> None:
     strat, _db = make_strategy()
 
     print(f"3T Cubeless Rollout Benchmark   {args.label}")
-    print(f"Model: {PRODUCTION_MODEL}   Threads: {N_THREADS}   "
+    print(f"Model: {MODEL}   Threads: {N_THREADS}   "
           f"Positions: {len(boards)}   Trials: {CONFIG['n_trials']}")
     print("=" * 90)
 

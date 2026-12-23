@@ -20,7 +20,7 @@ the same decisions instead.
    analysis into each file in place.
 3. ``score --xg-dir DIR`` reads XG's equities back into ``DIR/xg_reference.jsonl``
    and prints XG's own cube PR against the Neongammon reference, as a sanity check.
-4. ``sage --xg-dir DIR`` plays every decision with Neongammon at 1-, 2- and 3-ply,
+4. ``sage --xg-dir DIR`` plays every decision with Stage 11R at 1-, 2- and 3-ply,
    with the engine-default cube life ("old", ``MONEY_CONTACT_CUBE_LIFE``
    emptied) and the current one ("new"), and scores both against the Neongammon
    reference and against XG, with paired new-minus-old differences.
@@ -217,12 +217,13 @@ def cmd_score(args) -> None:
 
 def sage_picks(rows: list[dict], level: str, policy: str, threads: int) -> list[tuple[bool, bool]]:
     import neongammon.strategies as A
-    from neongammon import BgBotAnalyzer
+    from neongammon import BgBotAnalyzer, WeightConfig
     saved = dict(A.MONEY_CONTACT_CUBE_LIFE)
     if policy == "old":
         A.MONEY_CONTACT_CUBE_LIFE.clear()
     try:
-        an = BgBotAnalyzer(eval_level=level, cubeful=True, parallel_threads=1)
+        # Stage 13 ignores the cube life, so "old" and "new" would be the same player.
+        an = BgBotAnalyzer(WeightConfig.from_model("stage11r"), eval_level=level, cubeful=True, parallel_threads=1)
 
         def one(r):
             a = an.cube_action(r["board"], cube_value=r["cube_value"], cube_owner=r["cube_owner"],

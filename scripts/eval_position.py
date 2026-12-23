@@ -234,7 +234,7 @@ def run_checker_analysis(checkers, die1, die2, cube_value, cube_owner_str,
     models = BatchModels()
     sage = {}
     for level_str in ['1ply', '2ply', '3ply', '4ply']:
-        analyzer = BgBotAnalyzer(eval_level=level_str, cubeful=(away1 > 0), models=models)
+        analyzer = BgBotAnalyzer(eval_level=level_str, cubeful=True, models=models)
         t0 = time.time()
         result = analyzer.checker_play(
             checkers, die1, die2, cube_value=cube_value, cube_owner=cube_owner_str,

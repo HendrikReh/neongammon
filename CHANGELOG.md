@@ -21,6 +21,11 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ### Fixed
 
+- **Stage 11R scripts run again:** nine benchmark scripts crashed because they picked the production model, Stage 13,
+  which their native calls cannot run. They now default to `stage11r`. So do `scripts/fit_contact_cube_life.py` and
+  `scripts/export_money_cube_xg.py sage`: they vary a cube life that Stage 13 ignores, so their comparisons were empty.
+  `scripts/eval_position.py checker` works for money games, and `scripts/aggregate_xg_pr.py` can roll out moves that
+  the filter dropped.
 - **`neongammon.data.load_gnubg_training_data` reports malformed lines:** it skipped them silently and now raises
   `ValueError` with the file and line number. Blank lines and `#` comments are still skipped.
 - **Stage 13 rollouts honor `target_se` and `max_batches`:** `BgBotAnalyzer(eval_level="rollout", target_se=...)`
