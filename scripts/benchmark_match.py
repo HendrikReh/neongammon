@@ -183,10 +183,10 @@ def _capture_one_game(
 
 
 def _simulate_match_and_capture(
-    seed: int, match_length: int, parallel_threads: int,
+    seed: int, match_length: int, parallel_threads: int, eval_level: str = "3ply",
 ) -> tuple[list[dict], dict]:
-    """Play one Neongammon-3P vs Neongammon-3P match; capture every decision's 3P analytics."""
-    analyzer = bc._get_analyzer("3ply", parallel_threads)
+    """Play one match, Neongammon on both sides; return its decisions and its transcript dict."""
+    analyzer = bc._get_analyzer(eval_level, parallel_threads)
     rng = random.Random(seed)
 
     score1 = score2 = 0

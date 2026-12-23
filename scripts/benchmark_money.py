@@ -175,11 +175,13 @@ def make_decision_key(
     return bc.make_decision_key(kind, board, dice, cube_value, cube_owner)
 
 
-def _simulate_and_capture(seed: int, parallel_threads: int) -> tuple[list[dict], dict]:
-    """Play one Neongammon-3P vs Neongammon-3P money game and capture 3P analytics."""
+def _simulate_and_capture(
+    seed: int, parallel_threads: int, eval_level: str = "3ply",
+) -> tuple[list[dict], dict]:
+    """Play one money game, Neongammon on both sides; return its decisions and its transcript dict."""
     from neongammon import STARTING_BOARD
 
-    analyzer = _get_analyzer("3ply", parallel_threads)
+    analyzer = _get_analyzer(eval_level, parallel_threads)
     rng = random.Random(seed)
     decisions, move_history, winner, win_type, cube_at_end = bc.simulate_game_and_capture(
         analyzer, rng, starting_board=STARTING_BOARD, seed=seed,
