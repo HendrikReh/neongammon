@@ -66,7 +66,6 @@ from neongammon.xg_compare import (
 
 _DEFAULT_MONEY_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage"
 _DEFAULT_MATCH_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage_match"
-_DEFAULT_DIR = _DEFAULT_MONEY_DIR
 _DEFAULT_ROLLOUT_FILENAME = "rollout_disputes.jsonl"
 
 # Rollout config: full rollout, no truncation, 3-ply throughout.
@@ -79,7 +78,6 @@ _RE_EVAL_LEVEL_CHOICES = ["truncated2", "truncated3"]
 
 # Mutable module-level config set from CLI in main() before any analyzer call.
 _RE_EVAL_LEVEL = _DEFAULT_RE_EVAL_LEVEL
-_TWO_T_EVAL_LEVEL = _DEFAULT_RE_EVAL_LEVEL
 _RE_EVAL_TRUNC_DEPTH: int | None = None
 
 # The Stage 13 presets as custom rollout settings, so one of them can be overridden.
@@ -156,16 +154,10 @@ def _load_re_eval_cache(path: Path, *, match_mode: bool = False) -> dict[str, di
     return cache
 
 
-_load_two_t_cache = _load_re_eval_cache
-
-
 def _write_re_eval_cache_entry(path: Path, entry: dict) -> None:
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
         f.flush()
-
-
-_write_two_t_cache_entry = _write_re_eval_cache_entry
 
 
 def _evaluate_single_board_at_re_eval(
@@ -178,9 +170,6 @@ def _evaluate_single_board_at_re_eval(
         list(post_move_board), cube_value=cube_value, cube_owner=cube_owner,
         **_context_kwargs(away1, away2, is_crawford),
     ).cubeful_equity
-
-
-_evaluate_single_board_at_2t = _evaluate_single_board_at_re_eval
 
 
 def _ensure_boards_at_re_eval(
@@ -218,9 +207,6 @@ def _ensure_boards_at_re_eval(
         moves.sort(key=lambda m: -m["equity"])
         return {**entry, "moves": moves}, True
     return entry, False
-
-
-_ensure_boards_at_2t = _ensure_boards_at_re_eval
 
 
 def _context_kwargs(away1: int, away2: int, is_crawford: bool) -> dict:
@@ -282,9 +268,6 @@ def _get_or_compute_re_eval_checker(
     return entry
 
 
-_get_or_compute_two_t_checker = _get_or_compute_re_eval_checker
-
-
 def _get_or_compute_re_eval_cube(
     cache: dict, cache_path: Path,
     file: str, turn_number: int,
@@ -317,9 +300,6 @@ def _get_or_compute_re_eval_cube(
     return entry
 
 
-_get_or_compute_two_t_cube = _get_or_compute_re_eval_cube
-
-
 # ---------------------------------------------------------------------------
 # File-listing & dispute helpers
 # ---------------------------------------------------------------------------
@@ -331,6 +311,9 @@ def _seed_sort_key(p: Path) -> tuple[int, str]:
     if len(parts) == 2 and parts[1].isdigit():
         return (int(parts[1]), p.name)
     return (10**9, p.name)
+
+
+_DOUBLE_ACTIONS = ("double/take", "double/pass")
 
 
 @dataclass
@@ -402,6 +385,100 @@ def _away_counts_for_active(
     return (max(1, match_length - mover_score), max(1, match_length - opp_score))
 
 
+def _doubler_dispute(turn: dict, spot: dict, re_eval: dict) -> Dispute | None:
+    """Return the dispute about doubling or not, if re-eval still differs from XG."""
+    analysis = turn.get("cube_analysis")
+    if not turn.get("is_cube_decision") or analysis is None:
+        return None
+    xg_doubled = bool(analysis.get("should_double", False))
+    if (turn.get("cube_action") in _DOUBLE_ACTIONS) == xg_doubled:
+        return None
+    entry = _get_or_compute_re_eval_cube(**re_eval, **spot)
+    re_eval_doubled = min(entry["equity_dt"], entry["equity_dp"]) > entry["equity_nd"]
+    if re_eval_doubled == xg_doubled:
+        return None
+
+    eq_nd = analysis["equity_nd"]
+    eq_double = min(analysis["equity_dt"], analysis["equity_dp"])
+    measured = max(eq_nd, eq_double) - (eq_double if re_eval_doubled else eq_nd)
+    if not measured > 0.0:
+        return None
+    return Dispute(
+        **spot, turn_player=turn["player"], deciding_player=turn["player"],
+        decision_type="doubler", dice=None,
+        sage_choice={"action": "double" if re_eval_doubled else "no_double"},
+        xg_choice={"action": "double" if xg_doubled else "no_double"},
+        xg_measured_error=measured,
+    )
+
+
+def _responder_dispute(turn: dict, spot: dict, re_eval: dict) -> Dispute | None:
+    """Return the dispute about taking or passing, if re-eval still differs from XG."""
+    analysis = turn.get("cube_analysis")
+    cube_action = turn.get("cube_action")
+    if (
+        cube_action not in _DOUBLE_ACTIONS
+        or analysis is None
+        or _is_trivial_take_pass(analysis)
+    ):
+        return None
+    xg_took = bool(analysis.get("should_take", True))
+    if (cube_action == "double/take") == xg_took:
+        return None
+    entry = _get_or_compute_re_eval_cube(**re_eval, **spot)
+    re_eval_took = entry["equity_dt"] <= entry["equity_dp"]
+    if re_eval_took == xg_took:
+        return None
+
+    eq_dt, eq_dp = analysis["equity_dt"], analysis["equity_dp"]
+    measured = (eq_dt if re_eval_took else eq_dp) - min(eq_dt, eq_dp)
+    if not measured > 0.0:
+        return None
+    return Dispute(
+        **spot, turn_player=turn["player"],
+        deciding_player="bot" if turn["player"] == "user" else "user",
+        decision_type="responder", dice=None,
+        sage_choice={"action": "take" if re_eval_took else "pass"},
+        xg_choice={"action": "take" if xg_took else "pass"},
+        xg_measured_error=measured,
+    )
+
+
+def _checker_dispute(turn: dict, spot: dict, re_eval: dict) -> Dispute | None:
+    """Return the dispute about the checker play, if re-eval still differs from XG."""
+    analysis = turn.get("checker_analysis")
+    if not (turn.get("is_checker_decision") and analysis and turn.get("dice")):
+        return None
+    dice = [int(d) for d in turn["dice"]]
+    xg_best_board = _normalize_bar(list(analysis[0]["board"]))
+    played_board = _sage_played_board(turn)
+    if played_board is None or played_board == xg_best_board:
+        return None
+    moves = _get_or_compute_re_eval_checker(
+        **re_eval, **spot, dice=dice, important_boards=(played_board, xg_best_board),
+    ).get("moves")
+    if not moves or moves[0]["board"] == xg_best_board:
+        return None
+
+    re_best_board = list(moves[0]["board"])
+    xg_eq_of_re_pick = next(
+        (float(m["equity"]) for m in analysis
+         if _normalize_bar(list(m["board"])) == re_best_board), None,
+    )
+    if xg_eq_of_re_pick is None:
+        return None
+    measured = float(analysis[0]["equity"]) - xg_eq_of_re_pick
+    if not measured > 0.0:
+        return None
+    return Dispute(
+        **spot, turn_player=turn["player"], deciding_player=turn["player"],
+        decision_type="checker", dice=dice,
+        sage_choice={"board": re_best_board},
+        xg_choice={"board": xg_best_board},
+        xg_measured_error=measured,
+    )
+
+
 def _find_disputes_in_game(
     file_name: str, turns: list[dict],
     re_eval_cache: dict, re_eval_cache_path: Path, re_eval_threads: int,
@@ -411,196 +488,37 @@ def _find_disputes_in_game(
     score2_start: int = 0,
     match_length: int = 0,
     is_crawford: bool = False,
-    progress_cb=None,
 ) -> list[Dispute]:
     """Walk turns in one game and emit Disputes where re-eval still differs from XG."""
+    re_eval = dict(cache=re_eval_cache, cache_path=re_eval_cache_path, n_threads=re_eval_threads)
     cube_owner_user = "centered"
     cube_value = 1
-    disputes: list[Dispute] = []
+    disputes: list[Dispute | None] = []
 
     for turn in turns:
         player = turn.get("player")
         if player not in ("user", "bot"):
             continue
-
-        away_mover, away_opp = _away_counts_for_active(
-            player, score1_start, score2_start, match_length,
+        away1, away2 = _away_counts_for_active(player, score1_start, score2_start, match_length)
+        # What the re-evaluation and the Dispute both need to know about the position.
+        spot = dict(
+            file=file_name, game_number=game_number, turn_number=turn["turn_number"],
+            board=_board_for_analysis(turn),
+            cube_value=cube_value, cube_owner=_owner_relative_to(cube_owner_user, player),
+            away1=away1, away2=away2, is_crawford=is_crawford,
         )
-        cube_owner_mover = _owner_relative_to(cube_owner_user, player)
-        cube_action = turn.get("cube_action")
-        cube_analysis = turn.get("cube_analysis")
+        if spot["board"] is not None:
+            disputes.append(_doubler_dispute(turn, spot, re_eval))
+            disputes.append(_responder_dispute(turn, spot, re_eval))
 
-        mid_cube_value = cube_value
-        mid_cube_owner_user = cube_owner_user
-        if cube_action == "double/take":
-            mid_cube_value = cube_value * 2
-            mid_cube_owner_user = "player" if player == "bot" else "opponent"
-        mid_cube_owner_mover = _owner_relative_to(mid_cube_owner_user, player)
-
-        cube_re_eval = None
-
-        def _ensure_cube_re_eval(turn=turn, cube_value=cube_value, cube_owner=cube_owner_mover,
-                                 away1=away_mover, away2=away_opp):
-            nonlocal cube_re_eval
-            if cube_re_eval is not None:
-                return cube_re_eval
-            board_re = _board_for_analysis(turn)
-            if board_re is None:
-                return None
-            if progress_cb:
-                if game_number is None:
-                    progress_cb(file_name, turn["turn_number"], "cube")
-                else:
-                    progress_cb(file_name, game_number, turn["turn_number"], "cube")
-            cube_re_eval = _get_or_compute_re_eval_cube(
-                re_eval_cache, re_eval_cache_path,
-                file_name, turn["turn_number"], board_re,
-                cube_value, cube_owner, re_eval_threads,
-                game_number=game_number,
-                away1=away1, away2=away2, is_crawford=is_crawford,
-            )
-            return cube_re_eval
-
-        # 1) Doubler dispute
-        if turn.get("is_cube_decision") and cube_analysis is not None:
-            sage_3p_doubled = cube_action in ("double/take", "double/pass")
-            xg_doubled = bool(cube_analysis.get("should_double", False))
-            if sage_3p_doubled != xg_doubled:
-                entry = _ensure_cube_re_eval()
-                if entry is not None:
-                    nd_re, dt_re, dp_re = entry["equity_nd"], entry["equity_dt"], entry["equity_dp"]
-                    re_eval_doubled = min(dt_re, dp_re) > nd_re
-                    if re_eval_doubled != xg_doubled:
-                        nd_xg = cube_analysis["equity_nd"]
-                        dt_xg = cube_analysis["equity_dt"]
-                        dp_xg = cube_analysis["equity_dp"]
-                        eq_xg_best = max(nd_xg, min(dt_xg, dp_xg))
-                        eq_re_pick_per_xg = min(dt_xg, dp_xg) if re_eval_doubled else nd_xg
-                        measured = max(0.0, eq_xg_best - eq_re_pick_per_xg)
-                        if measured > 0.0:
-                            board = _board_for_analysis(turn)
-                            if board is not None:
-                                disputes.append(Dispute(
-                                    file=file_name,
-                                    game_number=game_number,
-                                    turn_number=turn["turn_number"],
-                                    turn_player=player,
-                                    deciding_player=player,
-                                    decision_type="doubler",
-                                    board=board,
-                                    dice=None,
-                                    cube_value=cube_value,
-                                    cube_owner=cube_owner_mover,
-                                    away1=away_mover, away2=away_opp,
-                                    is_crawford=is_crawford,
-                                    sage_choice={"action": "double" if re_eval_doubled else "no_double"},
-                                    xg_choice={"action": "double" if xg_doubled else "no_double"},
-                                    xg_measured_error=measured,
-                                ))
-
-        # 2) Responder dispute
-        if (
-            cube_action in ("double/take", "double/pass")
-            and cube_analysis is not None
-            and not _is_trivial_take_pass(cube_analysis)
-        ):
-            sage_3p_took = cube_action == "double/take"
-            xg_took = bool(cube_analysis.get("should_take", True))
-            if sage_3p_took != xg_took:
-                entry = _ensure_cube_re_eval()
-                if entry is not None:
-                    re_eval_took = entry["equity_dt"] <= entry["equity_dp"]
-                    if re_eval_took != xg_took:
-                        dt_xg = cube_analysis["equity_dt"]
-                        dp_xg = cube_analysis["equity_dp"]
-                        best_doubler_eq_xg = min(dt_xg, dp_xg)
-                        eq_re_pick_per_xg = dt_xg if re_eval_took else dp_xg
-                        measured = max(0.0, eq_re_pick_per_xg - best_doubler_eq_xg)
-                        if measured > 0.0:
-                            board = _board_for_analysis(turn)
-                            if board is not None:
-                                responder = "bot" if player == "user" else "user"
-                                disputes.append(Dispute(
-                                    file=file_name,
-                                    game_number=game_number,
-                                    turn_number=turn["turn_number"],
-                                    turn_player=player,
-                                    deciding_player=responder,
-                                    decision_type="responder",
-                                    board=board,
-                                    dice=None,
-                                    cube_value=cube_value,
-                                    cube_owner=cube_owner_mover,
-                                    away1=away_mover, away2=away_opp,
-                                    is_crawford=is_crawford,
-                                    sage_choice={"action": "take" if re_eval_took else "pass"},
-                                    xg_choice={"action": "take" if xg_took else "pass"},
-                                    xg_measured_error=measured,
-                                ))
-
-        # 3) Checker dispute
-        if turn.get("is_checker_decision"):
-            checker_analysis = turn.get("checker_analysis") or []
-            dice = turn.get("dice")
-            if checker_analysis and dice:
-                xg_best_board = _normalize_bar(list(checker_analysis[0]["board"]))
-                sage_3p_board = _sage_played_board(turn)
-                if sage_3p_board is not None and tuple(sage_3p_board) != tuple(xg_best_board):
-                    board = _board_for_analysis(turn)
-                    if board is not None:
-                        d1, d2 = dice
-                        if progress_cb:
-                            if game_number is None:
-                                progress_cb(file_name, turn["turn_number"], "checker")
-                            else:
-                                progress_cb(file_name, game_number, turn["turn_number"], "checker")
-                        entry = _get_or_compute_re_eval_checker(
-                            re_eval_cache, re_eval_cache_path,
-                            file_name, turn["turn_number"],
-                            board, [int(d1), int(d2)],
-                            mid_cube_value, mid_cube_owner_mover, re_eval_threads,
-                            game_number=game_number,
-                            away1=away_mover, away2=away_opp, is_crawford=is_crawford,
-                            important_boards=(sage_3p_board, xg_best_board),
-                        )
-                        moves_re = entry.get("moves") or []
-                        if moves_re:
-                            re_best_board = list(moves_re[0]["board"])
-                            re_best_tuple = tuple(re_best_board)
-                            xg_tuple = tuple(xg_best_board)
-                            if re_best_tuple != xg_tuple:
-                                xg_best_eq = float(checker_analysis[0]["equity"])
-                                xg_eq_of_re_pick = None
-                                for xg_m in checker_analysis:
-                                    if tuple(_normalize_bar(list(xg_m["board"]))) == re_best_tuple:
-                                        xg_eq_of_re_pick = float(xg_m["equity"])
-                                        break
-                                if xg_eq_of_re_pick is not None:
-                                    measured = max(0.0, xg_best_eq - xg_eq_of_re_pick)
-                                    if measured > 0.0:
-                                        disputes.append(Dispute(
-                                            file=file_name,
-                                            game_number=game_number,
-                                            turn_number=turn["turn_number"],
-                                            turn_player=player,
-                                            deciding_player=player,
-                                            decision_type="checker",
-                                            board=board,
-                                            dice=[int(d1), int(d2)],
-                                            cube_value=mid_cube_value,
-                                            cube_owner=mid_cube_owner_mover,
-                                            away1=away_mover, away2=away_opp,
-                                            is_crawford=is_crawford,
-                                            sage_choice={"board": list(re_best_board)},
-                                            xg_choice={"board": xg_best_board},
-                                            xg_measured_error=measured,
-                                        ))
-
-        if cube_action == "double/take":
-            cube_owner_user = "player" if player == "bot" else "opponent"
+        if turn.get("cube_action") == "double/take":
             cube_value *= 2
+            cube_owner_user = "player" if player == "bot" else "opponent"
+            spot.update(cube_value=cube_value, cube_owner=_owner_relative_to(cube_owner_user, player))
+        if spot["board"] is not None:
+            disputes.append(_checker_dispute(turn, spot, re_eval))
 
-    return disputes
+    return [d for d in disputes if d is not None]
 
 
 # ---------------------------------------------------------------------------
@@ -963,97 +881,68 @@ def _write_rollout_record(
 # ---------------------------------------------------------------------------
 
 
-def _run_rollout_phase(
-    all_disputes: list[Dispute], args: argparse.Namespace, *, match_mode: bool,
-) -> None:
-    if args.skip_rollouts:
-        print("\n--skip-rollouts: stopping before rollout phase.")
-        return
-    if not all_disputes:
-        print("\nNo disputes; nothing to roll out.")
-        return
+def _rollout_tag(dispute: Dispute) -> str:
+    if dispute.game_number is None:
+        turn = f"turn {dispute.turn_number}"
+    else:
+        turn = f"g{dispute.game_number} t{dispute.turn_number}"
+    return f"{dispute.file} {turn} {dispute.decision_type} ({dispute.deciding_player})"
 
-    rollout_file = args.rollout_file or (args.folder / _DEFAULT_ROLLOUT_FILENAME)
-    done = _load_done_rollouts(rollout_file, threshold=args.threshold, match_mode=match_mode)
-    todo = [d for d in all_disputes if _dispute_key(d) not in done]
-    print(f"\nRollouts: {len(done)} already done, {len(todo)} remaining.")
-    print(f"Output file: {rollout_file}")
 
-    if args.limit is not None and args.limit >= 0:
-        todo = todo[: args.limit]
-        print(f"--limit applied: rolling out only the first {len(todo)}.")
-
-    if todo:
-        n_to_roll = sum(1 for d in todo if d.xg_measured_error > args.threshold)
-        n_to_skip = len(todo) - n_to_roll
+def _roll_out_or_skip(analyzer, dispute: Dispute, cube_cache: dict, tag: str, threshold: float) -> dict:
+    """Roll out one dispute, or return a stub when XG's error is below the threshold."""
+    if dispute.xg_measured_error <= threshold:
         print(
-            f"Threshold {args.threshold:.4f}: "
-            f"{n_to_roll} will be rolled out, {n_to_skip} skipped "
-            f"(assumed Neongammon wrong)."
+            f"{tag}: skipped (xg_err={dispute.xg_measured_error:.4f} <= {threshold:.4f})",
+            flush=True,
         )
-        if args.dry_run:
-            print(f"\n--dry-run: would roll out {n_to_roll} disputes. Stopping.")
-            return
-        rollout_file.parent.mkdir(parents=True, exist_ok=True)
-        analyzer = None
-        if n_to_roll > 0:
+        return _below_threshold_stub(dispute, threshold)
+    context = "" if dispute.game_number is None else (
+        f", away1={dispute.away1} away2={dispute.away2} craw={dispute.is_crawford}"
+    )
+    print(f"{tag}: rolling out (xg_err={dispute.xg_measured_error:.4f}{context})...", flush=True)
+    try:
+        return _run_rollout_for_dispute(analyzer, dispute, cube_cache)
+    except (RuntimeError, ValueError, OSError) as e:
+        return {"error": f"exception: {type(e).__name__}: {e}"}
+
+
+def _roll_out_disputes(
+    todo: list[Dispute], args: argparse.Namespace, rollout_file: Path, done: dict[str, dict],
+) -> None:
+    """Roll out the disputes, appending each result to the file and to ``done``."""
+    rollout_file.parent.mkdir(parents=True, exist_ok=True)
+    analyzer = None
+    if any(d.xg_measured_error > args.threshold for d in todo):
+        print(
+            f"Building rollout analyzer "
+            f"({args.n_trials} trials, full play-out, 3-ply throughout)..."
+        )
+        analyzer = _build_rollout_analyzer(
+            seed=args.rollout_seed, n_threads=args.rollout_threads,
+            n_trials=args.n_trials,
+        )
+    cube_cache: dict = {}
+    for i, dispute in enumerate(todo, 1):
+        tag = f"[{i}/{len(todo)}] {_rollout_tag(dispute)}"
+        r = _roll_out_or_skip(analyzer, dispute, cube_cache, tag, args.threshold)
+        done[_dispute_key(dispute)] = _write_rollout_record(rollout_file, dispute, r)
+        if "net_contribution" in r:
             print(
-                f"Building rollout analyzer "
-                f"({args.n_trials} trials, full play-out, 3-ply throughout)..."
+                f"    sage_err={r.get('sage_error', 0):.4f}  "
+                f"xg_err={r.get('xg_error', 0):.4f}  "
+                f"net={r.get('net_contribution', 0):+.4f}  "
+                f"case={r.get('case', '?')}",
+                flush=True,
             )
-            analyzer = _build_rollout_analyzer(
-                seed=args.rollout_seed, n_threads=args.rollout_threads,
-                n_trials=args.n_trials,
-            )
-        cube_cache: dict = {}
-        for i, dispute in enumerate(todo, 1):
-            if match_mode:
-                tag = (
-                    f"[{i}/{len(todo)}] {dispute.file} g{dispute.game_number} "
-                    f"t{dispute.turn_number} {dispute.decision_type} "
-                    f"({dispute.deciding_player})"
-                )
-            else:
-                tag = (
-                    f"[{i}/{len(todo)}] {dispute.file} turn {dispute.turn_number} "
-                    f"{dispute.decision_type} ({dispute.deciding_player})"
-                )
-            if dispute.xg_measured_error <= args.threshold:
-                print(
-                    f"{tag}: skipped (xg_err={dispute.xg_measured_error:.4f} "
-                    f"<= {args.threshold:.4f})",
-                    flush=True,
-                )
-                rollout_result = _below_threshold_stub(dispute, args.threshold)
-            else:
-                ctx_suffix = (
-                    f", away1={dispute.away1} away2={dispute.away2} craw={dispute.is_crawford}"
-                    if match_mode else ""
-                )
-                print(
-                    f"{tag}: rolling out (xg_err={dispute.xg_measured_error:.4f}{ctx_suffix})...",
-                    flush=True,
-                )
-                try:
-                    rollout_result = _run_rollout_for_dispute(analyzer, dispute, cube_cache)
-                except (RuntimeError, ValueError, OSError) as e:
-                    rollout_result = {"error": f"exception: {type(e).__name__}: {e}"}
-            rec = _write_rollout_record(rollout_file, dispute, rollout_result)
-            done[_dispute_key(dispute)] = rec
+        else:
+            print(f"    error: {r.get('error', 'unknown')}", flush=True)
 
-            r = rec["rollout"]
-            if "net_contribution" in r:
-                print(
-                    f"    sage_err={r.get('sage_error', 0):.4f}  "
-                    f"xg_err={r.get('xg_error', 0):.4f}  "
-                    f"net={r.get('net_contribution', 0):+.4f}  "
-                    f"case={r.get('case', '?')}",
-                    flush=True,
-                )
-            else:
-                print(f"    error: {r.get('error', 'unknown')}", flush=True)
 
-    # Summary across rolled-out disputes only.
+def _print_rollout_summary(
+    all_disputes: list[Dispute], done: dict[str, dict], threshold: float,
+) -> None:
+    """Summarize the disputes that were rolled out."""
     cases: Counter = Counter()
     sage_errs: list[float] = []
     xg_errs: list[float] = []
@@ -1080,7 +969,7 @@ def _run_rollout_phase(
     n = len(sage_errs)
     print()
     print(f"Rolled-out disputes: {n}    "
-          f"(skipped {skipped_no_info} below xg_err <= {args.threshold:.4f}, "
+          f"(skipped {skipped_no_info} below xg_err <= {threshold:.4f}, "
           f"pending {pending}, errored {len(errored)})")
     if errored:
         print(f"  Errored (first 5): {errored[:5]}")
@@ -1107,6 +996,210 @@ def _run_rollout_phase(
     print(f"  XG:   {avg_xg:.4f}    (sum {sum(xg_errs):.4f} over {n} disputes)")
     print(f"  Diff (Neongammon - XG):    {(avg_sage - avg_xg):+.4f}")
     print("  Sign: positive = XG is the better player; negative = Neongammon is better.")
+
+
+def _run_rollout_phase(
+    all_disputes: list[Dispute], args: argparse.Namespace, *, match_mode: bool,
+) -> None:
+    if args.skip_rollouts:
+        print("\n--skip-rollouts: stopping before rollout phase.")
+        return
+    if not all_disputes:
+        print("\nNo disputes; nothing to roll out.")
+        return
+
+    rollout_file = args.rollout_file or (args.folder / _DEFAULT_ROLLOUT_FILENAME)
+    done = _load_done_rollouts(rollout_file, threshold=args.threshold, match_mode=match_mode)
+    todo = [d for d in all_disputes if _dispute_key(d) not in done]
+    print(f"\nRollouts: {len(done)} already done, {len(todo)} remaining.")
+    print(f"Output file: {rollout_file}")
+
+    if args.limit is not None and args.limit >= 0:
+        todo = todo[: args.limit]
+        print(f"--limit applied: rolling out only the first {len(todo)}.")
+
+    if todo:
+        n_to_roll = sum(1 for d in todo if d.xg_measured_error > args.threshold)
+        print(
+            f"Threshold {args.threshold:.4f}: "
+            f"{n_to_roll} will be rolled out, {len(todo) - n_to_roll} skipped "
+            f"(assumed Neongammon wrong)."
+        )
+        if args.dry_run:
+            print(f"\n--dry-run: would roll out {n_to_roll} disputes. Stopping.")
+            return
+        _roll_out_disputes(todo, args, rollout_file, done)
+
+    _print_rollout_summary(all_disputes, done, args.threshold)
+
+
+# ---------------------------------------------------------------------------
+# PR aggregation
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _ReEvalCache:
+    """The re-analysis cache of this run and the settings that go with it."""
+
+    path: Path
+    n_threads: int
+    entries: dict[str, dict]
+
+    def __post_init__(self) -> None:
+        self._loaded = self._count_kinds()
+
+    def _count_kinds(self) -> Counter:
+        return Counter(entry["kind"] for entry in self.entries.values())
+
+    def find_disputes(self, file_name: str, turns: list[dict], **game) -> list[Dispute]:
+        return _find_disputes_in_game(
+            file_name, turns, self.entries, self.path, self.n_threads, **game)
+
+    def print_settings(self) -> None:
+        print(f"\nRe-analysis level: {_RE_EVAL_LEVEL}")
+        print(f"Re-analysis cache: {self.path}")
+        print(f"  pre-loaded entries: {self._loaded.total()}")
+
+    def print_new_entries(self) -> None:
+        new = self._count_kinds() - self._loaded
+        print(
+            f"\n{_RE_EVAL_LEVEL} re-analysis: {new['checker']} checker + "
+            f"{new['cube']} cube positions computed this run "
+            f"(cache size now {len(self.entries)})."
+        )
+
+
+def _pr(total_err: float, total_dec: int) -> float:
+    return total_err / total_dec * 500.0 if total_dec > 0 else float("nan")
+
+
+def _pr_text(pr: float) -> str:
+    return "  nan" if math.isnan(pr) else f"{pr:.2f}"
+
+
+def _pr_spread(prs: list[float], if_empty: float) -> tuple[float, float, float]:
+    """Return (mean, standard deviation, SEM) of the games or matches with decisions."""
+    valid = [p for p in prs if not math.isnan(p)]
+    if not valid:
+        return float("nan"), if_empty, if_empty
+    std = statistics.stdev(valid) if len(valid) > 1 else 0.0
+    return statistics.mean(valid), std, std / math.sqrt(len(valid))
+
+
+def _aggregate_match_files(xg_files: list[Path], re_eval: _ReEvalCache) -> list[Dispute]:
+    """Print the PR of every game and match, and return the disputes."""
+    print(
+        f"{'file':<22} {'game':>4} {'pr':>7} "
+        f"{'tot err':>9} {'tot dec':>7} "
+        f"{'sc1':>4} {'sc2':>4} {'craw':>5}"
+    )
+    print("-" * 70)
+    re_eval.print_settings()
+    print()
+
+    disputes: list[Dispute] = []
+    per_match_pr: list[float] = []
+    per_game_pr: list[float] = []
+    sum_err = 0.0
+    sum_dec = 0
+    for xg_path in xg_files:
+        match_data = parse_xg_match(xg_path.read_bytes())
+        match_err = 0.0
+        match_dec = 0
+        for game in match_data["games"]:
+            s = compute_game_pr_stats(game["turns"])
+            per_game_pr.append(s["pr"])
+            match_err += s["total_err"]
+            match_dec += s["total_dec"]
+            print(
+                f"{xg_path.name:<22} {game['game_number']:>4} {_pr_text(s['pr']):>7} "
+                f"{s['total_err']:>9.4f} {s['total_dec']:>7} "
+                f"{game['score1_start']:>4} {game['score2_start']:>4} "
+                f"{'Y' if game['crawford_apply'] else '-':>5}"
+            )
+            disputes.extend(re_eval.find_disputes(
+                xg_path.name, game["turns"],
+                game_number=game["game_number"],
+                score1_start=game["score1_start"],
+                score2_start=game["score2_start"],
+                match_length=int(match_data.get("match_length", 0)),
+                is_crawford=game["crawford_apply"],
+            ))
+
+        sum_err += match_err
+        sum_dec += match_dec
+        per_match_pr.append(_pr(match_err, match_dec))
+        print(
+            f"  -> match aggregate: err={match_err:.4f} "
+            f"dec={match_dec} pr={per_match_pr[-1]:.3f}"
+        )
+
+    re_eval.print_new_entries()
+    print()
+    print("=" * 60)
+    print("Aggregate stats")
+    print("=" * 60)
+    mean_match, std_match, sem_match = _pr_spread(per_match_pr, if_empty=float("nan"))
+    mean_game, std_game, _ = _pr_spread(per_game_pr, if_empty=float("nan"))
+    print(f"Matches:                  {len(per_match_pr)}")
+    print(f"Games:                    {len(per_game_pr)}")
+    print(f"Per-match PR mean:        {mean_match:.3f}")
+    print(f"Per-match PR std dev:     {std_match:.3f}")
+    print(f"Per-match PR SEM:         {sem_match:.3f}")
+    print(f"Per-game  PR mean:        {mean_game:.3f}")
+    print(f"Per-game  PR std dev:     {std_game:.3f}")
+    print(f"Total errors summed:      {sum_err:.4f}")
+    print(f"Total decisions:          {sum_dec}")
+    print(f"Aggregate PR (across all decisions): {_pr(sum_err, sum_dec):.3f}")
+    return disputes
+
+
+def _aggregate_money_files(xg_files: list[Path], re_eval: _ReEvalCache) -> list[Dispute]:
+    """Print the PR of every money game, and return the disputes."""
+    header = (
+        f"{'file':<16} "
+        f"{'P1 err':>9} {'P1 dec':>7} "
+        f"{'P2 err':>9} {'P2 dec':>7} "
+        f"{'tot err':>9} {'tot dec':>7} "
+        f"{'PR':>7}"
+    )
+    print(header)
+    print("-" * len(header))
+    re_eval.print_settings()
+
+    disputes: list[Dispute] = []
+    per_game_pr: list[float] = []
+    sum_err = 0.0
+    sum_dec = 0
+    for xg_path in xg_files:
+        turns = parse_xg_game(xg_path.read_bytes())
+        s = compute_game_pr_stats(turns)
+        per_game_pr.append(s["pr"])
+        sum_err += s["total_err"]
+        sum_dec += s["total_dec"]
+        print(
+            f"{xg_path.name:<16} "
+            f"{s['user_err']:>9.4f} {s['user_dec']:>7} "
+            f"{s['bot_err']:>9.4f} {s['bot_dec']:>7} "
+            f"{s['total_err']:>9.4f} {s['total_dec']:>7} "
+            f"{_pr_text(s['pr']):>7}"
+        )
+        disputes.extend(re_eval.find_disputes(xg_path.name, turns))
+
+    re_eval.print_new_entries()
+    mean_pr, std_pr, sem_pr = _pr_spread(per_game_pr, if_empty=0.0)
+    print("-" * len(header))
+    print()
+    print(f"Games:                {len(per_game_pr)}")
+    print(f"Per-game PR mean:     {mean_pr:.3f}")
+    print(f"Per-game PR std dev:  {std_pr:.3f}")
+    print(f"Per-game PR SEM:      {sem_pr:.3f}")
+    print()
+    print(f"Total errors summed:  {sum_err:.4f}")
+    print(f"Total decisions:      {sum_dec}")
+    print(f"Aggregate PR:         {_pr(sum_err, sum_dec):.3f}")
+    return disputes
 
 
 # ---------------------------------------------------------------------------
@@ -1208,10 +1301,9 @@ def main(argv: list[str] | None = None, *, default_mode: str = "money") -> None:
     if args.folder is None:
         args.folder = _DEFAULT_MATCH_DIR if match_mode else _DEFAULT_MONEY_DIR
 
-    global _RE_EVAL_LEVEL, _TWO_T_EVAL_LEVEL, _RE_EVAL_TRUNC_DEPTH
+    global _RE_EVAL_LEVEL, _RE_EVAL_TRUNC_DEPTH
     global _re_eval_analyzer
     _RE_EVAL_LEVEL = args.re_eval_level
-    _TWO_T_EVAL_LEVEL = args.re_eval_level
     _RE_EVAL_TRUNC_DEPTH = args.re_eval_trunc_depth
     _re_eval_analyzer = None
 
@@ -1225,174 +1317,17 @@ def main(argv: list[str] | None = None, *, default_mode: str = "money") -> None:
         or (args.folder / _re_eval_cache_filename(_RE_EVAL_LEVEL))
     )
     re_eval_cache_path.parent.mkdir(parents=True, exist_ok=True)
-    re_eval_cache = _load_re_eval_cache(re_eval_cache_path, match_mode=match_mode)
-
-    all_disputes: list[Dispute] = []
-    re_eval_misses = {"checker": 0, "cube": 0}
+    re_eval = _ReEvalCache(
+        re_eval_cache_path, args.re_eval_threads,
+        _load_re_eval_cache(re_eval_cache_path, match_mode=match_mode),
+    )
 
     if match_mode:
         print(f"Scanning {len(xg_files)} .xg match files in {args.folder}\n")
-        print(
-            f"{'file':<22} {'game':>4} {'pr':>7} "
-            f"{'tot err':>9} {'tot dec':>7} "
-            f"{'sc1':>4} {'sc2':>4} {'craw':>5}"
-        )
-        print("-" * 70)
-        print(f"\nRe-analysis level: {_RE_EVAL_LEVEL}")
-        print(f"Re-analysis cache: {re_eval_cache_path}")
-        print(f"  pre-loaded entries: {len(re_eval_cache)}\n")
-
-        def _match_progress(file, game, turn_number, kind):
-            key = _re_eval_cache_key(file, turn_number, kind, game_number=game)
-            if key not in re_eval_cache:
-                re_eval_misses[kind] += 1
-
-        per_match_pr: list[float] = []
-        per_game_pr: list[float] = []
-        sum_err_all = 0.0
-        sum_dec_all = 0
-
-        for xg_path in xg_files:
-            match_data = parse_xg_match(xg_path.read_bytes())
-            match_length = int(match_data.get("match_length", 0))
-            match_sum_err = 0.0
-            match_sum_dec = 0
-
-            for game in match_data["games"]:
-                turns = game["turns"]
-                s = compute_game_pr_stats(turns)
-                per_game_pr.append(s["pr"])
-                match_sum_err += s["total_err"]
-                match_sum_dec += s["total_dec"]
-                pr_text = f"{s['pr']:.2f}" if not math.isnan(s["pr"]) else "  nan"
-                craw_text = "Y" if game["crawford_apply"] else "-"
-                print(
-                    f"{xg_path.name:<22} {game['game_number']:>4} {pr_text:>7} "
-                    f"{s['total_err']:>9.4f} {s['total_dec']:>7} "
-                    f"{game['score1_start']:>4} {game['score2_start']:>4} "
-                    f"{craw_text:>5}"
-                )
-                all_disputes.extend(_find_disputes_in_game(
-                    xg_path.name, turns,
-                    re_eval_cache, re_eval_cache_path, args.re_eval_threads,
-                    game_number=game["game_number"],
-                    score1_start=game["score1_start"],
-                    score2_start=game["score2_start"],
-                    match_length=match_length,
-                    is_crawford=game["crawford_apply"],
-                    progress_cb=_match_progress,
-                ))
-
-            sum_err_all += match_sum_err
-            sum_dec_all += match_sum_dec
-            match_pr = (match_sum_err / match_sum_dec * 500.0) if match_sum_dec > 0 else float("nan")
-            per_match_pr.append(match_pr)
-            print(
-                f"  -> match aggregate: err={match_sum_err:.4f} "
-                f"dec={match_sum_dec} pr={match_pr:.3f}"
-            )
-
-        print(
-            f"\n{_RE_EVAL_LEVEL} re-analysis: {re_eval_misses['checker']} checker "
-            f"+ {re_eval_misses['cube']} cube positions computed this run "
-            f"(cache size now {len(re_eval_cache)})."
-        )
-        print()
-        print("=" * 60)
-        print("Aggregate stats")
-        print("=" * 60)
-
-        valid_match_pr = [p for p in per_match_pr if not math.isnan(p)]
-        valid_game_pr = [p for p in per_game_pr if not math.isnan(p)]
-        if valid_match_pr:
-            mean_match = statistics.mean(valid_match_pr)
-            std_match = statistics.stdev(valid_match_pr) if len(valid_match_pr) > 1 else 0.0
-            sem_match = std_match / math.sqrt(len(valid_match_pr))
-        else:
-            mean_match = std_match = sem_match = float("nan")
-        if valid_game_pr:
-            mean_game = statistics.mean(valid_game_pr)
-            std_game = statistics.stdev(valid_game_pr) if len(valid_game_pr) > 1 else 0.0
-        else:
-            mean_game = std_game = float("nan")
-        agg_pr = (sum_err_all / sum_dec_all * 500.0) if sum_dec_all > 0 else float("nan")
-
-        print(f"Matches:                  {len(per_match_pr)}")
-        print(f"Games:                    {len(per_game_pr)}")
-        print(f"Per-match PR mean:        {mean_match:.3f}")
-        print(f"Per-match PR std dev:     {std_match:.3f}")
-        print(f"Per-match PR SEM:         {sem_match:.3f}")
-        print(f"Per-game  PR mean:        {mean_game:.3f}")
-        print(f"Per-game  PR std dev:     {std_game:.3f}")
-        print(f"Total errors summed:      {sum_err_all:.4f}")
-        print(f"Total decisions:          {sum_dec_all}")
-        print(f"Aggregate PR (across all decisions): {agg_pr:.3f}")
+        all_disputes = _aggregate_match_files(xg_files, re_eval)
     else:
         print(f"Scanning {len(xg_files)} .xg files in {args.folder}\n")
-        header = (
-            f"{'file':<16} "
-            f"{'P1 err':>9} {'P1 dec':>7} "
-            f"{'P2 err':>9} {'P2 dec':>7} "
-            f"{'tot err':>9} {'tot dec':>7} "
-            f"{'PR':>7}"
-        )
-        print(header)
-        print("-" * len(header))
-        print(f"\nRe-analysis level: {_RE_EVAL_LEVEL}")
-        print(f"Re-analysis cache: {re_eval_cache_path}")
-        print(f"  pre-loaded entries: {len(re_eval_cache)}")
-
-        def _money_progress(file, turn_number, kind):
-            key = _re_eval_cache_key(file, turn_number, kind, game_number=None)
-            if key not in re_eval_cache:
-                re_eval_misses[kind] += 1
-
-        per_game_pr = []
-        sum_err = 0.0
-        sum_dec = 0
-
-        for xg_path in xg_files:
-            turns = parse_xg_game(xg_path.read_bytes())
-            s = compute_game_pr_stats(turns)
-            per_game_pr.append(s["pr"])
-            sum_err += s["total_err"]
-            sum_dec += s["total_dec"]
-            pr_text = f"{s['pr']:.2f}" if not math.isnan(s["pr"]) else "  nan"
-            print(
-                f"{xg_path.name:<16} "
-                f"{s['user_err']:>9.4f} {s['user_dec']:>7} "
-                f"{s['bot_err']:>9.4f} {s['bot_dec']:>7} "
-                f"{s['total_err']:>9.4f} {s['total_dec']:>7} "
-                f"{pr_text:>7}"
-            )
-            all_disputes.extend(_find_disputes_in_game(
-                xg_path.name, turns,
-                re_eval_cache, re_eval_cache_path, args.re_eval_threads,
-                progress_cb=_money_progress,
-            ))
-
-        print(
-            f"\n{_RE_EVAL_LEVEL} re-analysis: {re_eval_misses['checker']} checker + "
-            f"{re_eval_misses['cube']} cube positions computed this run "
-            f"(cache size now {len(re_eval_cache)})."
-        )
-
-        valid_pr = [p for p in per_game_pr if not math.isnan(p)]
-        mean_pr = statistics.mean(valid_pr) if valid_pr else float("nan")
-        std_pr = statistics.stdev(valid_pr) if len(valid_pr) > 1 else 0.0
-        sem_pr = std_pr / math.sqrt(len(valid_pr)) if valid_pr else 0.0
-        agg_pr = (sum_err / sum_dec * 500.0) if sum_dec > 0 else float("nan")
-
-        print("-" * len(header))
-        print()
-        print(f"Games:                {len(per_game_pr)}")
-        print(f"Per-game PR mean:     {mean_pr:.3f}")
-        print(f"Per-game PR std dev:  {std_pr:.3f}")
-        print(f"Per-game PR SEM:      {sem_pr:.3f}")
-        print()
-        print(f"Total errors summed:  {sum_err:.4f}")
-        print(f"Total decisions:      {sum_dec}")
-        print(f"Aggregate PR:         {agg_pr:.3f}")
+        all_disputes = _aggregate_money_files(xg_files, re_eval)
 
     by_type = Counter(d.decision_type for d in all_disputes)
     print()
