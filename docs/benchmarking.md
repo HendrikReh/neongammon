@@ -111,6 +111,11 @@ candidates all happen to be in the file, and those lean towards positions
 shared between many games: Stage 5 2-ply scores 3.37 on the sample but 5.27
 on those 4,233 extras.
 
+The saved decisions include 184 from games that were already over, because the
+generator noticed the end of a game one turn late until 2026-12-23. Eight of
+them are scored in the sample; leaving them out raises the Stage 11R PR by less
+than 0.01.
+
 Measured 2026-11-18 (5,140 scored decisions; the 1,804 with a single legal
 move are skipped). `score_benchmark_pr.py` plays bearoff positions from the
 bearoff database, as the engine and GNUbg do; `--no-bearoff` scores the raw

@@ -78,11 +78,6 @@ def cube_owner_for(owner, player):
 # --- Game simulation ---
 
 
-def is_game_over(board):
-    """Check if player on roll has borne off all 15 checkers."""
-    return not any(n > 0 for n in board[1:])
-
-
 def roll_dice(rng):
     d1 = rng.randint(1, 6)
     d2 = rng.randint(1, 6)
@@ -107,12 +102,13 @@ def filter_candidates(candidates, equities, chosen_idx):
 def play_checkers(strategy, board, dice, equities_key):
     """Play the strategy's best move.
 
-    Returns (next_board, decision). next_board is flipped for the next player;
-    decision is None for forced moves, dances and trivial positions.
+    Returns (post_move_board, decision). The board is still from the mover's
+    side, so check for the end of the game before flipping it. decision is None
+    for forced moves, dances and trivial positions.
     """
     candidates = bgbot_cpp.possible_moves(board, *dice)
     if len(candidates) <= 1:
-        return bgbot_cpp.flip_board(candidates[0] if candidates else board), None
+        return list(candidates[0] if candidates else board), None
 
     equities = [strategy.evaluate_board(cand, board)['equity'] for cand in candidates]
     best_eq = max(equities)
@@ -128,7 +124,7 @@ def play_checkers(strategy, board, dice, equities_key):
             'chosen_idx': chosen_idx,
             'n_total_candidates': len(candidates),
         }
-    return bgbot_cpp.flip_board(candidates[best_idx]), decision
+    return list(candidates[best_idx]), decision
 
 
 def simulate_games_parallel(make_player, n_games, seed, n_workers):

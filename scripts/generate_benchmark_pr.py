@@ -29,12 +29,12 @@ import time
 
 import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
-from neongammon import STARTING_BOARD
+from neongammon import STARTING_BOARD, check_game_over, flip_board
 
 from benchmark_pr_common import (
     BENCHMARK_DIR, FILTER_MAX_MOVES, FILTER_THRESHOLD, LOGS_DIR, TRIVIAL_THRESHOLD,
-    add_model_arg, create_base_strategy, is_game_over, load_decisions, load_rollouts, load_weights,
-    log, play_checkers, roll_dice, simulate_games_parallel, tag_game, unique_candidates)
+    add_model_arg, create_base_strategy, load_decisions, load_rollouts, load_weights, log,
+    play_checkers, roll_dice, simulate_games_parallel, tag_game, unique_candidates)
 
 
 def simulate_game(strategy, rng, max_turns=300):
@@ -44,14 +44,15 @@ def simulate_game(strategy, rng, max_turns=300):
     """
     board = list(STARTING_BOARD)
     decisions = []
-    turn = 0
-    while turn < max_turns and not is_game_over(board):
-        board, decision = play_checkers(
+    for turn in range(max_turns):
+        post, decision = play_checkers(
             strategy, board, roll_dice(rng), 'candidate_equities_2ply')
         if decision is not None:
             decisions.append({**decision, 'turn': turn, 'player': turn % 2})
-        turn += 1
-    return decisions, turn
+        if check_game_over(post):
+            return decisions, turn + 1
+        board = flip_board(post)
+    return decisions, max_turns
 
 
 def create_rollout(base_strategy, args):
