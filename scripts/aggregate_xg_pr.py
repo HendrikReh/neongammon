@@ -53,20 +53,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# neongammon path setup — self-contained within the neongammon repo.
-# ---------------------------------------------------------------------------
-
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent          # = neongammon repo root
-_NEONGAMMON_PYTHON = _PROJECT_ROOT / "python"
-_BUILD_DIR = _PROJECT_ROOT / "build"
-
-for _p in (_NEONGAMMON_PYTHON, _BUILD_DIR):
-    sp = str(_p)
-    if sp not in sys.path:
-        sys.path.insert(0, sp)
-
+from repo_paths import PROJECT_ROOT
 
 from neongammon import TrialEvalConfig
 from neongammon.board import flip_board
@@ -77,8 +64,8 @@ from neongammon.xg_compare import (
     parse_xg_match,
 )
 
-_DEFAULT_MONEY_DIR = _PROJECT_ROOT / "logs" / "sage_vs_sage"
-_DEFAULT_MATCH_DIR = _PROJECT_ROOT / "logs" / "sage_vs_sage_match"
+_DEFAULT_MONEY_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage"
+_DEFAULT_MATCH_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage_match"
 _DEFAULT_DIR = _DEFAULT_MONEY_DIR
 _DEFAULT_ROLLOUT_FILENAME = "rollout_disputes.jsonl"
 

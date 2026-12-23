@@ -27,18 +27,10 @@ by turn index.
 from __future__ import annotations
 
 import json
-import os
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_SCRIPT_DIR = Path(os.path.dirname(os.path.abspath(__file__)))
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-_BUILD_DIR = _PROJECT_ROOT / "build"
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "python", _BUILD_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-
+from repo_paths import PROJECT_ROOT
 from neongammon import xg_file
 from neongammon.board import invert_probs
 
@@ -87,7 +79,7 @@ class BenchmarkPaths:
 
 
 def money_paths() -> BenchmarkPaths:
-    data = _PROJECT_ROOT / "data" / "money_benchmark"
+    data = PROJECT_ROOT / "data" / "money_benchmark"
     return BenchmarkPaths(
         name="money",
         dataset=data / "benchmark.json",
@@ -100,7 +92,7 @@ def money_paths() -> BenchmarkPaths:
 
 
 def match_paths(length: int = 5) -> BenchmarkPaths:
-    data = _PROJECT_ROOT / "data" / "match_benchmark" / f"{length}pt"
+    data = PROJECT_ROOT / "data" / "match_benchmark" / f"{length}pt"
     return BenchmarkPaths(
         name="match",
         dataset=data / "benchmark.json",

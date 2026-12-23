@@ -35,12 +35,7 @@ Usage:
 import argparse
 import json
 import logging
-import os
-import sys
 from pathlib import Path
-
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _SCRIPT_DIR)
 
 # benchmark_money supplies the scoring/aggregate/report helpers; benchmark_match
 # supplies the path layout. Both defer their neongammon imports, but we DO need the

@@ -51,18 +51,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 import time
 from collections import Counter
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    _sp = str(_p)
-    if _sp not in sys.path:
-        sys.path.insert(0, _sp)
-
+from repo_paths import PROJECT_ROOT
 import export_folder_benchmark_xg as fx
 from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER
 from neongammon import xg_file as xf
@@ -359,7 +352,7 @@ def cmd_score(args) -> None:
 
 
 COMPLETION_SHARD = "{slug}__compl_shard_{n:03d}.xg"
-DEFAULT_COMPLETION_DIR = _PROJECT_ROOT / "data" / "backgame_xg_completion"
+DEFAULT_COMPLETION_DIR = PROJECT_ROOT / "data" / "backgame_xg_completion"
 
 
 def cmd_complete(args) -> None:

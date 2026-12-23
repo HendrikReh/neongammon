@@ -30,17 +30,10 @@ Usage:
 """
 
 import sys
-import os
 import argparse
 import time
 
-# ---------------------------------------------------------------------------
-# Path setup
-# ---------------------------------------------------------------------------
-
-project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(project_dir, 'python'))
-sys.path.insert(0, os.path.join(project_dir, 'build'))
+import repo_paths  # noqa: F401  (sets sys.path)
 
 
 # ---------------------------------------------------------------------------

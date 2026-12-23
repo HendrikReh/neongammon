@@ -62,25 +62,19 @@ import argparse
 import json
 import math
 import random
-import sys
 import time
 from collections import Counter
 from functools import partial
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-
+from repo_paths import PROJECT_ROOT
 import export_folder_benchmark_xg as fx
 from neongammon import (STARTING_BOARD, BgBotAnalyzer, check_game_over, flip_board,
                     possible_moves, xg_file as xf)
 from xg_export_common import _templates, derive_half_moves, write_xg
 
-DEFAULT_TEMPLATES = (_PROJECT_ROOT / "data" / "xg_h2h" / "template.xg",
-                     _PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg")
+DEFAULT_TEMPLATES = (PROJECT_ROOT / "data" / "xg_h2h" / "template.xg",
+                     PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg")
 JACOBY, BEAVER = True, False
 PER_SHARD = 200
 MAX_TURNS = 2000

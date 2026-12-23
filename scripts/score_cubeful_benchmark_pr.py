@@ -29,18 +29,11 @@ import json
 import time
 import argparse
 
-# Setup import paths
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_dir = os.path.dirname(script_dir)
-build_dir = os.path.join(project_dir, 'build')
-
-sys.path.insert(0, build_dir)
-sys.path.insert(0, os.path.join(project_dir, 'python'))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 from neongammon.weights import WeightConfig
 
-DATA_DIR = os.path.join(project_dir, 'data')
+DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_cubeful_pr')
 
 FILTER_MAX_MOVES = 5

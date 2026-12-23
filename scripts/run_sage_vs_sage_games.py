@@ -34,11 +34,11 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
 
-from benchmark_common import _PROJECT_ROOT
+from repo_paths import PROJECT_ROOT
 from benchmark_money import _simulate_and_capture
 
 _LEVELS = ("1P", "2P", "3P", "4P", "1T", "2T", "3T")
-_DEFAULT_OUT_DIR = _PROJECT_ROOT / "logs" / "sage_vs_sage"
+_DEFAULT_OUT_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage"
 
 
 # ---------------------------------------------------------------------------

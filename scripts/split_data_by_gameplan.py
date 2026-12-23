@@ -16,20 +16,13 @@ Also creates purerace.bm (copy of race.bm) and purerace-train-data (copy of race
 """
 
 import os
-import sys
 import time
 
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_dir = os.path.dirname(script_dir)
-build_dir = os.path.join(project_dir, 'build')
-
-sys.path.insert(0, build_dir)
-sys.path.insert(0, os.path.join(project_dir, 'python'))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 from neongammon.data import board_from_gnubg_position_string
 
-DATA_DIR = os.path.join(project_dir, 'data')
+DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
 
 
 def split_benchmark_files():

@@ -23,29 +23,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Iterable, Sequence
 
-# ---------------------------------------------------------------------------
-# Self-contained neongammon repo path setup
-# ---------------------------------------------------------------------------
-
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent          # = neongammon repo root
-_NEONGAMMON_PYTHON = _PROJECT_ROOT / "python"
-_BUILD_DIR = _PROJECT_ROOT / "build"
-
-
-def ensure_repo_paths(*, include_scripts: bool = False) -> Path:
-    """Put repo-local ``python/``, ``build/``, and optionally ``scripts/`` on ``sys.path``."""
-    paths = [_NEONGAMMON_PYTHON, _BUILD_DIR]
-    if include_scripts:
-        paths.insert(0, _SCRIPT_DIR)
-    for p in paths:
-        sp = str(p)
-        if sp not in sys.path:
-            sys.path.insert(0, sp)
-    return _PROJECT_ROOT
-
-
-ensure_repo_paths(include_scripts=True)
+import repo_paths  # noqa: F401  (sets sys.path)
 
 
 # ---------------------------------------------------------------------------

@@ -24,16 +24,12 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
 import benchmark_common as bc
+from repo_paths import PROJECT_ROOT
 from benchmark_common import (  # noqa: F401
     BLUNDER_THRESHOLD,
     GAME_PLANS,
@@ -44,7 +40,6 @@ from benchmark_common import (  # noqa: F401
     TRIVIAL_SPREAD,
     CheckerCandidate,
     CubeAssessment,
-    _PROJECT_ROOT,
     _aggregate,
     _get_analyzer,
     _is_trivial_cube,
@@ -65,7 +60,7 @@ from benchmark_common import (  # noqa: F401
 # Output locations (all under neongammon/data/money_benchmark/)
 # ---------------------------------------------------------------------------
 
-_DATA_DIR = _PROJECT_ROOT / "data" / "money_benchmark"
+_DATA_DIR = PROJECT_ROOT / "data" / "money_benchmark"
 _BUILD_SUBDIR = _DATA_DIR / "build"
 _STAGE1_DIR = _BUILD_SUBDIR / "stage1"
 _STAGE2_FILE = _BUILD_SUBDIR / "stage2_3t.jsonl"

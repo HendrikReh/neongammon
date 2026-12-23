@@ -40,12 +40,7 @@ Usage:
 """
 
 import argparse
-import os
 import sys
-
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
 
 import benchmark_pr_xg_levels as levels
 import xg_dispute_analysis as dispute
