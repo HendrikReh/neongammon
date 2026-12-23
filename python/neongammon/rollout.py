@@ -202,23 +202,16 @@ class _RolloutAnalyzer(_CubelessBase):
         if self._cancel_event.is_set():
             raise RolloutCancelled()
 
-    def checker_play_analytics(
-        self, board, die1, die2, cube_value=1, cube_owner="centered",
-        progress_callback=None,
-        away1=0, away2=0, is_crawford=False, jacoby=True, beaver=True, max_cube_value=0,
-        force_boards=None, finalize_progress=None,
-    ) -> list[dict]:
-        # Only the cubeful wrapper runs the finalizing (promotion) phase, so
-        # there is nothing here to report against ``finalize_progress``.
-        del finalize_progress
-        candidates = bgbot_cpp.possible_moves(board, die1, die2)
-        if not candidates:
-            return []
+    def _select_for_rollout(
+        self, candidates, board, cube_owner, force_boards, **cube_kwargs,
+    ) -> tuple[list, set, list, list | None]:
+        """Pick the moves to roll out.
 
+        Returns ``(survivors, survivor boards, 1-ply scores, 2-ply scores)``; the
+        2-ply scores are None when the second filter stage did not run.
+        """
         scored_1ply = self._score_candidates(
-            candidates, board, cube_owner,
-            cube_value=cube_value, away1=away1, away2=away2,
-            is_crawford=is_crawford, jacoby=jacoby, max_cube_value=max_cube_value,
+            candidates, board, cube_owner, **cube_kwargs,
         )
 
         # Stage 1: 1-ply filter. If prefilter_threshold > 0, this is a loose
@@ -235,16 +228,11 @@ class _RolloutAnalyzer(_CubelessBase):
         # Stage 2: 2-ply rescore + TINY filter (only when prefilter is on and
         # more than one candidate survived stage 1).
         scored_2ply = None
-        scored_2ply_set: set = set()
         if self._prefilter_threshold > 0 and len(stage1_survivors) > 1:
             stage1_boards = [item[2] for item in stage1_survivors]
             scored_2ply = self._score_candidates(
-                stage1_boards, board, cube_owner,
-                cube_value=cube_value, away1=away1, away2=away2,
-                is_crawford=is_crawford, jacoby=jacoby, max_cube_value=max_cube_value,
-                strategy=self._strategy_2ply,
+                stage1_boards, board, cube_owner, strategy=self._strategy_2ply, **cube_kwargs,
             )
-            scored_2ply_set = {tuple(item[2]) for item in scored_2ply}
             survivors, survivor_set = self._filter_candidates(
                 scored_2ply, self.FILTER_THRESHOLD, self.FILTER_MAX_MOVES
             )
@@ -281,14 +269,31 @@ class _RolloutAnalyzer(_CubelessBase):
             if missing:
                 scored_missing = self._score_candidates(
                     missing, board, cube_owner,
-                    cube_value=cube_value, away1=away1, away2=away2,
-                    is_crawford=is_crawford, jacoby=jacoby, max_cube_value=max_cube_value,
-                    **({"strategy": self._strategy_2ply}
-                       if scored_2ply is not None else {}),
+                    strategy=None if scored_2ply is None else self._strategy_2ply, **cube_kwargs,
                 )
                 for item in scored_missing:
                     survivors.append(item)
                     survivor_set.add(tuple(item[2]))
+        return survivors, survivor_set, scored_1ply, scored_2ply
+
+    def checker_play_analytics(
+        self, board, die1, die2, cube_value=1, cube_owner="centered",
+        progress_callback=None,
+        away1=0, away2=0, is_crawford=False, jacoby=True, beaver=True, max_cube_value=0,
+        force_boards=None, finalize_progress=None,
+    ) -> list[dict]:
+        # Only the cubeful wrapper runs the finalizing (promotion) phase, so
+        # there is nothing here to report against ``finalize_progress``.
+        del finalize_progress
+        candidates = bgbot_cpp.possible_moves(board, die1, die2)
+        if not candidates:
+            return []
+
+        survivors, survivor_set, scored_1ply, scored_2ply = self._select_for_rollout(
+            candidates, board, cube_owner, force_boards,
+            cube_value=cube_value, away1=away1, away2=away2,
+            is_crawford=is_crawford, jacoby=jacoby, max_cube_value=max_cube_value,
+        )
         self._check_cancel()
 
         n_trials = self._rollout_config["n_trials"]
@@ -335,6 +340,7 @@ class _RolloutAnalyzer(_CubelessBase):
                         "probs": p,
                         "eval_level": "2-ply",
                     })
+        scored_2ply_set = {tuple(item[2]) for item in scored_2ply or ()}
         for _, cleq, b, p in scored_1ply:
             t = tuple(b)
             if t in survivor_set or t in scored_2ply_set:

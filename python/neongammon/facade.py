@@ -370,6 +370,128 @@ _UNSET: Any = _UnsetType()
 #: Half-moves after which a Stage 13 rollout trial ends (``trunc_depth`` in direct_cubeful_rollout.cpp).
 _DIRECT_MAX_TRIAL_STEPS = 200
 
+#: ``BgBotAnalyzer``'s rollout options and their defaults, in the order error messages list them.
+_ROLLOUT_OPTION_DEFAULTS: dict[str, Any] = {
+    "n_trials": 1296,
+    "truncation_depth": 0,
+    "decision_ply": 1,
+    "truncation_ply": -1,
+    "late_ply": -1,
+    "late_threshold": 20,
+    "checker": None,
+    "checker_late": None,
+    "cube": None,
+    "cube_late": None,
+    "ultra_late_threshold": 9999,
+    "target_se": 0.0,
+    "max_batches": 50,
+    "filter_max_moves": 5,
+    "filter_threshold": 0.08,
+    "prefilter_threshold": None,
+}
+
+
+def _resolve_rollout_options(eval_level: str, options: dict[str, Any]) -> dict[str, Any]:
+    """Fill in the defaults; raise ValueError for given options the level does not take."""
+    given = {name: options[name] for name in _ROLLOUT_OPTION_DEFAULTS if options[name] is not _UNSET}
+    if eval_level in _ROLLOUT_PRESET_LEVELS:
+        accepted = () if eval_level == "truncated1" else ("prefilter_threshold",)
+        ignored = [name for name in given if name not in accepted]
+        if ignored:
+            raise ValueError(
+                f"eval_level={eval_level!r} is a fixed rollout preset and does not accept "
+                f"{', '.join(ignored)}; use eval_level='rollout' for custom rollout settings"
+            )
+    elif eval_level in _FIXED_DEPTH_LEVELS:
+        ignored = [name for name in given if name not in ("filter_max_moves", "filter_threshold")]
+        if ignored:
+            raise ValueError(
+                f"eval_level={eval_level!r} does not accept rollout options "
+                f"({', '.join(ignored)}); use eval_level='rollout'"
+            )
+    return {**_ROLLOUT_OPTION_DEFAULTS, **given}
+
+
+def _check_direct_options(
+    options: dict[str, Any], cubeful: bool, cubeful_trial_moves: bool, cubeful_late_threshold: int,
+) -> None:
+    """Raise ValueError for settings a direct cubeful model (Stage 13) cannot follow."""
+    if not cubeful:
+        raise ValueError(
+            "direct_cubeful models (stage13) model cubeful equity directly and do not support cubeful=False"
+        )
+    if options["prefilter_threshold"] is not None:
+        raise ValueError(
+            "prefilter_threshold is not supported by direct_cubeful models (stage13), "
+            "which screen rollout candidates with a fixed 2-ply filter; use "
+            "filter_max_moves and filter_threshold with eval_level='rollout'"
+        )
+    # Stage 13 trials pick every move by cubeful equity at the configured
+    # plies. Accept only values that ask for that.
+    ultra_late_threshold = options["ultra_late_threshold"]
+    if ultra_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
+        raise ValueError(
+            f"ultra_late_threshold={ultra_late_threshold!r} is not supported by direct_cubeful "
+            "models (stage13), which have no late drop to 1-ply; use late_ply and "
+            f"late_threshold, or a value >= {_DIRECT_MAX_TRIAL_STEPS} for no drop"
+        )
+    if cubeful_late_threshold != 0 and cubeful_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
+        raise ValueError(
+            f"cubeful_late_threshold={cubeful_late_threshold!r} is not supported by direct_cubeful "
+            "models (stage13), which always pick trial moves by cubeful equity; use 0"
+        )
+    if not cubeful_trial_moves:
+        raise ValueError(
+            "cubeful_trial_moves=False is not supported by direct_cubeful models (stage13), "
+            "which always pick trial moves by cubeful equity"
+        )
+
+
+def _stage11r_prefilter_threshold(eval_level: str, options: dict[str, Any]) -> float:
+    """The 1-ply cull before the 2-ply filter of checker play; 0.0 turns it off.
+
+    On by default for truncated2, truncated3 and any non-truncated rollout: they
+    are expensive enough that filtering is worth the small 2-ply cost. 1T and
+    user-configured truncated rollouts are too cheap for it.
+    """
+    if options["prefilter_threshold"] is not None:
+        return float(options["prefilter_threshold"])
+    if eval_level == "rollout" and options["truncation_depth"] == 0:
+        # Keep the loose stage-1 cull comfortably wider than the final
+        # candidate filter so a widened filter_threshold (wide/gigantic search
+        # interval) is never strangled by the prefilter. The default filter
+        # (0.08) yields the historical 0.15.
+        return float(max(0.15, options["filter_threshold"] + 0.05))
+    return 0.15 if eval_level in ("truncated2", "truncated3") else 0.0
+
+
+def _stage11r_rollout_settings(eval_level: str, options: dict[str, Any]) -> dict[str, Any]:
+    """The ``_RolloutAnalyzer`` settings of a rollout level."""
+    if eval_level == "truncated1":
+        # 1T: 72 trials (2x36) -- a multiple of 36, so the first roll is
+        # exactly stratified. XG Roller's 42 is not, which 2x over-weights
+        # 6 ordered first rolls and biases the result (benchmark PR 2.23 ->
+        # 0.50 going 42 -> 72). Otherwise XG-Roller-style: trunc-5, 1-ply.
+        return dict(n_trials=72, truncation_depth=5, decision_ply=1, ultra_late_threshold=2)
+    if eval_level == "truncated2":
+        # 2T: trunc-7, 360 trials. Checker 2-ply on the first ply then
+        # 1-ply (late_threshold=1); cube 2-ply throughout; 2-ply truncation
+        # eval; no ultra-late 1-ply drop (ultra_late=9999). Beats XG Roller+
+        # (benchmark PR 0.89 -> 0.36). Was: late_threshold=2, ultra_late=2,
+        # 1-ply late cube + 1-ply truncation eval (the ply-drop economies
+        # that cost ~0.5 PR).
+        return dict(n_trials=360, truncation_depth=7, decision_ply=2, truncation_ply=2,
+                    late_ply=1, late_threshold=1, cube=bgbot_cpp.TrialEvalConfig(ply=2),
+                    ultra_late_threshold=9999)
+    if eval_level == "truncated3":
+        # 3T: trunc-7, 3-ply early then 2-ply late (ultra_late=9999 disables
+        # the 1-ply drop). Closer to XG Roller++. (Was trunc-5 / 1-ply late.)
+        return dict(n_trials=360, truncation_depth=7, decision_ply=3,
+                    late_ply=2, late_threshold=2, ultra_late_threshold=9999)
+    # cube_late is refused for Stage 11R; the prefilter is resolved separately.
+    return {name: value for name, value in options.items()
+            if name not in ("cube_late", "prefilter_threshold")}
+
 
 class BgBotAnalyzer:
     """High-level interface to the Neongammon bot engine.
@@ -467,7 +589,7 @@ class BgBotAnalyzer:
 
         eval_level = _canonical_eval_level(eval_level)
         parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
-        rollout_only_args = {
+        options = _resolve_rollout_options(eval_level, {
             "n_trials": n_trials,
             "truncation_depth": truncation_depth,
             "decision_ply": decision_ply,
@@ -481,65 +603,10 @@ class BgBotAnalyzer:
             "ultra_late_threshold": ultra_late_threshold,
             "target_se": target_se,
             "max_batches": max_batches,
-        }
-        if eval_level in _ROLLOUT_PRESET_LEVELS:
-            disallowed = {
-                **rollout_only_args,
-                "filter_max_moves": filter_max_moves,
-                "filter_threshold": filter_threshold,
-            }
-            if eval_level == "truncated1":
-                disallowed["prefilter_threshold"] = prefilter_threshold
-            ignored = [name for name, val in disallowed.items() if val is not _UNSET]
-            if ignored:
-                raise ValueError(
-                    f"eval_level={eval_level!r} is a fixed rollout preset and does not accept "
-                    f"{', '.join(ignored)}; use eval_level='rollout' for custom rollout settings"
-                )
-        elif eval_level in _FIXED_DEPTH_LEVELS:
-            disallowed = {
-                **rollout_only_args,
-                "prefilter_threshold": prefilter_threshold,
-            }
-            ignored = [name for name, val in disallowed.items() if val is not _UNSET]
-            if ignored:
-                raise ValueError(
-                    f"eval_level={eval_level!r} does not accept rollout options "
-                    f"({', '.join(ignored)}); use eval_level='rollout'"
-                )
-
-        if filter_max_moves is _UNSET:
-            filter_max_moves = 5
-        if filter_threshold is _UNSET:
-            filter_threshold = 0.08
-        if n_trials is _UNSET:
-            n_trials = 1296
-        if truncation_depth is _UNSET:
-            truncation_depth = 0
-        if decision_ply is _UNSET:
-            decision_ply = 1
-        if truncation_ply is _UNSET:
-            truncation_ply = -1
-        if late_ply is _UNSET:
-            late_ply = -1
-        if late_threshold is _UNSET:
-            late_threshold = 20
-        if checker is _UNSET:
-            checker = None
-        if checker_late is _UNSET:
-            checker_late = None
-        if cube is _UNSET:
-            cube = None
-        if cube_late is _UNSET:
-            cube_late = None
-        if ultra_late_threshold is _UNSET:
-            ultra_late_threshold = 9999
-        if prefilter_threshold is _UNSET:
-            prefilter_threshold = None
-        if target_se is _UNSET:
-            target_se = 0.0
-        if max_batches is _UNSET:
-            max_batches = 50
+            "filter_max_moves": filter_max_moves,
+            "filter_threshold": filter_threshold,
+            "prefilter_threshold": prefilter_threshold,
+        })
 
         self._models = _resolve_models(weights, models, bearoff_db)
         self._weights = self._models.weights
@@ -550,39 +617,8 @@ class BgBotAnalyzer:
         self._analyzer: Any = None  # Set unless _direct_analyzer is.
         self._epc_db_path: str | None = None
 
-        if self._weights.strategy_type != "direct_cubeful" and cube_late is not None:
-            raise TypeError(
-                "cube_late is only supported for direct_cubeful (stage13) rollouts"
-            )
         if self._weights.strategy_type == "direct_cubeful":
-            if not cubeful:
-                raise ValueError(
-                    "direct_cubeful models (stage13) model cubeful equity directly and do not support cubeful=False"
-                )
-            if prefilter_threshold is not None:
-                raise ValueError(
-                    "prefilter_threshold is not supported by direct_cubeful models (stage13), "
-                    "which screen rollout candidates with a fixed 2-ply filter; use "
-                    "filter_max_moves and filter_threshold with eval_level='rollout'"
-                )
-            # Stage 13 trials pick every move by cubeful equity at the configured
-            # plies. Accept only values that ask for that.
-            if ultra_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
-                raise ValueError(
-                    f"ultra_late_threshold={ultra_late_threshold!r} is not supported by direct_cubeful "
-                    "models (stage13), which have no late drop to 1-ply; use late_ply and "
-                    f"late_threshold, or a value >= {_DIRECT_MAX_TRIAL_STEPS} for no drop"
-                )
-            if cubeful_late_threshold != 0 and cubeful_late_threshold < _DIRECT_MAX_TRIAL_STEPS:
-                raise ValueError(
-                    f"cubeful_late_threshold={cubeful_late_threshold!r} is not supported by direct_cubeful "
-                    "models (stage13), which always pick trial moves by cubeful equity; use 0"
-                )
-            if not cubeful_trial_moves:
-                raise ValueError(
-                    "cubeful_trial_moves=False is not supported by direct_cubeful models (stage13), "
-                    "which always pick trial moves by cubeful equity"
-                )
+            _check_direct_options(options, cubeful, cubeful_trial_moves, cubeful_late_threshold)
             self._prefilter_threshold = 0.0
             self._cubeful_trial_moves = True
             self._cubeful_late_threshold = 0
@@ -590,169 +626,68 @@ class BgBotAnalyzer:
             # Stage 13 never consults the bearoff DB for evaluations.
             # Keep the resolved path available on demand for standalone epc().
             self._epc_db_path = self._models._db_path
-            plies = _direct_rollout_plies(
-                eval_level, decision_ply, late_ply, truncation_ply,
-                checker, checker_late, cube, cube_late,
-            )
-            is_ply_mode = eval_level in _FIXED_DEPTH_LEVELS
-            shared_engine = self._models.direct_engine() if is_ply_mode else None
-            self._direct_analyzer = DirectCubefulAnalyzer(
-                weights=self._weights,
-                eval_level=eval_level,
-                filter_max_moves=filter_max_moves,
-                filter_threshold=filter_threshold,
-                parallel_threads=parallel_threads,
-                n_trials=n_trials,
-                truncation_depth=truncation_depth,
-                late_threshold=late_threshold,
-                seed=seed,
-                target_se=target_se,
-                max_batches=max_batches,
-                engine=shared_engine,
-                **plies,
-            )
-            self._fast_cube_cls = partial(_FastCubeActionResult, self._direct_analyzer._engine)
-            self._fast_move_cls = partial(_FastMoveAnalysis, self._direct_analyzer._engine)
+            self._init_direct(options, parallel_threads, seed)
             return
-        # Two-stage checker_play filter: 1-ply loose cull (prefilter_threshold)
-        # then 2-ply TINY. Defaults to 0.15 for truncated2, truncated3, and
-        # any non-truncated rollout (eval_level="rollout" with
-        # truncation_depth=0); 0.0 (disabled, legacy single-stage 1-ply
-        # TINY) elsewhere. Rationale: the rollout is expensive enough at all
-        # those levels that pre-rollout filtering is worth the small 2-ply
-        # cost; 1T and user-configured truncated rollouts are cheap enough
-        # that the extra 2-ply scoring isn't worth it. User-supplied value
-        # overrides the per-level default.
-        if prefilter_threshold is None:
-            is_full_rollout = (
-                eval_level == "rollout" and truncation_depth == 0
+        if options["cube_late"] is not None:
+            raise TypeError(
+                "cube_late is only supported for direct_cubeful (stage13) rollouts"
             )
-            if is_full_rollout:
-                # Keep the loose stage-1 cull comfortably wider than the
-                # final candidate filter so a widened filter_threshold
-                # (wide/gigantic search interval) is never strangled by the
-                # prefilter. The default filter (0.08) yields the historical
-                # 0.15.
-                prefilter_threshold = max(0.15, filter_threshold + 0.05)
-            elif eval_level in ("truncated2", "truncated3"):
-                prefilter_threshold = 0.15
-            else:
-                prefilter_threshold = 0.0
-        self._prefilter_threshold = float(prefilter_threshold)
-        # Flag-gated cube-aware trial moves (see ROLLOUT.md). Default
-        # False keeps existing rollout behavior. When True, all rollout-based
-        # eval levels select trial moves by cubeful equity against the trial's
-        # cube state instead of cubeless equity.
+        self._prefilter_threshold = _stage11r_prefilter_threshold(eval_level, options)
+        # Pick trial moves by cubeful equity against the trial's cube state
+        # instead of cubeless equity (see docs/rollout.md).
         self._cubeful_trial_moves = bool(cubeful_trial_moves)
         # Per-move drop-to-cubeless threshold for full-game rollouts where
         # ultra_late_threshold=9999 keeps cubeful active for ~50 half-moves.
         # 0 = inherit from ultra_late_threshold (no separate drop).
         self._cubeful_late_threshold = int(cubeful_late_threshold)
         self._bearoff_db = self._models.bearoff_db
+        inner = self._stage11r_analyzer(options, parallel_threads, seed)
+        self._analyzer = _CubefulAnalyzer(inner) if cubeful else inner
 
-        if eval_level == "1ply":
-            inner: _CubelessBase = _OnePlyAnalyzer(
-                self._models, parallel_threads=parallel_threads,
-            )
-        elif eval_level in ("2ply", "3ply", "4ply"):
-            n_plies = int(eval_level[0])
-            inner = _MultiPlyAnalyzer(
-                self._models, n_plies=n_plies,
-                parallel_threads=parallel_threads,
-            )
-        elif eval_level == "truncated1":
-            # 1T: 72 trials (2x36) -- a multiple of 36, so the first roll is
-            # exactly stratified. XG Roller's 42 is not, which 2x over-weights
-            # 6 ordered first rolls and biases the result (benchmark PR 2.23 ->
-            # 0.50 going 42 -> 72). Otherwise XG-Roller-style: trunc-5, 1-ply.
-            inner = _RolloutAnalyzer(
-                self._models,
-                n_trials=72,
-                truncation_depth=5,
-                decision_ply=1,
-                n_threads=parallel_threads,
-                seed=seed,
-                ultra_late_threshold=2,
-                cubeful_trial_moves=self._cubeful_trial_moves,
-                cubeful_late_threshold=self._cubeful_late_threshold,
-            )
-        elif eval_level == "truncated2":
-            # 2T: trunc-7, 360 trials. Checker 2-ply on the first ply then
-            # 1-ply (late_threshold=1); cube 2-ply throughout; 2-ply truncation
-            # eval; no ultra-late 1-ply drop (ultra_late=9999). Beats XG Roller+
-            # (benchmark PR 0.89 -> 0.36). Was: late_threshold=2, ultra_late=2,
-            # 1-ply late cube + 1-ply truncation eval (the ply-drop economies
-            # that cost ~0.5 PR).
-            inner = _RolloutAnalyzer(
-                self._models,
-                n_trials=360,
-                truncation_depth=7,
-                decision_ply=2,
-                truncation_ply=2,
-                n_threads=parallel_threads,
-                seed=seed,
-                late_ply=1,
-                late_threshold=1,
-                cube=bgbot_cpp.TrialEvalConfig(ply=2),
-                ultra_late_threshold=9999,
-                cubeful_trial_moves=self._cubeful_trial_moves,
-                cubeful_late_threshold=self._cubeful_late_threshold,
-                prefilter_threshold=self._prefilter_threshold,
-            )
-        elif eval_level == "truncated3":
-            # 3T: trunc-7, 3-ply early then 2-ply late (ultra_late=9999 disables
-            # the 1-ply drop). Closer to XG Roller++. (Was trunc-5 / 1-ply late.)
-            inner = _RolloutAnalyzer(
-                self._models,
-                n_trials=360,
-                truncation_depth=7,
-                decision_ply=3,
-                n_threads=parallel_threads,
-                seed=seed,
-                late_ply=2,
-                late_threshold=2,
-                ultra_late_threshold=9999,
-                cubeful_trial_moves=self._cubeful_trial_moves,
-                cubeful_late_threshold=self._cubeful_late_threshold,
-                prefilter_threshold=self._prefilter_threshold,
-            )
-        else:  # "rollout"
-            inner = _RolloutAnalyzer(
-                self._models,
-                n_trials=n_trials,
-                truncation_depth=truncation_depth,
-                decision_ply=decision_ply,
-                truncation_ply=truncation_ply,
-                n_threads=parallel_threads,
-                seed=seed,
-                late_ply=late_ply,
-                late_threshold=late_threshold,
-                checker=checker,
-                checker_late=checker_late,
-                cube=cube,
-                ultra_late_threshold=ultra_late_threshold,
-                cubeful_trial_moves=self._cubeful_trial_moves,
-                cubeful_late_threshold=self._cubeful_late_threshold,
-                prefilter_threshold=self._prefilter_threshold,
-                target_se=target_se,
-                max_batches=max_batches,
-                filter_max_moves=filter_max_moves,
-                filter_threshold=filter_threshold,
-            )
+    def _init_direct(self, options: dict[str, Any], parallel_threads: int, seed: int) -> None:
+        """Create the Stage 13 analyzer."""
+        plies = _direct_rollout_plies(self._eval_level, **{name: options[name] for name in (
+            "decision_ply", "late_ply", "truncation_ply", "checker", "checker_late", "cube", "cube_late")})
+        is_ply_mode = self._eval_level in _FIXED_DEPTH_LEVELS
+        self._direct_analyzer = DirectCubefulAnalyzer(
+            weights=self._weights,
+            eval_level=self._eval_level,
+            parallel_threads=parallel_threads,
+            seed=seed,
+            engine=self._models.direct_engine() if is_ply_mode else None,
+            **{name: options[name] for name in (
+                "filter_max_moves", "filter_threshold", "n_trials", "truncation_depth",
+                "late_threshold", "target_se", "max_batches")},
+            **plies,
+        )
+        self._fast_cube_cls = partial(_FastCubeActionResult, self._direct_analyzer._engine)
+        self._fast_move_cls = partial(_FastMoveAnalysis, self._direct_analyzer._engine)
 
-        # Set bearoff DB on inner analyzer and its C++ strategies
+    def _stage11r_analyzer(self, options: dict[str, Any], parallel_threads: int, seed: int) -> _CubelessBase:
+        """Create the cubeless Stage 11R analyzer, with the bearoff database in its strategies."""
+        if self._eval_level == "1ply":
+            return _OnePlyAnalyzer(self._models, parallel_threads=parallel_threads)
+        if self._eval_level in _FIXED_DEPTH_LEVELS:
+            multi_ply = _MultiPlyAnalyzer(
+                self._models, n_plies=int(self._eval_level[0]), parallel_threads=parallel_threads,
+            )
+            if self._bearoff_db is not None:
+                bgbot_cpp.multipy_set_bearoff_db(multi_ply._strategy_nply, self._bearoff_db)
+            return multi_ply
+        rollout = _RolloutAnalyzer(
+            self._models,
+            n_threads=parallel_threads,
+            seed=seed,
+            cubeful_trial_moves=self._cubeful_trial_moves,
+            cubeful_late_threshold=self._cubeful_late_threshold,
+            prefilter_threshold=self._prefilter_threshold,
+            **_stage11r_rollout_settings(self._eval_level, options),
+        )
         if self._bearoff_db is not None:
-            if isinstance(inner, _MultiPlyAnalyzer):
-                bgbot_cpp.multipy_set_bearoff_db(inner._strategy_nply, self._bearoff_db)
-            elif isinstance(inner, _RolloutAnalyzer):
-                bgbot_cpp.rollout_set_bearoff_db(inner._rollout_strategy, self._bearoff_db)
-                if inner._strategy_2ply is not None:
-                    bgbot_cpp.multipy_set_bearoff_db(inner._strategy_2ply, self._bearoff_db)
-
-        if cubeful:
-            self._analyzer = _CubefulAnalyzer(inner)
-        else:
-            self._analyzer = inner
+            bgbot_cpp.rollout_set_bearoff_db(rollout._rollout_strategy, self._bearoff_db)
+            if rollout._strategy_2ply is not None:
+                bgbot_cpp.multipy_set_bearoff_db(rollout._strategy_2ply, self._bearoff_db)
+        return rollout
 
     @property
     def cube_vig(self) -> str:

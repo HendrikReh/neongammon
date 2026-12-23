@@ -17,7 +17,7 @@ from pathlib import Path
 from random import Random
 from statistics import NormalDist, covariance, mean, stdev, variance
 from time import perf_counter, process_time
-from typing import Any
+from typing import Any, NamedTuple
 
 from ._native import load_native
 from .board import STARTING_BOARD, flip_board
@@ -338,6 +338,111 @@ def _summarize(records, *, external_bot=False, alternate_openers=False, one_poin
     return summary
 
 
+class _Seat(NamedTuple):
+    """One player as given to :func:`run_head_to_head`."""
+
+    name: str  # "a" or "b"
+    bot: str
+    level: str
+    model: str | None
+    gammonless: bool | None  # None: decide under the game's own rules
+
+
+def _check_gammon_rules(seats: tuple[_Seat, _Seat], *, gammonless: bool, beaver: bool,
+                        match_length: int, reference_model: str | None) -> None:
+    """Raise ValueError unless both seats can play under the gammon and beaver rules."""
+    for seat in seats:
+        if seat.gammonless is not None and type(seat.gammonless) is not bool:
+            raise ValueError(f"gammonless_{seat.name} must be a bool or None")
+    for seat in seats:
+        if seat.gammonless is None or seat.gammonless == gammonless:
+            continue
+        if seat.bot != "sage":
+            raise ValueError(f"gammonless_{seat.name} requires a Sage seat")
+        if match_length:
+            raise ValueError(f"gammonless_{seat.name} requires unlimited play")
+        if seat.gammonless and not is_direct_cubeful_model(seat.model or PRODUCTION_MODEL):
+            raise ValueError(f"gammonless_{seat.name} requires a Stage 13 player")
+    if gammonless or beaver:
+        if any(seat.bot != "sage" for seat in seats):
+            raise ValueError("gammonless and beaver comparisons require two Sage seats")
+        if gammonless and any(not is_direct_cubeful_model(m or PRODUCTION_MODEL)
+                              for m in (*(seat.model for seat in seats), reference_model)):
+            raise ValueError("gammonless requires Stage 13 players and luck reference")
+
+
+def _player_info(seat: _Seat, *, gammonless: bool, match_length: int) -> dict[str, Any]:
+    """Validate a seat's bot, level and model and describe it for the report."""
+    if seat.bot not in _BOT_NAMES:
+        raise ValueError(f"Unknown bot {seat.bot!r}. Choose Sage, GNUbg or PureTD.")
+    if seat.level not in _EVAL_LEVELS:
+        raise ValueError("Choose an evaluation level from 1P–4P, 1T–3T, or R")
+    if seat.model is not None:
+        if seat.bot != "sage":
+            raise ValueError("--model-a/--model-b requires a Sage seat")
+        WeightConfig.from_model(seat.model)
+    info: dict[str, Any] = {"bot": seat.bot, "eval_level": seat.level}
+    if seat.bot == "sage":
+        info["model"] = seat.model or PRODUCTION_MODEL
+        if seat.gammonless is not None and seat.gammonless != gammonless:
+            info["decides_gammonless"] = seat.gammonless
+    elif seat.bot == "gnubg":
+        if seat.level not in GNUBG_PLIES_BY_LEVEL:
+            raise ValueError("GNUbg requires an evaluation level from 1P to 4P")
+        info["native_plies"] = GNUBG_PLIES_BY_LEVEL[seat.level]
+    else:
+        from .puretd import PURETD_PLIES_BY_LEVEL
+
+        if seat.level not in PURETD_PLIES_BY_LEVEL:
+            raise ValueError("PureTD requires an evaluation level of 1P or 2P")
+        if match_length:
+            raise ValueError("PureTD head-to-head supports unlimited games only")
+        info["native_plies"] = PURETD_PLIES_BY_LEVEL[seat.level]
+    return info
+
+
+def _gnubg_setup(uses_gnubg: bool, gnubg_cli, policy_factory) -> tuple[Any, dict | None]:
+    """The GNUbg executable to use and its description for the report."""
+    if policy_factory is not None:
+        if not uses_gnubg or not callable(policy_factory):
+            raise ValueError("A GNUbg policy factory requires a GNUbg player and a callable")
+        if gnubg_cli is not None:
+            raise ValueError("--gnubg-cli cannot be combined with a GNUbg policy factory")
+        return gnubg_cli, dict(getattr(policy_factory, "info", {}))
+    if not uses_gnubg:
+        return gnubg_cli, None
+    gnubg_cli = resolve_gnubg_cli(gnubg_cli)
+    return gnubg_cli, {"executable": gnubg_cli, "version": gnubg_version(gnubg_cli),
+                       "executable_sha256": sha256(Path(gnubg_cli).read_bytes()).hexdigest()}
+
+
+def _play_games(jobs, workers: int, runner_args: tuple) -> list[dict]:
+    """Play the scheduled games, in this process for one worker."""
+    if workers == 1:
+        runner = _GameRunner(*runner_args)
+        return [runner.play(*job) for job in jobs]
+    with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"),
+                             initializer=_initialize_worker, initargs=runner_args) as pool:
+        return _parallel_games(pool, jobs, workers)
+
+
+def _rules_info(config: GameConfig, start_board, start_board_perspective: str) -> dict[str, Any]:
+    """The report's ``rules``; optional ones appear only when used."""
+    rules: dict[str, Any] = {"jacoby": config.jacoby, "beaver": config.beaver,
+                             "max_cube_value": config.max_cube_value, "max_turns": config.max_turns}
+    if config.gammonless:
+        rules["gammonless"] = True
+    if config.match_length:
+        rules.update(match_length=config.match_length, start_scores=[config.score1, config.score2],
+                     is_crawford=config.is_crawford)
+    if start_board is not None:
+        rules.update(start_board=list(start_board), start_board_perspective=start_board_perspective,
+                     start_player_policy="alternating")
+    if config.first_roll is not None:
+        rules["first_roll"] = list(config.first_roll)
+    return rules
+
+
 def run_head_to_head(
     *, player_a: str = "1ply", player_b: str = "2ply", games: int = 100,
     seed: int = 42, workers: int | None = None, beta: float = 1.0, jacoby: bool = True,
@@ -362,54 +467,11 @@ def run_head_to_head(
     if type(match_length) is not int or match_length not in (0, 1):
         raise ValueError("Head-to-head match length must be 0 (unlimited) or 1")
     player_a, player_b = _level_name(player_a), _level_name(player_b)
-    overrides = {"a": gammonless_a, "b": gammonless_b}
-    for seat, value in overrides.items():
-        if value is not None and type(value) is not bool:
-            raise ValueError(f"gammonless_{seat} must be a bool or None")
-    decides_gammonless = {seat: gammonless if value is None else value for seat, value in overrides.items()}
-    for seat, bot, model in (("a", bot_a, model_a), ("b", bot_b, model_b)):
-        if overrides[seat] is not None and overrides[seat] != gammonless:
-            if bot != "sage":
-                raise ValueError(f"gammonless_{seat} requires a Sage seat")
-            if match_length:
-                raise ValueError(f"gammonless_{seat} requires unlimited play")
-            if overrides[seat] and not is_direct_cubeful_model(model or PRODUCTION_MODEL):
-                raise ValueError(f"gammonless_{seat} requires a Stage 13 player")
-    if gammonless or beaver:
-        if bot_a != "sage" or bot_b != "sage":
-            raise ValueError("gammonless and beaver comparisons require two Sage seats")
-        if gammonless and any(not is_direct_cubeful_model(m or PRODUCTION_MODEL)
-                              for m in (model_a, model_b, reference_model)):
-            raise ValueError("gammonless requires Stage 13 players and luck reference")
-    players = []
-    for bot, level, model in ((bot_a, player_a, model_a), (bot_b, player_b, model_b)):
-        if bot not in _BOT_NAMES:
-            raise ValueError(f"Unknown bot {bot!r}. Choose Sage, GNUbg or PureTD.")
-        if level not in _EVAL_LEVELS:
-            raise ValueError("Choose an evaluation level from 1P–4P, 1T–3T, or R")
-        if model is not None:
-            if bot != "sage":
-                raise ValueError("--model-a/--model-b requires a Sage seat")
-            WeightConfig.from_model(model)
-        info: dict[str, Any] = {"bot": bot, "eval_level": level}
-        if bot == "sage":
-            info["model"] = model or PRODUCTION_MODEL
-            seat = "a" if len(players) == 0 else "b"
-            if decides_gammonless[seat] != gammonless:
-                info["decides_gammonless"] = decides_gammonless[seat]
-        if bot == "gnubg":
-            if level not in GNUBG_PLIES_BY_LEVEL:
-                raise ValueError("GNUbg requires an evaluation level from 1P to 4P")
-            info["native_plies"] = GNUBG_PLIES_BY_LEVEL[level]
-        if bot == "puretd":
-            from .puretd import PURETD_PLIES_BY_LEVEL
-
-            if level not in PURETD_PLIES_BY_LEVEL:
-                raise ValueError("PureTD requires an evaluation level of 1P or 2P")
-            if match_length:
-                raise ValueError("PureTD head-to-head supports unlimited games only")
-            info["native_plies"] = PURETD_PLIES_BY_LEVEL[level]
-        players.append(info)
+    seats = (_Seat("a", bot_a, player_a, model_a, gammonless_a),
+             _Seat("b", bot_b, player_b, model_b, gammonless_b))
+    _check_gammon_rules(seats, gammonless=gammonless, beaver=beaver, match_length=match_length,
+                        reference_model=reference_model)
+    players = [_player_info(seat, gammonless=gammonless, match_length=match_length) for seat in seats]
     if reference_model is not None:
         WeightConfig.from_model(reference_model)
     if type(games) is not int or not 2 <= games <= (1 << 31):
@@ -424,31 +486,15 @@ def run_head_to_head(
                           match_length=match_length, start_board=start_board, first_roll=first_roll,
                           start_board_perspective=start_board_perspective)
     alternate_openers = config.start_board is not None
-    external_bot = bot_a != "sage" or bot_b != "sage"
-    gnubg = None
-    if gnubg_policy_factory is not None:
-        if "gnubg" not in (bot_a, bot_b) or not callable(gnubg_policy_factory):
-            raise ValueError("A GNUbg policy factory requires a GNUbg player and a callable")
-        if gnubg_cli is not None:
-            raise ValueError("--gnubg-cli cannot be combined with a GNUbg policy factory")
-        gnubg = dict(getattr(gnubg_policy_factory, "info", {}))
-    elif "gnubg" in (bot_a, bot_b):
-        gnubg_cli = resolve_gnubg_cli(gnubg_cli)
-        gnubg = {"executable": gnubg_cli, "version": gnubg_version(gnubg_cli),
-                 "executable_sha256": sha256(Path(gnubg_cli).read_bytes()).hexdigest()}
+    bots = (bot_a, bot_b)
+    gnubg_cli, gnubg = _gnubg_setup("gnubg" in bots, gnubg_cli, gnubg_policy_factory)
 
     started = perf_counter()
     jobs = _game_schedule(seed, games, alternate_openers=alternate_openers,
                           start_board_perspective=start_board_perspective)
-    args = (player_a, player_b, config, beta, bot_a, bot_b, gnubg_cli,
-            model_a, model_b, reference_model, gnubg_policy_factory, gammonless_a, gammonless_b)
-    if workers == 1:
-        runner = _GameRunner(*args)
-        records = [runner.play(*job) for job in jobs]
-    else:
-        with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"),
-                                 initializer=_initialize_worker, initargs=args) as pool:
-            records = _parallel_games(pool, jobs, workers)
+    records = _play_games(jobs, workers, (
+        player_a, player_b, config, beta, bot_a, bot_b, gnubg_cli,
+        model_a, model_b, reference_model, gnubg_policy_factory, gammonless_a, gammonless_b))
 
     result = {
         "schema_version": 1, "model": PRODUCTION_MODEL,
@@ -457,28 +503,16 @@ def run_head_to_head(
         "reference": "sage_2ply_nd",
         "reference_model": reference_model or PRODUCTION_MODEL,
         "beta": beta, "seed": seed, "workers": workers,
-        "rules": {"jacoby": config.jacoby, "beaver": config.beaver, "max_cube_value": max_cube_value,
-                  "max_turns": max_turns},
+        "rules": _rules_info(config, start_board, start_board_perspective),
         "game_count": games, "games": records,
-        "summary": _summarize(records, external_bot=external_bot, alternate_openers=alternate_openers,
-                              one_point=match_length == 1),
+        "summary": _summarize(records, external_bot=bots != ("sage", "sage"),
+                              alternate_openers=alternate_openers, one_point=match_length == 1),
         "wall_seconds": perf_counter() - started,
     }
-    if gammonless:
-        result["rules"]["gammonless"] = True
-    if match_length:
-        result["rules"].update(match_length=match_length, start_scores=[config.score1, config.score2],
-                               is_crawford=config.is_crawford)
-    if start_board is not None:
-        result["rules"].update(start_board=list(start_board),
-                               start_board_perspective=start_board_perspective,
-                               start_player_policy="alternating")
-    if config.first_roll is not None:
-        result["rules"]["first_roll"] = list(config.first_roll)
     if gnubg is not None:
         result["gnubg"] = gnubg
         result["cpu_timing_scope"] = "H2H worker processes only"
-    if "puretd" in (bot_a, bot_b):
+    if "puretd" in bots:
         from .puretd import puretd_info
 
         result["puretd"] = puretd_info()
