@@ -14,7 +14,6 @@ import gzip
 import hashlib
 import json
 import random
-import sys
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
@@ -230,69 +229,6 @@ def _score_xg_cube(refined: dict, should_double: bool, should_take: bool) -> lis
         actual = dt if should_take else dp
         out.append(_scored("cube", "take", plan, max(0.0, actual - optimal)))
     return out
-
-
-def load_benchmark_pr_data(
-    benchmark_dir: Path | str,
-    decision_step: int = 1,
-    *,
-    verbose: bool = True,
-) -> tuple[list[dict], dict]:
-    """Load decisions and rollout equities for the checker-only Benchmark PR.
-
-    Returns ``(prepared_decisions, raw_saved_dict)``.  Used by both
-    ``score_benchmark_pr.py`` and ``score_benchmark_pr_gnubg.py``.
-    """
-    benchmark_dir = Path(benchmark_dir)
-    decisions_file = benchmark_dir / "decisions.json"
-    rollout_file = benchmark_dir / "rollouts.jsonl"
-
-    if not decisions_file.exists():
-        print(f"ERROR: {decisions_file} not found. Run generate_benchmark_pr.py first.")
-        sys.exit(1)
-
-    with decisions_file.open("r") as f:
-        saved = json.load(f)
-    decisions = saved["decisions"]
-    if decision_step > 1:
-        decisions = decisions[::decision_step]
-
-    rollout_equities: dict[tuple, float] = {}
-    if rollout_file.exists():
-        with rollout_file.open("r") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                rollout_equities[tuple(rec["board"])] = rec["equity"]
-
-    prepared = []
-    n_missing = 0
-    for dec in decisions:
-        candidates = dec["candidates"]
-        eqs = []
-        all_have = True
-        for cand in candidates:
-            key = tuple(cand)
-            if key not in rollout_equities:
-                all_have = False
-                break
-            eqs.append(rollout_equities[key])
-        if not all_have:
-            n_missing += 1
-            continue
-        prepared.append({
-            "board": dec["board"],
-            "dice": dec["dice"],
-            "candidates": candidates,
-            "rollout_equities": eqs,
-        })
-
-    if n_missing and verbose:
-        print(f"  ({n_missing} decisions missing rollout data, excluded)")
-
-    return prepared, saved
 
 
 def _unique_by_key(decisions: list[dict]) -> dict[str, dict]:

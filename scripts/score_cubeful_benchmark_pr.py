@@ -23,79 +23,17 @@ Usage:
   python scripts/score_cubeful_benchmark_pr.py --cube-only     # Cube only
 """
 
-import os
-import sys
-import json
-import time
 import argparse
+import time
 
-from repo_paths import PROJECT_ROOT
+import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
-from neongammon.weights import WeightConfig
 
-DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
-BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_cubeful_pr')
-
-FILTER_MAX_MOVES = 5
-FILTER_THRESHOLD = 0.08
-
-GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']
-
-
-def load_benchmark_data():
-    """Load cubeful benchmark decisions and rollout data."""
-    decisions_file = os.path.join(BENCHMARK_DIR, 'decisions.json')
-    rollout_file = os.path.join(BENCHMARK_DIR, 'rollouts.jsonl')
-
-    if not os.path.exists(decisions_file):
-        print(f"ERROR: {decisions_file} not found.")
-        sys.exit(1)
-
-    with open(decisions_file) as f:
-        saved = json.load(f)
-
-    checker_decisions = saved['checker_decisions']
-    cube_decisions = saved['cube_decisions']
-
-    # Load rollout data (with probs)
-    rollout_data = {}  # key -> {equity, se, probs}
-    if os.path.exists(rollout_file):
-        with open(rollout_file) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                key = tuple(rec['board'])
-                rollout_data[key] = rec
-
-    return checker_decisions, cube_decisions, rollout_data, saved
-
-
-def prepare_checker_decisions(checker_decisions, rollout_data):
-    """Prepare checker-play decisions for C++ scoring (same as existing PR)."""
-    prepared = []
-    n_missing = 0
-    for dec in checker_decisions:
-        candidates = dec['candidates']
-        eqs = []
-        all_have = True
-        for cand in candidates:
-            key = tuple(cand)
-            if key not in rollout_data:
-                all_have = False
-                break
-            eqs.append(rollout_data[key]['equity'])
-        if not all_have:
-            n_missing += 1
-            continue
-        prepared.append({
-            'board': dec['board'],
-            'dice': dec['dice'],
-            'candidates': candidates,
-            'rollout_equities': eqs,
-        })
-    return prepared, n_missing
+from benchmark_common import GAME_PLANS
+from benchmark_pr_common import (
+    CUBEFUL_BENCHMARK_DIR, FILTER_MAX_MOVES, FILTER_THRESHOLD, add_model_arg, attach_rollouts,
+    create_base_strategy, cube_owner_for, format_per_plan, load_decisions, load_rollouts,
+    load_weights, print_checker_result, score_checker_decisions)
 
 
 def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n_plies=1):
@@ -106,218 +44,74 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n
     2. Invert to get cubeless pre-roll probs
     3. Apply Janowski to get reference ND/DT/DP equities
     4. Evaluate strategy's cube decision at the given ply depth
-    5. Compute error = |reference_optimal_equity - strategy_equity|
+    5. If the action is wrong, compute its cost from the reference equities
 
     Returns dict with per-plan and overall statistics.
     """
-    total_error = 0.0
-    n_scored = 0
+    model = (weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
     n_missing = 0
-    n_trivial_ref = 0
-
-    per_plan_error = {gp: 0.0 for gp in GAME_PLANS}
-    per_plan_n = {gp: 0 for gp in GAME_PLANS}
-    per_type_error = {'double': 0.0, 'take': 0.0}
-    per_type_n = {'double': 0, 'take': 0}
-    wrong_decisions = 0
-    errors_list = []
+    errors = []
 
     for dec in cube_decisions:
         board = dec['board']
-        flipped = bgbot_cpp.flip_board(board)
-        key = tuple(flipped)
-
-        if key not in rollout_data:
+        rollout_probs = rollout_data.get(tuple(bgbot_cpp.flip_board(board)), {}).get('probs')
+        if rollout_probs is None:
             n_missing += 1
             continue
 
-        rollout_rec = rollout_data[key]
-        rollout_probs_raw = rollout_rec.get('probs')
-        if rollout_probs_raw is None:
-            n_missing += 1
-            continue
-
-        # Invert rollout probs to get pre-roll cubeless probs
         # rollout gives post-move probs from the "flipped" player's perspective
         # invert_probs converts to current player's pre-roll perspective
-        ref_probs = bgbot_cpp.invert_probs_py(rollout_probs_raw)
+        ref_probs = bgbot_cpp.invert_probs_py(rollout_probs)
 
-        # Reference cube decision from rollout probs
+        # Both decision types are evaluated from the doubler's perspective
+        is_take = dec['decision_type'] == 'take'
+        doubler = 1 - dec['player'] if is_take else dec['player']
+        owner = cube_owner_for(dec['cube_owner'], doubler)
         cube_value = dec['cube_value']
-        is_race = bgbot_cpp.is_race(board)
-        player_pips, opp_pips = bgbot_cpp.pip_counts(board)
-        cube_x = bgbot_cpp.cube_efficiency(ref_probs, is_race, player_pips, opp_pips)
+        cube_x = bgbot_cpp.cube_efficiency(
+            ref_probs, bgbot_cpp.is_race(board), *bgbot_cpp.pip_counts(board))
+        ref = bgbot_cpp.cube_decision_1ply(ref_probs, cube_value, owner, cube_x)
 
-        if dec['decision_type'] == 'double':
-            # Doubler's decision: need cube owner from doubler's perspective
-            cube_owner_str = dec['cube_owner']
-            if cube_owner_str == 'centered':
-                owner_enum = bgbot_cpp.CubeOwner.CENTERED
-            elif cube_owner_str == f"player{dec['player']}":
-                owner_enum = bgbot_cpp.CubeOwner.PLAYER
-            else:
-                owner_enum = bgbot_cpp.CubeOwner.OPPONENT
-
-            ref_cd = bgbot_cpp.cube_decision_1ply(ref_probs, cube_value, owner_enum, cube_x)
-
-            # Strategy's cube decision
-            if n_plies == 1:
-                strat_result = bgbot_cpp.evaluate_cube_decision_unified(
-                    board, cube_value, owner_enum,
-                    weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
-                    strategy=base_strategy)
-                strat_should_double = strat_result['should_double']
-            else:
-                strat_result = bgbot_cpp.cube_decision_nply_unified(
-                    board, cube_value, owner_enum,
-                    n_plies=n_plies,
-                    strategy_type=weights.strategy_type,
-                    weight_paths=weights.weight_paths_list,
-                    hidden_sizes=weights.hidden_sizes_list,
-                    strategy=base_strategy)
-                strat_should_double = strat_result['should_double']
-
-            # Error: strategy picked wrong action
-            # If strategy doubles when it shouldn't: error = ND - min(DT, DP)
-            # If strategy doesn't double when it should: error = min(DT, DP) - ND
-            # All using reference equities
-            ref_should_double = ref_cd.should_double
-            if strat_should_double == ref_should_double:
-                error = 0.0
-            else:
-                # Use reference equities to measure cost
-                error = abs(ref_cd.equity_nd - min(ref_cd.equity_dt, ref_cd.equity_dp))
-                wrong_decisions += 1
-
-        elif dec['decision_type'] == 'take':
-            # Opponent's take/pass decision
-            # From opponent's perspective, the equities are negated
-            # But we stored equities from the doubler's perspective
-            # Reference: opponent should take if DT <= DP (from doubler's view)
-            # Which means -DT >= -DP from opponent's view
-
-            # Get cube owner for the doubler
-            cube_owner_str = dec['cube_owner']
-            doubler_player = 1 - dec['player']  # the doubler
-            if cube_owner_str == 'centered':
-                owner_enum = bgbot_cpp.CubeOwner.CENTERED
-            elif cube_owner_str == f"player{doubler_player}":
-                owner_enum = bgbot_cpp.CubeOwner.PLAYER
-            else:
-                owner_enum = bgbot_cpp.CubeOwner.OPPONENT
-
-            ref_cd = bgbot_cpp.cube_decision_1ply(ref_probs, cube_value, owner_enum, cube_x)
-
-            # Strategy's take/pass decision
-            if n_plies == 1:
-                strat_result = bgbot_cpp.evaluate_cube_decision_unified(
-                    board, cube_value, owner_enum,
-                    weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
-                    strategy=base_strategy)
-                strat_should_take = strat_result['should_take']
-            else:
-                strat_result = bgbot_cpp.cube_decision_nply_unified(
-                    board, cube_value, owner_enum,
-                    n_plies=n_plies,
-                    strategy_type=weights.strategy_type,
-                    weight_paths=weights.weight_paths_list,
-                    hidden_sizes=weights.hidden_sizes_list,
-                    strategy=base_strategy)
-                strat_should_take = strat_result['should_take']
-
-            ref_should_take = ref_cd.should_take
-
-            if strat_should_take == ref_should_take:
-                error = 0.0
-            else:
-                # Cost of wrong take/pass (from doubler's perspective, then abs)
-                # Wrong take: should have passed, took instead → cost = |DP - DT|
-                # Wrong pass: should have taken, passed instead → cost = |DT - DP|
-                error = abs(ref_cd.equity_dt - ref_cd.equity_dp)
-                wrong_decisions += 1
-
+        if n_plies == 1:
+            own = bgbot_cpp.evaluate_cube_decision_unified(
+                board, cube_value, owner, *model, strategy=base_strategy)
         else:
-            continue
+            own = bgbot_cpp.cube_decision_nply_unified(
+                board, cube_value, owner, n_plies=n_plies,
+                strategy_type=model[0], weight_paths=model[1], hidden_sizes=model[2],
+                strategy=base_strategy)
 
-        # Classify game plan
-        gp_name = bgbot_cpp.classify_game_plan(board)
+        # A wrong action costs the difference between the reference equities
+        if is_take:
+            wrong = own['should_take'] != ref.should_take
+            cost = abs(ref.equity_dt - ref.equity_dp)
+        else:
+            wrong = own['should_double'] != ref.should_double
+            cost = abs(ref.equity_nd - min(ref.equity_dt, ref.equity_dp))
 
-        total_error += error
-        n_scored += 1
-        per_plan_error[gp_name] += error
-        per_plan_n[gp_name] += 1
-        per_type_error[dec['decision_type']] += error
-        per_type_n[dec['decision_type']] += 1
-
-        errors_list.append({
-            'error': error,
+        errors.append({
+            'error': cost if wrong else 0.0,
+            'wrong': wrong,
             'decision_type': dec['decision_type'],
-            'game_plan': gp_name,
-            'turn': dec['turn'],
-            'game': dec.get('game', -1),
-            'board': dec['board'],
-            'cube_value': dec['cube_value'],
+            'game_plan': bgbot_cpp.classify_game_plan(board),
+            'cube_value': cube_value,
         })
 
-    # Compute PRs
-    overall_pr = (total_error / n_scored * 500) if n_scored > 0 else 0.0
-    per_plan_pr = {}
-    for gp in GAME_PLANS:
-        if per_plan_n[gp] > 0:
-            per_plan_pr[gp] = per_plan_error[gp] / per_plan_n[gp] * 500
-        else:
-            per_plan_pr[gp] = 0.0
+    def pr_and_count(key=None, value=None):
+        selected = [e['error'] for e in errors if key is None or e[key] == value]
+        return (sum(selected) / len(selected) * 500 if selected else 0.0), len(selected)
 
-    per_type_pr = {}
-    for dt in ['double', 'take']:
-        if per_type_n[dt] > 0:
-            per_type_pr[dt] = per_type_error[dt] / per_type_n[dt] * 500
-        else:
-            per_type_pr[dt] = 0.0
-
+    overall_pr, n_scored = pr_and_count()
+    per_plan = {gp: pr_and_count('game_plan', gp) for gp in GAME_PLANS}
     return {
         'overall_pr': overall_pr,
         'n_scored': n_scored,
         'n_missing': n_missing,
-        'n_trivial_ref': n_trivial_ref,
-        'wrong_decisions': wrong_decisions,
-        'per_plan_pr': per_plan_pr,
-        'per_plan_n': per_plan_n,
-        'per_type_pr': per_type_pr,
-        'per_type_n': per_type_n,
-        'errors': sorted(errors_list, key=lambda x: -x['error']),
-    }
-
-
-def print_checker_result(label, result):
-    """Print checker-play PR result from C++ dict."""
-    total = result['total_decisions']
-    if total == 0:
-        print(f"  {label}: No decisions could be scored!")
-        return None
-
-    overall = result['overall_pr']
-    n_outside = result['n_outside']
-    gp_pr = result['per_plan_pr']
-    gp_n = result['per_plan_n']
-    gp_n_err = result['per_plan_n_with_error']
-
-    total_with_error = sum(gp_n_err.values())
-    print(f"  {label}: PR = {overall:.2f} "
-          f"({total} decisions, "
-          f"{total_with_error}/{total} with error, "
-          f"{n_outside} outside filtered set)")
-
-    parts = []
-    for gp in GAME_PLANS:
-        if gp_n[gp] > 0:
-            parts.append(f"{gp}={gp_pr[gp]:.2f}({gp_n[gp]})")
-    print(f"    Per plan: {', '.join(parts)}")
-
-    return {
-        'overall': overall,
-        'per_plan': {gp: gp_pr[gp] if gp_n[gp] > 0 else None for gp in GAME_PLANS},
-        'per_plan_n': dict(gp_n),
+        'wrong_decisions': sum(e['wrong'] for e in errors),
+        'per_plan_pr': {gp: pr for gp, (pr, _) in per_plan.items()},
+        'per_plan_n': {gp: n for gp, (_, n) in per_plan.items()},
+        'per_type': {dt: pr_and_count('decision_type', dt) for dt in ('double', 'take')},
+        'errors': sorted(errors, key=lambda x: -x['error']),
     }
 
 
@@ -326,7 +120,7 @@ def print_cube_result(label, result):
     n_scored = result['n_scored']
     if n_scored == 0:
         print(f"  {label}: No cube decisions could be scored!")
-        return None
+        return
 
     overall = result['overall_pr']
     wrong = result['wrong_decisions']
@@ -338,20 +132,11 @@ def print_cube_result(label, result):
           f"{n_missing} missing rollout data)")
 
     # Per-type
-    for dt in ['double', 'take']:
-        n = result['per_type_n'][dt]
+    for dt, (pr, n) in result['per_type'].items():
         if n > 0:
-            pr = result['per_type_pr'][dt]
             print(f"    {dt}: PR={pr:.2f} ({n} decisions)")
 
-    # Per-plan
-    parts = []
-    for gp in GAME_PLANS:
-        n = result['per_plan_n'][gp]
-        if n > 0:
-            parts.append(f"{gp}={result['per_plan_pr'][gp]:.2f}({n})")
-    if parts:
-        print(f"    Per plan: {', '.join(parts)}")
+    print(f"    Per plan: {format_per_plan(result['per_plan_pr'], result['per_plan_n'])}")
 
     # Top 10 worst errors
     errors = result['errors']
@@ -363,20 +148,10 @@ def print_cube_result(label, result):
                       f"type={e['decision_type']} gp={e['game_plan']} "
                       f"cube={e['cube_value']}")
 
-    return {
-        'overall': overall,
-        'n_scored': n_scored,
-        'wrong_decisions': wrong,
-        'per_plan_pr': result['per_plan_pr'],
-        'per_plan_n': result['per_plan_n'],
-        'per_type_pr': result['per_type_pr'],
-        'per_type_n': result['per_type_n'],
-    }
-
 
 def main():
     parser = argparse.ArgumentParser(description='Score strategies on Cubeful Benchmark PR')
-    WeightConfig.add_model_arg(parser, default="stage11r")  # The native calls below cannot run Stage 13.
+    add_model_arg(parser)
     parser.add_argument('--plies', type=int, default=1,
                         help='Ply depth for cube scoring (default: 1)')
     parser.add_argument('--checker-plies', type=int, default=None,
@@ -395,76 +170,63 @@ def main():
     bgbot_cpp.init_escape_tables()
 
     print("Loading cubeful benchmark data...")
-    checker_decisions, cube_decisions, rollout_data, meta = load_benchmark_data()
+    saved = load_decisions(CUBEFUL_BENCHMARK_DIR)
+    checker_decisions = saved['checker_decisions']
+    cube_decisions = saved['cube_decisions']
+    rollout_data = load_rollouts(CUBEFUL_BENCHMARK_DIR)
     print(f"  {len(checker_decisions)} checker-play decisions")
     print(f"  {len(cube_decisions)} cube decisions")
     print(f"  {len(rollout_data)} rollout records")
-    print(f"  Data from {meta['n_games']} games, {meta['n_turns']} turns")
+    print(f"  Data from {saved['n_games']} games, {saved['n_turns']} turns")
     print()
 
-    weights = WeightConfig.from_args(args)
-    try:
-        weights.validate()
-    except FileNotFoundError as exc:
-        print(f"Weight files not found: {exc}")
-        sys.exit(1)
-
-    base_strategy = bgbot_cpp.create_strategy(
-        weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list)
+    weights = load_weights(args)
+    base_strategy = create_base_strategy(weights)
 
     checker_result = None
     cube_result = None
 
     # Score checker-play
     if not args.cube_only:
-        prepared, n_missing = prepare_checker_decisions(checker_decisions, rollout_data)
+        prepared, n_missing = attach_rollouts(checker_decisions, rollout_data)
         if n_missing:
             print(f"  ({n_missing} checker decisions missing rollout data)")
         print(f"  {len(prepared)} scoreable checker-play decisions")
 
         if prepared:
             t0 = time.perf_counter()
-            if args.checker_plies == 1:
-                raw = bgbot_cpp.score_benchmark_pr_strategy(
-                    prepared, base_strategy, n_threads=args.threads)
-            else:
+            mp_strategy = None
+            if args.checker_plies != 1:
                 mp_strategy = bgbot_cpp.create_multipy_from_base(
                     base_strategy,
                     n_plies=args.checker_plies,
                     filter_max_moves=FILTER_MAX_MOVES,
                     filter_threshold=FILTER_THRESHOLD)
-                raw = bgbot_cpp.score_benchmark_pr_strategy(
-                    prepared, mp_strategy, base_strategy,
-                    filter_max_moves=FILTER_MAX_MOVES,
-                    filter_threshold=FILTER_THRESHOLD,
-                    n_threads=args.threads)
-            elapsed = time.perf_counter() - t0
-            print(f"  [{elapsed:.1f}s] ", end='')
-            checker_result = print_checker_result(
-                f"Checker-play ({args.checker_plies}-ply)", raw)
+            checker_result = score_checker_decisions(
+                prepared, base_strategy, mp_strategy, args.threads)
+            print_checker_result(f"Checker-play ({args.checker_plies}-ply)", checker_result,
+                                 time.perf_counter() - t0)
         print()
 
     # Score cube decisions
     if not args.checker_only:
         print(f"Scoring cube decisions at {args.plies}-ply...")
         t0 = time.perf_counter()
-        cube_raw = score_cube_decisions(
+        cube_result = score_cube_decisions(
             cube_decisions, rollout_data, weights, base_strategy, n_plies=args.plies)
         elapsed = time.perf_counter() - t0
         print(f"  [{elapsed:.1f}s] ", end='')
-        cube_result = print_cube_result(
-            f"Cube ({args.plies}-ply)", cube_raw)
+        print_cube_result(f"Cube ({args.plies}-ply)", cube_result)
         print()
 
     # Combined PR
     if checker_result and cube_result:
-        # Compute combined PR as weighted average
-        checker_total = checker_result['overall']
-        cube_total = cube_result['overall']
-        checker_n = sum(checker_result['per_plan_n'].values())
+        checker_n = checker_result['total_decisions']
         cube_n = cube_result['n_scored']
-        combined_n = checker_n + cube_n
-        if combined_n > 0:
+        if checker_n and cube_n:
+            checker_total = checker_result['overall_pr']
+            cube_total = cube_result['overall_pr']
+            combined_n = checker_n + cube_n
             # Weighted by number of decisions
             combined_pr = (checker_total * checker_n + cube_total * cube_n) / combined_n
             print("=" * 60)
