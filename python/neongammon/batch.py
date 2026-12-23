@@ -726,6 +726,36 @@ def batch_cube_action(
     ]
 
 
+def _direct_cube_result(
+    cd: Any, level_label: str, decision_only: bool,
+) -> CubeActionResult | CubeDecisionResult:
+    """Convert one Stage 13 cube decision."""
+    is_beaver = bool(cd.is_beaver)
+    decision: dict[str, Any] = dict(
+        equity_nd=float(cd.equity_nd),
+        equity_dt=float(cd.equity_dt),
+        equity_dp=float(cd.equity_dp),
+        should_double=bool(cd.should_double),
+        should_take=bool(cd.should_take),
+        optimal_equity=float(cd.optimal_equity),
+        optimal_action=_optimal_action(bool(cd.should_double), bool(cd.should_take), is_beaver),
+        eval_level=level_label,
+        is_beaver=is_beaver,
+        equity_dt_unbeavered=None if is_beaver else float(cd.equity_dt),
+    )
+    if decision_only:
+        return CubeDecisionResult(**decision)
+    has_cubeless = getattr(cd, "has_cubeless", False)
+    return CubeActionResult(
+        probs=Probabilities.from_list(list(cd.probs)) if has_cubeless else None,
+        cubeless_equity=float(cd.cubeless_equity) if has_cubeless else None,
+        outcomes_nd=_lazy_decision_outcomes(cd, "outcomes_nd"),
+        outcomes_dt=_lazy_decision_outcomes(cd, "outcomes_dt"),
+        outcomes_optimal=_lazy_decision_outcomes(cd, "outcomes_optimal"),
+        **decision,
+    )
+
+
 def batch_cube_action_nply(
     positions: list[dict],
     eval_level: str = "2ply",
@@ -764,16 +794,14 @@ def batch_cube_action_nply(
         return []
     direct = models.weights.strategy_type == "direct_cubeful"
     rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
+    _notify_thread_budget(
+        "batch_cube_action_nply",
+        _resolved_thread_budget(n_threads),
+        plies=ply, cubeful=True,
+    )
     if direct:
-        eng = models.direct_engine()
-        direct_reqs = [{"board": board, **ctx._asdict()} for board, ctx in rows]
-        _notify_thread_budget(
-            "batch_cube_action_nply",
-            _resolved_thread_budget(n_threads),
-            plies=ply, cubeful=True,
-        )
-        raw_cds = eng.batch_cube_action(
-            direct_reqs,
+        raw_cds = models.direct_engine().batch_cube_action(
+            [{"board": board, **ctx._asdict()} for board, ctx in rows],
             n_plies=ply,
             n_threads=n_threads,
             jacoby=jacoby,
@@ -781,42 +809,7 @@ def batch_cube_action_nply(
             max_cube_value=0,
             with_outcomes=not decision_only,
         )
-        level_label = f"{ply}-ply"
-        results = []
-        for cd in raw_cds:
-            action = _optimal_action(bool(cd.should_double), bool(cd.should_take), bool(cd.is_beaver))
-            if decision_only:
-                results.append(CubeDecisionResult(
-                    equity_nd=float(cd.equity_nd),
-                    equity_dt=float(cd.equity_dt),
-                    equity_dp=float(cd.equity_dp),
-                    should_double=bool(cd.should_double),
-                    should_take=bool(cd.should_take),
-                    optimal_equity=float(cd.optimal_equity),
-                    optimal_action=action,
-                    eval_level=level_label,
-                    is_beaver=bool(cd.is_beaver),
-                    equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
-                ))
-            else:
-                results.append(CubeActionResult(
-                    probs=(Probabilities.from_list(list(cd.probs)) if getattr(cd, "has_cubeless", False) else None),
-                    cubeless_equity=(float(cd.cubeless_equity) if getattr(cd, "has_cubeless", False) else None),
-                    equity_nd=float(cd.equity_nd),
-                    equity_dt=float(cd.equity_dt),
-                    equity_dp=float(cd.equity_dp),
-                    should_double=bool(cd.should_double),
-                    should_take=bool(cd.should_take),
-                    optimal_equity=float(cd.optimal_equity),
-                    optimal_action=action,
-                    eval_level=level_label,
-                    is_beaver=bool(cd.is_beaver),
-                    equity_dt_unbeavered=(None if bool(cd.is_beaver) else float(cd.equity_dt)),
-                    outcomes_nd=_lazy_decision_outcomes(cd, "outcomes_nd"),
-                    outcomes_dt=_lazy_decision_outcomes(cd, "outcomes_dt"),
-                    outcomes_optimal=_lazy_decision_outcomes(cd, "outcomes_optimal"),
-                ))
-        return results
+        return [_direct_cube_result(cd, f"{ply}-ply", decision_only) for cd in raw_cds]
     inputs = []
     for p, (board, ctx) in zip(positions, rows, strict=True):
         life, slope = (-1.0, 0.0) if ctx.is_match else (
@@ -824,11 +817,6 @@ def batch_cube_action_nply(
             p.get("contact_x_pip_slope", contact_cube_slope(ply, 0, 0)),
         )
         inputs.append((board, bgbot_cpp.CubeInfo(*ctx[:-1], life, slope)))
-    _notify_thread_budget(
-        "batch_cube_action_nply",
-        _resolved_thread_budget(n_threads),
-        plies=ply, cubeful=True,
-    )
     raw = bgbot_cpp.batch_cube_action_nply(
         inputs, models.base(), models.bearoff_db, ply, n_threads, decision_only,
         filter_max_moves, filter_threshold,
@@ -842,6 +830,124 @@ def batch_cube_action_nply(
         else:
             r["probs"] = Probabilities.from_list(r["probs"])
             results.append(CubeActionResult(**r))
+    return results
+
+
+def _direct_checker_play(
+    eng: Any, requests: list[dict], n_plies: int, n_threads: int, jacoby: bool, beaver: bool,
+    filter_max_moves: int, filter_threshold: float,
+) -> list[CheckerPlayResult]:
+    """:func:`batch_checker_play` on a Stage 13 engine."""
+    (
+        offs_arr,
+        boards_arr,
+        eq_arr,
+        diff_arr,
+        ply_arr,
+        has_cl,
+        cl_eq_arr,
+        probs_arr,
+        p78_arr,
+        sc_arr,
+        so_arr,
+    ) = eng.batch_checker_play_arrays(
+        requests,
+        n_plies=n_plies,
+        n_threads=n_threads,
+        jacoby=jacoby,
+        beaver=beaver,
+        max_cube_value=0,
+        filter_max_moves=filter_max_moves,
+        filter_threshold=filter_threshold,
+    )
+    outcomes = (probs_arr, p78_arr, sc_arr, so_arr)
+    labels = {code: _eval_ply_to_label(code) for code in set(ply_arr.tolist())}
+    all_moves: list[MoveAnalysis] = [
+        _BatchMoveAnalysis(outcomes, k, *move)
+        for k, move in enumerate(zip(
+            boards_arr.tolist(),
+            eq_arr.tolist(),
+            cl_eq_arr.tolist() if has_cl else [None] * len(ply_arr),
+            diff_arr.tolist(),
+            map(labels.__getitem__, ply_arr.tolist()),
+            strict=True,
+        ))
+    ]
+    offs_list = offs_arr.tolist()
+
+    results = []
+    for i, req in enumerate(requests):
+        s0 = offs_list[i]
+        s1 = offs_list[i + 1]
+        mvs_i = all_moves[s0:s1]
+        results.append(
+            CheckerPlayResult(
+                moves=mvs_i,
+                board=req["board"],
+                die1=req["die1"],
+                die2=req["die2"],
+                eval_level=mvs_i[0].eval_level if mvs_i else f"{n_plies}-ply",
+            )
+        )
+    return results
+
+
+def _native_checker_play(
+    models: BatchModels, requests: list[dict], money_rules: list[tuple[bool, bool] | None],
+    n_plies: int, n_threads: int, filter_max_moves: int, filter_threshold: float,
+) -> list[CheckerPlayResult]:
+    """:func:`batch_checker_play` on the Stage 11R strategies."""
+    strategy_1ply = models.base()
+    strategy_nply = (
+        None if n_plies == 1 else models.multipy(n_plies, filter_max_moves, filter_threshold)
+    )
+
+    def run(group: list[dict], jacoby: bool, beaver: bool) -> list:
+        if n_plies == 1:
+            return bgbot_cpp.batch_checker_play(
+                group, strategy_1ply,
+                filter_max_moves, filter_threshold, n_threads,
+                jacoby=jacoby,
+                beaver=beaver,
+                contact_x_1ply=contact_cube_life(1),
+                contact_x_pip_slope_1ply=contact_cube_slope(1),
+            )
+        return bgbot_cpp.batch_checker_play(
+            group, strategy_1ply,
+            strategy_nply,
+            filter_max_moves, filter_threshold, n_threads,
+            jacoby=jacoby,
+            beaver=beaver,
+            contact_x_1ply=contact_cube_life(1),
+            contact_x_pip_slope_1ply=contact_cube_slope(1),
+            contact_x_nply=contact_cube_life(n_plies),
+            contact_x_pip_slope_nply=contact_cube_slope(n_plies),
+            cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
+        )
+
+    raw_results = _run_by_rules(requests, money_rules, run)
+
+    results = []
+    for i, raw in enumerate(raw_results):
+        inp = requests[i]
+        moves = [
+            MoveAnalysis(
+                board=[int(v) for v in m["board"]],
+                equity=m["equity"],
+                cubeless_equity=m["cubeless_equity"],
+                probs=Probabilities.from_list(list(m["probs"])),
+                equity_diff=m["equity_diff"],
+                eval_level=m["eval_level"],
+            )
+            for m in raw["moves"]
+        ]
+        results.append(CheckerPlayResult(
+            moves=moves,
+            board=list(inp["board"]),
+            die1=inp["die1"],
+            die2=inp["die2"],
+            eval_level=f"{n_plies}-ply",
+        ))
     return results
 
 
@@ -926,132 +1032,19 @@ def batch_checker_play(
     direct = models.weights.strategy_type == "direct_cubeful"
     rows = _parse_rows(positions, jacoby, beaver, gammonless, direct)
     dice = [_validate_dice(p["die1"], p["die2"]) for p in positions]
-    level_label = f"{n_plies}-ply"
-    if direct:
-        eng = models.direct_engine()
-        direct_reqs = [
-            {"board": board, "die1": die1, "die2": die2, **ctx._asdict()}
-            for (board, ctx), (die1, die2) in zip(rows, dice, strict=True)
-        ]
-        _notify_thread_budget(
-            "batch_checker_play",
-            _resolved_thread_budget(n_threads),
-            plies=n_plies, cubeful=True,
-        )
-        (
-            offs_arr,
-            boards_arr,
-            eq_arr,
-            diff_arr,
-            ply_arr,
-            has_cl,
-            cl_eq_arr,
-            probs_arr,
-            p78_arr,
-            sc_arr,
-            so_arr,
-        ) = eng.batch_checker_play_arrays(
-            direct_reqs,
-            n_plies=n_plies,
-            n_threads=n_threads,
-            jacoby=jacoby,
-            beaver=beaver,
-            max_cube_value=0,
-            filter_max_moves=filter_max_moves,
-            filter_threshold=filter_threshold,
-        )
-        rows = (probs_arr, p78_arr, sc_arr, so_arr)
-        labels = {code: _eval_ply_to_label(code) for code in set(ply_arr.tolist())}
-        all_moves: list[MoveAnalysis] = [
-            _BatchMoveAnalysis(rows, k, *move)
-            for k, move in enumerate(zip(
-                boards_arr.tolist(),
-                eq_arr.tolist(),
-                cl_eq_arr.tolist() if has_cl else [None] * len(ply_arr),
-                diff_arr.tolist(),
-                map(labels.__getitem__, ply_arr.tolist()),
-                strict=True,
-            ))
-        ]
-        offs_list = offs_arr.tolist()
-
-        results = []
-        for i, req in enumerate(direct_reqs):
-            s0 = offs_list[i]
-            s1 = offs_list[i + 1]
-            mvs_i = all_moves[s0:s1]
-            results.append(
-                CheckerPlayResult(
-                    moves=mvs_i,
-                    board=req["board"],
-                    die1=req["die1"],
-                    die2=req["die2"],
-                    eval_level=mvs_i[0].eval_level if mvs_i else level_label,
-                )
-            )
-        return results
-
-    cpp_inputs = [
-        {"board": board, "die1": die1, "die2": die2, **ctx._asdict(),
-         "force_boards": [list(b) for b in p.get("force_boards") or ()]}
-        for p, (board, ctx), (die1, die2) in zip(positions, rows, dice, strict=True)
+    requests = [
+        {"board": board, "die1": die1, "die2": die2, **ctx._asdict()}
+        for (board, ctx), (die1, die2) in zip(rows, dice, strict=True)
     ]
-
-    strategy_1ply = models.base()
-    strategy_nply = (
-        None if n_plies == 1 else models.multipy(n_plies, filter_max_moves, filter_threshold)
-    )
-
     _notify_thread_budget(
         "batch_checker_play",
         _resolved_thread_budget(n_threads),
         plies=n_plies, cubeful=True,
     )
-
-    def run(group: list[dict], jacoby: bool, beaver: bool) -> list:
-        if n_plies == 1:
-            return bgbot_cpp.batch_checker_play(
-                group, strategy_1ply,
-                filter_max_moves, filter_threshold, n_threads,
-                jacoby=jacoby,
-                beaver=beaver,
-                contact_x_1ply=contact_cube_life(1),
-                contact_x_pip_slope_1ply=contact_cube_slope(1),
-            )
-        return bgbot_cpp.batch_checker_play(
-            group, strategy_1ply,
-            strategy_nply,
-            filter_max_moves, filter_threshold, n_threads,
-            jacoby=jacoby,
-            beaver=beaver,
-            contact_x_1ply=contact_cube_life(1),
-            contact_x_pip_slope_1ply=contact_cube_slope(1),
-            contact_x_nply=contact_cube_life(n_plies),
-            contact_x_pip_slope_nply=contact_cube_slope(n_plies),
-            cubeful_filtered_plies=sorted(CUBEFUL_FILTERED_PLIES),
-        )
-
-    raw_results = _run_by_rules(cpp_inputs, [_money_rules(ctx) for _, ctx in rows], run)
-
-    results = []
-    for i, raw in enumerate(raw_results):
-        inp = cpp_inputs[i]
-        moves = [
-            MoveAnalysis(
-                board=[int(v) for v in m["board"]],
-                equity=m["equity"],
-                cubeless_equity=m["cubeless_equity"],
-                probs=Probabilities.from_list(list(m["probs"])),
-                equity_diff=m["equity_diff"],
-                eval_level=m["eval_level"],
-            )
-            for m in raw["moves"]
-        ]
-        results.append(CheckerPlayResult(
-            moves=moves,
-            board=list(inp["board"]),
-            die1=inp["die1"],
-            die2=inp["die2"],
-            eval_level=level_label,
-        ))
-    return results
+    if direct:
+        return _direct_checker_play(models.direct_engine(), requests, n_plies, n_threads,
+                                    jacoby, beaver, filter_max_moves, filter_threshold)
+    for request, p in zip(requests, positions, strict=True):
+        request["force_boards"] = [list(b) for b in p.get("force_boards") or ()]
+    return _native_checker_play(models, requests, [_money_rules(ctx) for _, ctx in rows],
+                                n_plies, n_threads, filter_max_moves, filter_threshold)
