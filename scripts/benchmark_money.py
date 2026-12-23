@@ -38,56 +38,26 @@ from benchmark_common import (  # noqa: F401
     BLUNDER_THRESHOLD,
     GAME_PLANS,
     PR_MULTIPLIER,
-    ROLLOUT_GAP,
-    ROLLOUT_MAX_BATCHES,
-    ROLLOUT_N_TRIALS,
-    ROLLOUT_TARGET_SE,
-    THREE_T_GAP,
     TIER_3P,
     TIER_3T,
     TIER_ROLLOUT,
     TRIVIAL_SPREAD,
     CheckerCandidate,
     CubeAssessment,
-    _BUILD_DIR,
-    _MAX_TURNS,
-    _NEONGAMMON_PYTHON,
-    _PROGRESS_EVERY_S,
     _PROJECT_ROOT,
-    _ROLLOUT_BASE_SEED,
-    _SEED_STEP,
-    _SLOW_ITEM_S,
-    _TIER_RANK,
-    _SimState,
     _aggregate,
-    _apply_refined,
-    _checker_gap,
-    _cube_fields_from_result,
-    _cube_gap,
-    _flip_sim,
-    _fmt_dur,
-    _gap_for,
     _get_analyzer,
     _is_trivial_cube,
     _load_jsonl,
-    _load_jsonl_by_key,
     _log,
     _score_xg_checker,
     _score_xg_cube,
     _seeds_with_xg_files,
-    _xg_norm_bars,
-    _xg_to_mover,
     _xg_turn_decisions,
-    _make_3t_analyzer,
-    _make_rollout_analyzer,
     _missing_tier,
-    _move_list_from_result,
     _print_report,
     _read_dataset,
-    _run_refinement_pass,
     _scored,
-    _seed_in_range,
-    _take_gap,
     _unique_by_key,
 )
 
@@ -241,22 +211,6 @@ def _reeval_decision_rollout(analyzer, decision: dict, progress_callback=None) -
     return bc.reeval_decision_rollout(analyzer, decision, progress_callback=progress_callback)
 
 
-def _export_rollout_jobs(
-    unique: dict[str, dict], min_seed: int | None = None, max_seed: int | None = None,
-) -> Path:
-    return bc.export_rollout_jobs(
-        unique, _STAGE3_FILE, _ROLLOUT_JOBS_FILE, min_seed=min_seed, max_seed=max_seed,
-    )
-
-
-def _export_threet_jobs(
-    unique: dict[str, dict], min_seed: int | None = None, max_seed: int | None = None,
-) -> Path:
-    return bc.export_threet_jobs(
-        unique, _STAGE2_FILE, _THREET_JOBS_FILE, min_seed=min_seed, max_seed=max_seed,
-    )
-
-
 def _assemble_dataset(unique: dict[str, dict], dataset_path: Path, n_games: int, seed: int) -> dict:
     return bc.assemble_dataset(unique, dataset_path, meta_prefix={"n_games": n_games, "seed": seed})
 
@@ -313,14 +267,6 @@ def build_benchmark_data(
 # ===========================================================================
 # Scoring
 # ===========================================================================
-
-
-def _score_checker(bot: BenchmarkBot, entry: dict) -> dict | None:
-    return bc.score_checker(bot, entry, match_mode=False)
-
-
-def _score_cube(bot: BenchmarkBot, entry: dict) -> list[dict]:
-    return bc.score_cube(bot, entry, match_mode=False)
 
 
 def _score_entry(bot: BenchmarkBot, entry: dict) -> dict | None:

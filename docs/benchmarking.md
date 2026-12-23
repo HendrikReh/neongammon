@@ -652,13 +652,6 @@ experiment can also compare these builds.
 
 ## Rollout and N-Ply Regression Benchmarks
 
-Saved-baseline regression scripts (each supports `--save`/`--compare` with a material band of `max(SE, 0.01)` for equities and `0.005` for probabilities; the cubeless rollout bench widens the prob band to each prob's own SE):
-
-- `scripts/bench_3t.py` — cube action
-- `scripts/bench_3t_checker.py` — checker play (fixed dice in `scripts/bench_checker_dice.json`)
-- `scripts/bench_3t_postmove.py` — post-move eval
-- `scripts/bench_3t_cubeless.py` — cubeless rollout of post-move positions (Stage 11R; Stage 13 has none)
-
 ### Fixed Open Sage corpus on Apple Silicon
 
 The fixed corpus covers 100 checker decisions, 100 cube decisions and the 100

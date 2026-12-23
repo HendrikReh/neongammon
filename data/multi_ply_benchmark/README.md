@@ -18,7 +18,7 @@ Build the NeonGammon Release extension with Accelerate as described in the [repo
 
 ```sh
 VECLIB_MAXIMUM_THREADS=1 PYTHONPATH="$PWD/build/cmake_accel:$PWD/python" \
-  python scripts/benchmark_multi_ply.py --model stage11 --threads 4 \
+  python scripts/benchmark_multi_ply.py --model stage11r --threads 4 \
   --output logs/multi-ply-m4-pro
 ```
 
