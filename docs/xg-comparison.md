@@ -459,6 +459,13 @@ python scripts/run_sage_vs_sage_games.py 1 200 --level 3P --workers 6
 
 Writes `seed_<N>.txt` per game in `<repo>/logs/sage_vs_sage` by default (Galaxy/XG-import compatible). Each worker runs with `parallel_threads=1` to avoid CPU oversubscription. Programmatic entry: `run_sage_vs_sage_games(initial_seed=1, n_games=200, level="3P", workers=6, out_dir=None)` (`level`: `1P`–`4P`, `1T`–`3T`).
 
+For matches, `scripts/run_sage_vs_sage_match.py` takes the same options and writes `match_seed_<N>.txt` per match in `<repo>/logs/sage_vs_sage_match`:
+
+```bash
+# 70 five-point matches at 3-ply
+python scripts/run_sage_vs_sage_match.py 5 70 --level 3P --workers 6
+```
+
 2. **Run XG Batch Analyze on the `.txt` folder** (manual):
    XG → File → Batch Analyze → select folder. **Check "Save Games after analyze"** so XG writes a matching `seed_<N>.xg` next to each `seed_<N>.txt`.
 
