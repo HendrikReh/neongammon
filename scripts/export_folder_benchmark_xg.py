@@ -118,7 +118,7 @@ from pathlib import Path
 
 from repo_paths import PROJECT_ROOT
 from neongammon import possible_moves, xg_file as xf
-from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER, _scored
+from benchmark_common import BLUNDER_THRESHOLD, PR_MULTIPLIER, _scored, score_cube_action
 from xg_export_common import (
     _build_move_rec, _templates, derive_half_moves, write_xg,
 )
@@ -474,17 +474,8 @@ def score_checker(entry: dict, pick) -> dict:
 def score_cube(entry: dict, should_double: bool, should_take: bool) -> list[dict]:
     """The live sub-decisions of a cube entry scored exactly as score_backgame_pr does."""
     has_double, has_take = cube_subdecisions(entry)
-    nd, dt, dp = entry["equity_nd"], entry["equity_dt"], entry["equity_dp"]
-    scored = []
-    if has_double:
-        optimal = max(nd, min(dt, dp))
-        actual = min(dt, dp) if should_double else nd
-        scored.append(_scored("cube", "double", None, max(0.0, optimal - actual)))
-    if has_take:
-        optimal = min(dt, dp)
-        actual = dt if should_take else dp
-        scored.append(_scored("cube", "take", None, max(0.0, actual - optimal)))
-    return scored
+    return score_cube_action({"has_double": has_double, "has_take": has_take}, entry,
+                             should_double, should_take)
 
 
 def tally_pick(tally: dict, entry: dict, pick, rec: dict) -> dict:

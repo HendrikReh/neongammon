@@ -32,17 +32,13 @@ import benchmark_common as bc
 from repo_paths import PROJECT_ROOT
 from benchmark_common import (  # noqa: F401
     BLUNDER_THRESHOLD,
-    PR_MULTIPLIER,
-    TRIVIAL_SPREAD,
     CheckerCandidate,
     CubeAssessment,
     _get_analyzer,
-    _is_trivial_cube,
     _log,
     _missing_tier,
     _print_report,
     _read_dataset,
-    _scored,
     _unique_by_key,
 )
 
