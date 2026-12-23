@@ -34,42 +34,15 @@ from collections import Counter
 
 import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
-from neongammon import STARTING_BOARD
+from neongammon import STARTING_BOARD, check_game_over, flip_board
 
 from benchmark_pr_common import (
     CUBEFUL_BENCHMARK_DIR, FILTER_MAX_MOVES, FILTER_THRESHOLD, LOGS_DIR, TRIVIAL_THRESHOLD,
-    add_model_arg, create_base_strategy, cube_owner_for, is_game_over, load_weights, log,
-    play_checkers, roll_dice, simulate_games_parallel, tag_game, unique_candidates)
+    add_model_arg, create_base_strategy, cube_owner_for, load_weights, log, play_checkers,
+    roll_dice, simulate_games_parallel, tag_game, unique_candidates)
 
 # Cube decisions with |ND - optimal_action| >= this are trivial (excluded)
 CUBE_TRIVIAL_THRESHOLD = 0.200
-
-
-def count_result(board):
-    """Return game result from perspective of the player who just won.
-    The board is from the loser's perspective (player on roll lost).
-    Returns (points, is_gammon, is_backgammon).
-    Loser is the player on roll. Check if loser has borne off any,
-    and if they have checkers in opponent's home or on bar."""
-    # Player on roll is the loser - check their checkers
-    loser_borne_off = 15
-    loser_on_bar = board[25]
-    loser_in_opp_home = 0  # loser's checkers in winner's home (points 1-6 from winner = 19-24 for loser)
-
-    loser_borne_off -= loser_on_bar
-    for i in range(1, 25):
-        if board[i] > 0:
-            loser_borne_off -= board[i]
-            if i >= 19:  # loser's checkers in opponent's home board
-                loser_in_opp_home += board[i]
-
-    if loser_borne_off == 0:
-        # Gammon or backgammon
-        if loser_on_bar > 0 or loser_in_opp_home > 0:
-            return 3  # backgammon
-        else:
-            return 2  # gammon
-    return 1  # single
 
 
 def simulate_game(strategy, weights, rng, max_turns=300):
@@ -77,8 +50,9 @@ def simulate_game(strategy, weights, rng, max_turns=300):
     Simulate one money game with cube decisions.
 
     Returns (checker_decisions, cube_decisions, total_turns, game_result).
-    game_result: dict with 'winner' (0 or 1), 'points' (1/2/3), 'cube_value',
-                 'resigned' (bool), 'double_passed' (bool).
+    game_result: dict with 'winner' (0 or 1), 'points' (cube value times 1/2/3),
+                 'cube_value', 'resigned' (bool), 'double_passed' (bool).
+    Under the Jacoby rule, gammons count only after a double.
     """
     board = list(STARTING_BOARD)
     checker_decisions = []
@@ -104,11 +78,6 @@ def simulate_game(strategy, weights, rng, max_turns=300):
     dice = (max(d1, d2), min(d1, d2))
 
     for turn in range(max_turns):
-        if is_game_over(board):
-            # Previous player won
-            points = count_result(board) * cube_value
-            return checker_decisions, cube_decisions, turn, result(1 - player, points)
-
         if turn > 0:  # no cube on the opening move
             if cube_owner in ('centered', f'player{player}'):
                 cube = bgbot_cpp.evaluate_cube_decision_unified(
@@ -150,11 +119,16 @@ def simulate_game(strategy, weights, rng, max_turns=300):
 
             dice = roll_dice(rng)
 
-        board, decision = play_checkers(strategy, board, dice, 'candidate_equities_1ply')
+        post, decision = play_checkers(strategy, board, dice, 'candidate_equities_1ply')
         if decision is not None:
             checker_decisions.append({
                 **decision, 'turn': turn, 'player': player,
                 'cube_value': cube_value, 'cube_owner': cube_owner})
+        win = check_game_over(post)  # 1/2/3: single, gammon, backgammon
+        if win:
+            points = cube_value * (1 if cube_owner == 'centered' else win)
+            return checker_decisions, cube_decisions, turn + 1, result(player, points)
+        board = flip_board(post)
         player = 1 - player
 
     # Max turns reached
@@ -223,7 +197,7 @@ def main():
     # Cube decisions need the flipped board: its rollout gives the opponent's
     # post-move probs, and inverting them gives our cubeless pre-roll probs.
     checker_positions = set(unique_candidates(checker_decisions))
-    cube_positions = {tuple(bgbot_cpp.flip_board(d['board'])) for d in cube_decisions}
+    cube_positions = {tuple(flip_board(d['board'])) for d in cube_decisions}
 
     log(log_file, f"  Unique checker-play positions: {len(checker_positions)}")
     log(log_file, f"  Unique cube positions (flipped pre-roll): {len(cube_positions)}")
