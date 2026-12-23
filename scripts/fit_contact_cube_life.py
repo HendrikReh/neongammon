@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import itertools
-import json
 import math
 import sys
 import threading
@@ -38,12 +37,12 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import bgbot_cpp  # noqa: E402
-import neongammon.strategies as A  # noqa: E402
-from neongammon import BgBotAnalyzer  # noqa: E402
+import bgbot_cpp
+import neongammon.strategies as A
+from neongammon import BgBotAnalyzer
 
-import benchmark_money as bm  # noqa: E402
-import export_money_cube_xg as X  # noqa: E402
+import benchmark_money as bm
+import export_money_cube_xg as X
 
 A_GRID = [round(0.70 + 0.0125 * i, 4) for i in range(13)]       # 0.70 .. 0.85
 B_GRID = [round(0.00025 * i, 5) for i in range(-4, 13)]        # -0.001 .. 0.003

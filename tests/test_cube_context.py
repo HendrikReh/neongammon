@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from functools import partial
 
 import bgbot_cpp
 import pytest
@@ -56,7 +57,7 @@ def analyzer(models):
 def _calls(analyzer, models, settings):
     row = dict(board=BOARD, die1=3, die2=1, **settings)
     for name in ("cube_action", "cube_decision", "post_move_analytics"):
-        yield name, lambda f=getattr(analyzer, name): f(BOARD, **settings)
+        yield name, partial(getattr(analyzer, name), BOARD, **settings)
     yield "checker_play", lambda: analyzer.checker_play(BOARD, 3, 1, **settings)
     for fn in BATCH:
         yield fn.__name__, lambda f=fn: f([row], eval_level="1ply", models=models)

@@ -63,8 +63,8 @@ for _p in (_PROJECT_ROOT / "python", _PROJECT_ROOT / "build", _SCRIPT_DIR):
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-from backgame_benchmark import benchmark_file  # noqa: E402
-from benchmark_money import (  # noqa: E402
+from backgame_benchmark import benchmark_file
+from benchmark_money import (
     BLUNDER_THRESHOLD, PR_MULTIPLIER, TRIVIAL_SPREAD, _is_trivial_cube,
 )
 

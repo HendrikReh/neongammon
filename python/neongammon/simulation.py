@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import random
-from typing import Callable
+from collections.abc import Callable
 
 from ._primitives import (
     _validate_crawford_context,

@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ._native import load_native
 from .rollout import _RolloutAnalyzer, _rollout_eval_candidate
 from .runtime import _notify_thread_budget
 
-bgbot_cpp = load_native()
 from .strategies import (
     _FLIP_OWNER,
     _CubelessBase,
@@ -23,6 +24,8 @@ from .strategies import (
     contact_cube_slope,
     resolve_owner,
 )
+
+bgbot_cpp = load_native()
 
 
 #: Cubeful N-ply depths at which checker play searches only the 1-ply move
@@ -39,7 +42,7 @@ class _CubefulAnalyzer:
     """Cubeful wrapper around any cubeless analyzer."""
 
     def __init__(self, inner: _CubelessBase):
-        self._inner = inner
+        self._inner: Any = inner
         self._weights = inner._weights
         if isinstance(inner, _MultiPlyAnalyzer):
             self._cubeful_ply = inner._n_plies

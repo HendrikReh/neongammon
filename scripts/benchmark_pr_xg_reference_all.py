@@ -36,9 +36,9 @@ from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
-import benchmark_money as bm  # noqa: E402
-import xg_batch_common as xbc  # noqa: E402
-from neongammon import xg_file  # noqa: E402
+import benchmark_money as bm
+import xg_batch_common as xbc
+from neongammon import xg_file
 
 SAGE_LEVELS = [("truncated3", "Neongammon 3T"), ("truncated2", "Neongammon 2T"), ("truncated1", "Neongammon 1T"),
                ("4ply", "Neongammon 4P"), ("3ply", "Neongammon 3P"), ("2ply", "Neongammon 2P"), ("1ply", "Neongammon 1P")]
@@ -135,7 +135,8 @@ def score(sage_suffix: str, match_length: int = 5, tiers: tuple = ("3P", "3T", "
                 if b in by_board:
                     err = max(0.0, best - by_board[b])
                 else:
-                    err = worst_err; mismatch[n] += 1
+                    err = worst_err
+                    mismatch[n] += 1
                 records[n].append({"key": d["key"], "scored": [bm._scored("checker", "checker", plan, err)]})
         else:
             nd, dt, dp = ref["equity_nd"], ref["equity_dt"], ref["equity_dp"]
@@ -146,15 +147,18 @@ def score(sage_suffix: str, match_length: int = 5, tiers: tuple = ("3P", "3T", "
                 sd, st = p["pick"]["should_double"], p["pick"]["should_take"]
                 scored = []
                 if d.get("has_double"):
-                    optimal = max(nd, min(dt, dp)); actual = min(dt, dp) if sd else nd
+                    optimal = max(nd, min(dt, dp))
+                    actual = min(dt, dp) if sd else nd
                     scored.append(bm._scored("cube", "double", plan, max(0.0, optimal - actual)))
                 if d.get("has_take"):
-                    optimal = min(dt, dp); actual = dt if st else dp
+                    optimal = min(dt, dp)
+                    actual = dt if st else dp
                     scored.append(bm._scored("cube", "take", plan, max(0.0, actual - optimal)))
                 records[n].append({"key": d["key"], "scored": scored})
     out = {"n_by_tier": dict(n_by_tier), "rows": {}}
     for n in evaluators:
-        agg = bm._aggregate(records[n]); agg["mismatches"] = mismatch[n]
+        agg = bm._aggregate(records[n])
+        agg["mismatches"] = mismatch[n]
         out["rows"][n] = agg
     return out
 

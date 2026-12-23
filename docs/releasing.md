@@ -15,9 +15,10 @@ By default the script checks out the commit in `build/verify-local` under the ma
 The script needs `uv` and the Xcode Command Line Tools. It stops at the first failure and prints the time of each step:
 
 1. It creates or updates a Python 3.12 venv in `build/verify-venv` with NumPy, pybind11, CMake, Ninja, pytest and Modal.
-2. It builds the native C++ unit tests with AddressSanitizer and UndefinedBehaviorSanitizer and runs them against `data/bearoff_1sided.db`.
-3. It builds the `bgbot_cpp` extension and copies it to `build/`, where the scripts look for it. It replaces only the module for Python 3.12 and removes it before copying. With `--in-place`, that replaces a 3.12 module you built yourself.
-4. It runs the deterministic pytest suite: every test except those marked `external_data`, `gnubg`, `puretd` or `mlx`. The run fails if any selected test is skipped.
+2. It runs [Ruff and Pyright](#lint-and-type-checks), and skips them for a commit that has no Ruff configuration.
+3. It builds the native C++ unit tests with AddressSanitizer and UndefinedBehaviorSanitizer and runs them against `data/bearoff_1sided.db`.
+4. It builds the `bgbot_cpp` extension and copies it to `build/`, where the scripts look for it. It replaces only the module for Python 3.12 and removes it before copying. With `--in-place`, that replaces a 3.12 module you built yourself.
+5. It runs the deterministic pytest suite: every test except those marked `external_data`, `gnubg`, `puretd` or `mlx`. The run fails if any selected test is skipped.
 
 `--package` adds two checks. It builds the sdist and checks its manifest and size with `tests/sdist_contents.py`. Then it builds a wheel from that sdist, installs it in a fresh venv, runs the wheel-content, runtime, encoding-golden and native-safety tests, and calls `neongammon info`, `probe` and `eval --level 1ply`.
 
@@ -31,6 +32,19 @@ NEONGAMMON_TEST_PURETD_LIBRARY="$NEONGAMMON_PURETD_LIBRARY" \
 NEONGAMMON_TEST_PURETD_MODEL="$NEONGAMMON_PURETD_MODEL" \
 PYTHONPATH="$PWD/build:$PWD/python" python -m pytest -q -rs tests/test_puretd.py
 ```
+
+### Lint and type checks
+
+The rules are in `[tool.ruff]` and `[tool.pyright]` in `pyproject.toml`, and the tool versions in its `lint` dependency group. Ruff checks every Python file for likely errors and outdated syntax. Pyright checks the types in `python/neongammon`. To run them from the repository root:
+
+```bash
+uvx ruff@0.17.8 check .
+uvx pyright@1.1.396
+```
+
+`ruff check --fix` repairs many findings. Suppress a finding only where the code is right, with `# noqa: <rule>` or `# pyright: ignore[<rule>]` on that line. The code is not auto-formatted, so do not run `ruff format` on existing files.
+
+Pyright runs on Node.js and downloads itself from npm on its first run.
 
 ## Verify and publish the handbook
 

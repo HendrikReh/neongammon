@@ -39,8 +39,8 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "python", _BUILD_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from neongammon import xg_file  # noqa: E402
-from neongammon.board import invert_probs  # noqa: E402
+from neongammon import xg_file
+from neongammon.board import invert_probs
 
 
 # ---------------------------------------------------------------------------

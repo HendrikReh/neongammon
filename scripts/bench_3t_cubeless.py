@@ -31,8 +31,8 @@ _REFPOS_DEFAULT = _REPO_ROOT / "data" / "refpos.txt"
 sys.path.insert(0, str(_BUILD_DIR))
 sys.path.insert(0, str(_PY_PKG))
 
-import bgbot_cpp                                              # noqa: E402
-from neongammon.weights import (WeightConfig, PRODUCTION_MODEL,   # noqa: E402
+import bgbot_cpp
+from neongammon.weights import (WeightConfig, PRODUCTION_MODEL,
                             bearoff_db_path)
 
 N_THREADS = 16

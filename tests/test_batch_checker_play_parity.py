@@ -116,7 +116,7 @@ def _assert_moves_match(level, batch_moves, analyzer_moves, *, tol=1e-5):
 
 def test_batch_returns_the_analyzers_list(lists):
     level, batch, analyzer = lists
-    for i, (b, a) in enumerate(zip(batch, analyzer)):
+    for b, a in zip(batch, analyzer):
         _assert_moves_match(level, b, a)
 
 

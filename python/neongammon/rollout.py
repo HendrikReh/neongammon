@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from ._native import load_native
 from ._primitives import cubeless_equity
@@ -133,7 +134,7 @@ class _RolloutAnalyzer(_CubelessBase):
         # at 2-ply on stage 1's survivors. Survivors of stage 2 are rolled
         # out. When 0, the legacy single-stage 1-ply TINY filter is used.
         self._prefilter_threshold = float(prefilter_threshold)
-        self._strategy_2ply = None
+        self._strategy_2ply: Any = None
         if self._prefilter_threshold > 0:
             self._strategy_2ply = bgbot_cpp.create_multipy_from_base(
                 self._raw_base,
@@ -302,22 +303,23 @@ class _RolloutAnalyzer(_CubelessBase):
         # perspective at the post-move board `b`. No perspective fiddling
         # needed at the python layer.
         owner = resolve_owner(cube_owner) if cube_owner is not None else None
-        for i, (feq, cleq, b, p0) in enumerate(survivors):
+        for i, (_, _, b, _) in enumerate(survivors):
             # Trial-level progress callback: maps trial progress within
             # the current move to overall progress across all moves.
-            _trial_progress = None
+            trial_progress = None
             if progress_callback:
-                def _trial_progress(completed_trials, total_trials, _move_idx=i):
+                def report_trials(completed_trials, total_trials, _move_idx=i):
                     overall = _move_idx * n_trials + completed_trials
                     overall_total = total_moves * n_trials
                     progress_callback(overall, overall_total, results)
+                trial_progress = report_trials
 
             results.append(_rollout_eval_candidate(
                 self, b, board,
                 owner=owner, cube_value=cube_value,
                 away1=away1, away2=away2, is_crawford=is_crawford,
                 jacoby=jacoby, beaver=beaver, max_cube_value=max_cube_value,
-                progress=_trial_progress,
+                progress=trial_progress,
             ))
 
         # Non-rolled-out moves: those that survived stage 1 (1-ply prefilter)
@@ -325,7 +327,7 @@ class _RolloutAnalyzer(_CubelessBase):
         # failed stage 1 keep their 1-ply equity. When prefilter is off, all
         # non-survivors get their 1-ply equity (legacy single-stage path).
         if scored_2ply is not None:
-            for feq, cleq, b, p in scored_2ply:
+            for _, cleq, b, p in scored_2ply:
                 if tuple(b) not in survivor_set:
                     results.append({
                         "board": b,
@@ -333,7 +335,7 @@ class _RolloutAnalyzer(_CubelessBase):
                         "probs": p,
                         "eval_level": "2-ply",
                     })
-        for feq, cleq, b, p in scored_1ply:
+        for _, cleq, b, p in scored_1ply:
             t = tuple(b)
             if t in survivor_set or t in scored_2ply_set:
                 continue

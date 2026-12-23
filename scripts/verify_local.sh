@@ -76,6 +76,16 @@ python_env() {
 }
 export PATH="$venv/bin:$PATH"
 
+lint() {
+  if ! grep -q '^\[tool\.ruff\]' pyproject.toml; then
+    echo "This commit has no lint configuration. Skipped."
+    return
+  fi
+  uv pip install --quiet --python "$venv/bin/python" --group lint
+  ruff check .
+  pyright
+}
+
 native_tests() {
   cmake -S cpp -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DBGBOT_BUILD_PYTHON=OFF \
@@ -138,6 +148,7 @@ wheel_from_sdist() {
 
 echo "Verifying $label"
 step "Python 3.12 environment" python_env
+step "Lint and type checks" lint
 step "Native C++ unit tests (ASan + UBSan)" native_tests
 step "Python extension" extension
 step "Deterministic pytest suite" deterministic_pytest

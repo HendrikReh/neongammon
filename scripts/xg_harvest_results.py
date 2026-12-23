@@ -175,7 +175,7 @@ def main(argv=None):
         try:
             _harvest_file(path, paths, targets_by_seed, seed, args.batch_set,
                           stats, new_records)
-        except Exception as e:  # noqa: BLE001 - report and continue with other files
+        except Exception as e:  # report and continue with other files
             print(f"  ERROR parsing {path.name}: {e}")
             stats["parse_errors"] += 1
 

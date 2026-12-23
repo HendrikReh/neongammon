@@ -18,7 +18,6 @@ Board convention:
   A "blot" = exactly 1 checker on a point
 """
 
-import math
 
 import bgbot_cpp
 

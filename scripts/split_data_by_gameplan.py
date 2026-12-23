@@ -43,11 +43,11 @@ def split_benchmark_files():
     if os.path.exists(race_bm_path):
         import shutil
         shutil.copy2(race_bm_path, purerace_bm_path)
-        with open(race_bm_path, 'r') as f:
+        with open(race_bm_path) as f:
             move_count = sum(1 for line in f if line.startswith('m '))
         print(f'  Created purerace.bm: copied {move_count} scenarios from race.bm')
     else:
-        print(f'  WARNING: race.bm not found, cannot create purerace.bm')
+        print('  WARNING: race.bm not found, cannot create purerace.bm')
 
     # Read all lines from contact + crashed
     all_lines = []
@@ -56,7 +56,7 @@ def split_benchmark_files():
         if not os.path.exists(filepath):
             print(f'  WARNING: {filepath} not found, skipping')
             continue
-        with open(filepath, 'r') as f:
+        with open(filepath) as f:
             lines = f.readlines()
         move_lines = [line for line in lines if line.startswith('m ')]
         print(f'  Loaded {len(move_lines)} scenarios from {filename}')
@@ -108,12 +108,12 @@ def split_training_data():
     if os.path.exists(race_td_path):
         import shutil
         shutil.copy2(race_td_path, purerace_td_path)
-        with open(race_td_path, 'r') as f:
+        with open(race_td_path) as f:
             line_count = sum(1 for line in f
                            if line.strip() and not line.startswith('#') and len(line.split()) == 6)
         print(f'  Created purerace-train-data: copied {line_count} positions from race-train-data')
     else:
-        print(f'  WARNING: race-train-data not found, cannot create purerace-train-data')
+        print('  WARNING: race-train-data not found, cannot create purerace-train-data')
 
     # Read all lines from contact + crashed
     all_lines = []
@@ -122,7 +122,7 @@ def split_training_data():
         if not os.path.exists(filepath):
             print(f'  WARNING: {filepath} not found, skipping')
             continue
-        with open(filepath, 'r') as f:
+        with open(filepath) as f:
             lines = f.readlines()
         data_lines = [line for line in lines
                       if line.strip() and not line.startswith('#') and len(line.split()) == 6]

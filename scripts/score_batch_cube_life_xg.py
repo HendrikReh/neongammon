@@ -36,10 +36,10 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import bgbot_cpp  # noqa: E402
-import export_money_cube_xg as mx  # noqa: E402
-from neongammon import BatchModels  # noqa: E402
-from neongammon.strategies import (  # noqa: E402
+import bgbot_cpp
+import export_money_cube_xg as mx
+from neongammon import BatchModels
+from neongammon.strategies import (
     MONEY_CONTACT_CUBE_LIFE, MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE, resolve_owner,
 )
 

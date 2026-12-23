@@ -121,7 +121,7 @@ def load_benchmark_file(filepath: str, step: int = 1):
     from ._native import load_native
     ScenarioSet = load_native().ScenarioSet
 
-    with open(filepath, 'r') as f:
+    with open(filepath) as f:
         lines = f.readlines()
 
     # Filter to move lines only
@@ -153,7 +153,7 @@ def load_benchmark_scenarios_by_indices(filepath: str, indices: list):
     from ._native import load_native
     ScenarioSet = load_native().ScenarioSet
 
-    with open(filepath, 'r') as f:
+    with open(filepath) as f:
         lines = f.readlines()
 
     move_lines = [line for line in lines if line.startswith('m ')]
@@ -191,7 +191,7 @@ def load_gnubg_training_data(filepath: str):
     boards = []
     targets = []
 
-    with open(filepath, 'r') as f:
+    with open(filepath) as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith('#'):

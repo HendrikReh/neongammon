@@ -38,7 +38,6 @@ from collections import defaultdict
 
 import benchmark_money as bm
 import xg_batch_common as xbc
-from neongammon import xg_file
 from benchmark_pr_xg_reference import _load_jsonl, _xg_checker_reference, _cube_action
 
 SAGE_LEVELS = [
@@ -168,10 +167,12 @@ def score(benchmark: str, match_length: int = 5) -> dict:
                 sd, st = act
                 items = []
                 if d.get("has_double"):
-                    opt = max(nd, min(dt, dp)); a = min(dt, dp) if sd else nd
+                    opt = max(nd, min(dt, dp))
+                    a = min(dt, dp) if sd else nd
                     items.append(bm._scored("cube", "double", d.get("game_plan"), max(0.0, opt - a)))
                 if d.get("has_take"):
-                    opt = min(dt, dp); a = dt if st else dp
+                    opt = min(dt, dp)
+                    a = dt if st else dp
                     items.append(bm._scored("cube", "take", d.get("game_plan"), max(0.0, a - opt)))
                 if items:
                     scored[p][key].extend(items)
@@ -196,7 +197,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     res = score(args.benchmark, args.match_length)
     if args.json:
-        print(json.dumps(res, indent=2)); return
+        print(json.dumps(res, indent=2))
+        return
     print_report(res, args.benchmark)
 
 
@@ -207,7 +209,8 @@ def print_report(res: dict, benchmark: str) -> None:
     print("  lower PR = closer to the full rollout; a level's own pick is always rolled,")
     print("  and the few unrollable picks are charged the biggest rolled-move error.\n")
     hdr = f"{'level':<13}{'total PR':>9}{'checker':>9}{'cube':>8}{'n':>7}{'mism':>6}"
-    print(hdr); print("-" * len(hdr))
+    print(hdr)
+    print("-" * len(hdr))
     for p in res["players"]:
         r = res["results"][p]["pr"]
         print(f"{p:<13}{r['total_pr']:>9.2f}{r['checker_pr']:>9.2f}{r['cube_pr']:>8.2f}"

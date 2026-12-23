@@ -69,9 +69,10 @@ from .strategies import (
     _resolved_thread_budget, _validate_thread_count, load_bearoff_db,
 )
 
-bgbot_cpp = load_native()
 from .types import CheckerPlayResult, CubeActionResult, CubeDecisionResult, MoveAnalysis, PostMoveAnalysis, Probabilities
 from .weights import WeightConfig, bearoff_db_path, default_weights
+
+bgbot_cpp = load_native()
 
 _DIRECT_ENGINE_CACHE: dict[str, Any] = {}
 _DIRECT_ENGINE_LOCK = threading.Lock()
@@ -962,7 +963,7 @@ def batch_checker_play(
         )
         rows = (probs_arr, p78_arr, sc_arr, so_arr)
         labels = {code: _eval_ply_to_label(code) for code in set(ply_arr.tolist())}
-        all_moves = [
+        all_moves: list[MoveAnalysis] = [
             _BatchMoveAnalysis(rows, k, *move)
             for k, move in enumerate(zip(
                 boards_arr.tolist(),

@@ -89,7 +89,8 @@ def wait(tag: str, quiet_minutes: float, poll_seconds: float, started_after: flo
         for f in files:
             m = f.stat().st_mtime
             if m != seen[f]:
-                seen[f] = m; changed += 1
+                seen[f] = m
+                changed += 1
         if changed:
             last_change = time.time()
         done = sum(1 for f in files if seen[f] > t0)
@@ -97,7 +98,8 @@ def wait(tag: str, quiet_minutes: float, poll_seconds: float, started_after: flo
         print(f"{time.strftime('%H:%M:%S')} {tag}: {done}/{len(files)} shards rewritten, "
               f"quiet {quiet:.1f} min", flush=True)
         if done == len(files) and quiet >= quiet_minutes:
-            print(f"{tag}: complete"); return
+            print(f"{tag}: complete")
+            return
         time.sleep(poll_seconds)
 
 

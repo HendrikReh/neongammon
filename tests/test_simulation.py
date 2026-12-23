@@ -130,7 +130,8 @@ def test_jacoby_only_when_undoubled(monkeypatch, jacoby, multiplier):
 def test_crawford_once_then_post_crawford_and_score_capping(monkeypatch):
     calls = []
     def game(**kwargs):
-        c = kwargs['config']; calls.append(c)
+        c = kwargs['config']
+        calls.append(c)
         # 0-0 -> 4-0 -> 4-1 (Crawford) -> 4-5 (post-Crawford)
         winner, points = [(1, 4), (2, 1), (2, 8)][len(calls)-1]
         return {'winner': winner, 'points': points}

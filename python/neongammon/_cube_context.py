@@ -34,8 +34,7 @@ class CubeContext(NamedTuple):
 
     def flipped(self) -> CubeContext:
         """The same settings from the other player's perspective."""
-        value, owner, away1, away2, *rules = self
-        return CubeContext(value, flip_owner(owner), away2, away1, *rules)
+        return self._replace(cube_owner=flip_owner(self.cube_owner), away1=self.away2, away2=self.away1)
 
     def kwargs(self) -> dict[str, Any]:
         """Keyword arguments for an analyzer call: every field except ``gammonless``."""

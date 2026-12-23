@@ -38,7 +38,6 @@ import argparse
 import json
 import sys
 from collections import defaultdict
-from pathlib import Path
 
 import benchmark_money as bm
 import xg_batch_common as xbc
@@ -201,7 +200,7 @@ def main(argv=None):
 
     seeds = res["processed_seeds"]
     print(f"\nXG-referenced benchmark PR ({args.benchmark})")
-    print(f"  reference: 3T-tier -> XG Roller++, rollout-tier -> XG full rollout")
+    print("  reference: 3T-tier -> XG Roller++, rollout-tier -> XG full rollout")
     print(f"  {len(seeds)} processed seeds: {seeds}")
     print(f"  {res['n_considered']} scoreable decisions (3T + rollout tiers)\n")
     for bot in ("sage3t", "xgpp"):

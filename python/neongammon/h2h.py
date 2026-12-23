@@ -17,6 +17,7 @@ from pathlib import Path
 from random import Random
 from statistics import NormalDist, covariance, mean, stdev, variance
 from time import perf_counter, process_time
+from typing import Any
 
 from ._native import load_native
 from .board import STARTING_BOARD, flip_board
@@ -49,7 +50,7 @@ def _game_config(*, match_length=0, jacoby=True, gammonless=False, beaver=False,
     config = GameConfig(jacoby=False if match_length or gammonless else jacoby,
                         gammonless=gammonless, beaver=beaver, max_cube_value=max_cube_value,
                         max_turns=max_turns, match_length=match_length, is_crawford=bool(match_length),
-                        start_board=start_board, first_roll=first_roll)
+                        start_board=None if start_board is None else tuple(start_board), first_roll=first_roll)
     if config.start_board is not None and start_board_perspective == "off_roll":
         config = replace(config, start_board=tuple(flip_board(list(config.start_board))))
     return config
@@ -220,8 +221,9 @@ def _available_cpus() -> int:
         count = process_cpu_count()
         if count:
             return count
-    if hasattr(os, "sched_getaffinity"):
-        return len(os.sched_getaffinity(0))
+    sched_getaffinity = getattr(os, "sched_getaffinity", None)
+    if sched_getaffinity is not None:
+        return len(sched_getaffinity(0))
     return os.cpu_count() or 1
 
 
@@ -389,7 +391,7 @@ def run_head_to_head(
             if bot != "sage":
                 raise ValueError("--model-a/--model-b requires a Sage seat")
             WeightConfig.from_model(model)
-        info = {"bot": bot, "eval_level": level}
+        info: dict[str, Any] = {"bot": bot, "eval_level": level}
         if bot == "sage":
             info["model"] = model or PRODUCTION_MODEL
             seat = "a" if len(players) == 0 else "b"
@@ -467,7 +469,7 @@ def run_head_to_head(
     if match_length:
         result["rules"].update(match_length=match_length, start_scores=[config.score1, config.score2],
                                is_crawford=config.is_crawford)
-    if alternate_openers:
+    if start_board is not None:
         result["rules"].update(start_board=list(start_board),
                                start_board_perspective=start_board_perspective,
                                start_player_policy="alternating")

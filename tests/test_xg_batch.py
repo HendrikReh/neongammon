@@ -20,8 +20,8 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "scripts"))
 
-from neongammon import xg_file  # noqa: E402
-import xg_batch_common as xbc  # noqa: E402
+from neongammon import xg_file
+import xg_batch_common as xbc
 
 
 def _make_xgr(result_nd, result_dt=None, rolled=1296, rolled2=0, min_roll=1296):

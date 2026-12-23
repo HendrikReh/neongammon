@@ -99,7 +99,8 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import NamedTuple
+from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
 # neongammon path setup - self-contained within the neongammon repo. Never reaches into
@@ -111,12 +112,8 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from benchmark_common import (  # noqa: E402
-    TRIVIAL_SPREAD,
-    _BUILD_DIR,
-    _NEONGAMMON_PYTHON,
+from benchmark_common import (
     _PROJECT_ROOT,
-    _is_trivial_cube,
     atomic_write_text,
     cube_decision_flags,
     flip_owner as _flip_owner,
@@ -182,7 +179,7 @@ class Decision(NamedTuple):
     kind: str                          # "checker" | "cube"
     cube_value: int
     cube_owner: str                    # "centered" | "player" | "opponent"
-    dice: Optional[tuple[int, int]]    # None for a cube decision
+    dice: tuple[int, int] | None    # None for a cube decision
     board: tuple[int, ...]             # 26 ints
 
 
@@ -727,7 +724,7 @@ class _FolderLock:
         self._path = _OUT_DIR / f"{folder_name} benchmark.lock"
         self._handle = None
 
-    def __enter__(self) -> "_FolderLock":
+    def __enter__(self) -> _FolderLock:
         handle = open(self._path, "a+b")
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

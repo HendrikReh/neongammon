@@ -10,7 +10,7 @@ from dataclasses import asdict
 import json
 import math
 import sys
-from typing import Sequence
+from collections.abc import Sequence
 
 from . import __version__
 from ._primitives import STARTING_BOARD, _normalize_cube_context, validate_board
@@ -234,6 +234,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         width = max((len(n) for n in notations), default=0)
         for idx, (move, notation) in enumerate(zip(moves_to_show, notations), start=1):
             p = move.probs
+            assert p is not None  # Every bundled model reports probabilities.
             print(
                 f"  {idx:2d}. {notation:<{width}}  eq={move.equity:+.4f} "
                 f"(diff={move.equity_diff:+.4f}) "
@@ -246,6 +247,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         print(json.dumps(asdict(cube), indent=2, allow_nan=False))
         return 0
     p = cube.probs
+    assert p is not None
     print(f"Cube action ({cube.eval_level}): {cube.optimal_action} (opt={cube.optimal_equity:+.4f})")
     print(
         f"  ND={cube.equity_nd:+.4f}  DT={cube.equity_dt:+.4f}  DP={cube.equity_dp:+.4f}  "

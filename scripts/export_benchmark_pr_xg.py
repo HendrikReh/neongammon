@@ -69,11 +69,11 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import bgbot_cpp  # noqa: E402
-import export_folder_benchmark_xg as fx  # noqa: E402
-from neongammon import possible_moves, xg_file as xf  # noqa: E402
-from neongammon.weights import bearoff_db_path  # noqa: E402
-from xg_export_common import _templates, derive_half_moves, write_xg  # noqa: E402
+import bgbot_cpp
+import export_folder_benchmark_xg as fx
+from neongammon import possible_moves, xg_file as xf
+from neongammon.weights import bearoff_db_path
+from xg_export_common import _templates, derive_half_moves, write_xg
 
 BENCHMARK_DIR = _PROJECT_ROOT / "data" / "benchmark_pr"
 DEFAULT_OUT_DIR = _PROJECT_ROOT / "data" / "benchmark_pr_xg"

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 bgbot_cpp = pytest.importorskip("bgbot_cpp")
-from neongammon import move_arrays as arrays  # noqa: E402
+from neongammon import move_arrays as arrays
 
 START = (0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5,
          5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0)
