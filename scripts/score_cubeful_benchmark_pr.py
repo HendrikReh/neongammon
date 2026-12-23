@@ -58,7 +58,7 @@ def load_benchmark_data():
         print(f"ERROR: {decisions_file} not found.")
         sys.exit(1)
 
-    with open(decisions_file, 'r') as f:
+    with open(decisions_file) as f:
         saved = json.load(f)
 
     checker_decisions = saved['checker_decisions']
@@ -67,7 +67,7 @@ def load_benchmark_data():
     # Load rollout data (with probs)
     rollout_data = {}  # key -> {equity, se, probs}
     if os.path.exists(rollout_file):
-        with open(rollout_file, 'r') as f:
+        with open(rollout_file) as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -166,7 +166,6 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n
                 owner_enum = bgbot_cpp.CubeOwner.OPPONENT
 
             ref_cd = bgbot_cpp.cube_decision_1ply(ref_probs, cube_value, owner_enum, cube_x)
-            ref_optimal_eq = ref_cd.optimal_equity
 
             # Strategy's cube decision
             if n_plies == 1:
@@ -175,7 +174,6 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n
                     weights.strategy_type, weights.weight_paths_list, weights.hidden_sizes_list,
                     strategy=base_strategy)
                 strat_should_double = strat_result['should_double']
-                strat_optimal_eq = strat_result['optimal_equity']
             else:
                 strat_result = bgbot_cpp.cube_decision_nply_unified(
                     board, cube_value, owner_enum,
@@ -185,7 +183,6 @@ def score_cube_decisions(cube_decisions, rollout_data, weights, base_strategy, n
                     hidden_sizes=weights.hidden_sizes_list,
                     strategy=base_strategy)
                 strat_should_double = strat_result['should_double']
-                strat_optimal_eq = strat_result['optimal_equity']
 
             # Error: strategy picked wrong action
             # If strategy doubles when it shouldn't: error = ND - min(DT, DP)
@@ -308,7 +305,6 @@ def print_checker_result(label, result):
 
     overall = result['overall_pr']
     n_outside = result['n_outside']
-    n_skipped = result['n_skipped']
     gp_pr = result['per_plan_pr']
     gp_n = result['per_plan_n']
     gp_n_err = result['per_plan_n_with_error']
@@ -367,7 +363,7 @@ def print_cube_result(label, result):
     # Top 10 worst errors
     errors = result['errors']
     if errors and errors[0]['error'] > 0:
-        print(f"    Top 10 worst cube errors:")
+        print("    Top 10 worst cube errors:")
         for i, e in enumerate(errors[:10]):
             if e['error'] > 0:
                 print(f"      {i+1}. error={e['error']*500:.2f} "

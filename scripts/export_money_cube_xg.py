@@ -55,10 +55,10 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import benchmark_money as bm  # noqa: E402
-import export_folder_benchmark_xg as fx  # noqa: E402
-from neongammon import xg_file as xf  # noqa: E402
-from xg_export_common import _templates, write_xg  # noqa: E402
+import benchmark_money as bm
+import export_folder_benchmark_xg as fx
+from neongammon import xg_file as xf
+from xg_export_common import _templates, write_xg
 
 DEFAULT_OUT_DIR = _PROJECT_ROOT / "data" / "money_cube_xg"
 DEFAULT_TEMPLATE = DEFAULT_OUT_DIR / "template.xg"

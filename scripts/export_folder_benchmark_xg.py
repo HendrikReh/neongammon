@@ -125,12 +125,12 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-from neongammon import possible_moves, xg_file as xf  # noqa: E402
-from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER, _scored  # noqa: E402
-from xg_export_common import (  # noqa: E402
+from neongammon import possible_moves, xg_file as xf
+from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER, _scored
+from xg_export_common import (
     _build_move_rec, _templates, derive_half_moves, write_xg,
 )
-from score_backgame_pr import cube_subdecisions, load_reference, rollout_file  # noqa: E402
+from score_backgame_pr import cube_subdecisions, load_reference, rollout_file
 
 #: The thirteen folder benchmarks (names as ``score_backgame_pr --category`` takes them).
 FOLDERS = ("21 backgame", "31 backgame", "32 backgame", "41 backgame", "42 backgame",

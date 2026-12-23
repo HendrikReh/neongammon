@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from neongammon import sl_train
-from neongammon.weights import PRODUCTION_MODEL, WeightConfig
+from neongammon.weights import WeightConfig
 
 WEIGHTS = WeightConfig.from_model("stage11r").weight_paths['race_race']
 

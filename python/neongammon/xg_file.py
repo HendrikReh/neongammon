@@ -147,7 +147,7 @@ class XgArchive:
         cls,
         raw: bytes | bytearray | memoryview,
         source: str = "<bytes>",
-    ) -> "XgArchive":
+    ) -> XgArchive:
         raw_bytes = bytes(raw)
         if len(raw_bytes) < RICH_HEADER_SIZE + ARCHIVE_TRAILER_SIZE:
             raise ValueError(f"{source}: too small to be a valid XG file")
@@ -211,7 +211,7 @@ class XgArchive:
         return cls(raw_bytes[:data_start], entries)
 
     @classmethod
-    def load(cls, path: str | Path) -> "XgArchive":
+    def load(cls, path: str | Path) -> XgArchive:
         return cls.from_bytes(Path(path).read_bytes(), source=str(path))
 
     def get(self, name: str) -> bytes | None:

@@ -32,8 +32,8 @@ from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
-import benchmark_money as bm  # noqa: E402
-import xg_batch_common as xbc  # noqa: E402
+import benchmark_money as bm
+import xg_batch_common as xbc
 
 XG_LEVELS = [("ply1", "XG 1-ply"), ("ply2", "XG 2-ply"), ("ply3", "XG 3-ply"), ("ply4", "XG 4-ply"), ("roller", "XG Roller"),
              ("rollerplus", "XG Roller+"), ("rollerpp", "XG Roller++")]
@@ -70,10 +70,12 @@ def score_level(paths: xbc.BenchmarkPaths, level: str, decisions: list[dict]) ->
                 nd, dt, dp = d["equity_nd"], d["equity_dt"], d["equity_dp"]
                 scored = []
                 if d.get("has_double"):
-                    optimal = max(nd, min(dt, dp)); actual = min(dt, dp) if sd else nd
+                    optimal = max(nd, min(dt, dp))
+                    actual = min(dt, dp) if sd else nd
                     scored.append(bm._scored("cube", "double", plan, max(0.0, optimal - actual)))
                 if d.get("has_take"):
-                    optimal = min(dt, dp); actual = dt if st else dp
+                    optimal = min(dt, dp)
+                    actual = dt if st else dp
                     scored.append(bm._scored("cube", "take", plan, max(0.0, actual - optimal)))
                 records.append({"key": d["key"], "kind": "cube", "scored": scored,
                                 "pick": {"should_double": bool(sd), "should_take": bool(st)}})
@@ -85,7 +87,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--benchmark", choices=["money", "match"], default="money")
     ap.add_argument("--match-length", type=int, default=5)
-    ap.add_argument("--level", nargs="+", default=[l for l, _ in XG_LEVELS])
+    ap.add_argument("--level", nargs="+", default=[level for level, _ in XG_LEVELS])
     ap.add_argument("--json", type=Path, default=None, help="also write the per-level breakdowns here")
     args = ap.parse_args(argv)
 

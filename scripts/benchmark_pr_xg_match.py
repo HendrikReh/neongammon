@@ -45,9 +45,9 @@ sys.path.insert(0, _SCRIPT_DIR)
 # benchmark_money supplies the scoring/aggregate/report helpers; benchmark_match
 # supplies the path layout. Both defer their neongammon imports, but we DO need the
 # engine's parser here, imported below.
-import benchmark_money as bm        # noqa: E402
-import benchmark_match as bmm       # noqa: E402
-from neongammon.xg_compare import parse_xg_match  # noqa: E402
+import benchmark_money as bm
+import benchmark_match as bmm
+from neongammon.xg_compare import parse_xg_match
 
 log = logging.getLogger("benchmark_pr_xg_match")
 

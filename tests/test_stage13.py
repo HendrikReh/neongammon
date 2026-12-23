@@ -748,8 +748,12 @@ def owner_paths() -> dict:
     eng = one.engine
     two = DirectCubefulAnalyzer(eval_level="2ply", engine=eng)
     ro = DirectCubefulAnalyzer(eval_level="rollout", n_trials=36, truncation_depth=2, engine=eng)
-    row = lambda o: dict(board=CONTACT, cube_value=2, cube_owner=o)
-    play = lambda o: dict(row(o), die1=3, die2=1)
+    def row(o):
+        return dict(board=CONTACT, cube_value=2, cube_owner=o)
+
+    def play(o):
+        return dict(row(o), die1=3, die2=1)
+
     paths = {"1ply choose": lambda o: one.choose_move(CONTACT, 3, 1, 2, o)}
     for name, az in (("1ply", one), ("2ply", two), ("rollout", ro)):
         paths[f"{name} cube"] = lambda o, az=az: az.cube_action(CONTACT, 2, o).equity_nd

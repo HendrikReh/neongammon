@@ -248,7 +248,7 @@ def load_completed_rollouts(rollout_file):
     """Load already-completed rollouts from the incremental save file."""
     completed = {}
     if os.path.exists(rollout_file):
-        with open(rollout_file, 'r') as f:
+        with open(rollout_file) as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -279,7 +279,7 @@ def run_rollouts(positions, rollout_strategy, rollout_file, log_file, completed=
     initial_done = done
 
     with open(rollout_file, 'a') as f:
-        for i, key in enumerate(remaining_keys):
+        for key in remaining_keys:
             board = list(key)
             t0 = time.perf_counter()
             result = rollout_strategy.rollout_position(board)
@@ -421,7 +421,7 @@ def main():
     # Step 1: Simulate games and collect decisions
     if args.resume and os.path.exists(decisions_file):
         log(log_file, "Loading saved decisions...")
-        with open(decisions_file, 'r') as f:
+        with open(decisions_file) as f:
             saved = json.load(f)
         all_decisions = saved['decisions']
         n_games = saved['n_games']
@@ -472,8 +472,8 @@ def main():
         f"{sum(len(d['candidates']) for d in all_decisions)}")
 
     if args.skip_rollout:
-        log(log_file, f"--skip-rollout: stopping after decisions. "
-            f"Use cloud_rollout.py to roll out positions.")
+        log(log_file, "--skip-rollout: stopping after decisions. "
+            "Use cloud_rollout.py to roll out positions.")
         return
 
     # Step 3: Load any completed rollouts

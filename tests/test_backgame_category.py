@@ -105,7 +105,7 @@ class TestBackgameCategory(unittest.TestCase):
                 f"anchors {sorted(depths)}: got {got}, want {expect}")
 
     def test_perspective_invariant(self):
-        for depths, expect in self.CASES:
+        for depths, _ in self.CASES:
             board = backgame_board(depths)
             flipped = bgbot_cpp.flip_board(board)
             self.assertEqual(bgbot_cpp.backgame_category(board),

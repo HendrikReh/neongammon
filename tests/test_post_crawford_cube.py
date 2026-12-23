@@ -29,7 +29,7 @@ pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled st
 from neongammon import BgBotAnalyzer, batch_cube_action_nply
 from neongammon.simulation import GameConfig, simulate_game
 
-C, P, O = B.CubeOwner.CENTERED, B.CubeOwner.PLAYER, B.CubeOwner.OPPONENT
+C, P, O = B.CubeOwner.CENTERED, B.CubeOwner.PLAYER, B.CubeOwner.OPPONENT  # noqa: E741
 
 # Pre-roll cubeless probabilities [win, win g, win bg, lose g, lose bg] of an
 # ordinary contact position (the 2-ply probabilities of DUEL_3A_1A below).

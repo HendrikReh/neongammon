@@ -18,7 +18,6 @@ Usage:
 
 import os
 import sys
-import json
 import time
 import argparse
 import subprocess
@@ -112,15 +111,6 @@ def _parse_batch_cube_analytics(output, n_boards):
         # Line 1: "N-ply cubeless equity +X.XXX"
         eq_line = lines[1].strip()
         opp_equity = float(eq_line.split()[-1])
-
-        # Line 2: "  0.527 0.148 0.008 - 0.473 0.128 0.005"
-        prob_line = lines[2].strip()
-        bits = prob_line.split()
-        opp_p_win = float(bits[0])
-        opp_p_gw = float(bits[1])
-        opp_p_bw = float(bits[2])
-        opp_p_gl = float(bits[5])
-        opp_p_bl = float(bits[6])
 
         # Invert to mover's perspective
         mover_equity = -opp_equity
@@ -259,7 +249,7 @@ def score_gnubg(decisions, n_plies, n_workers=8):
     total_with_err = sum(gp_n_with_error)
 
     if total_dec == 0:
-        print(f"  No decisions scored!")
+        print("  No decisions scored!")
         return None
 
     overall_pr = (total_err / total_dec) * 500

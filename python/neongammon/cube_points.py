@@ -17,7 +17,7 @@ Match-play reference:
 """
 
 from dataclasses import dataclass, asdict
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from ._primitives import (
     _normalize_cube_context,
@@ -47,7 +47,7 @@ class PlayerCubePoints:
     """Cube action points from a single player's perspective."""
     W: float
     L: float
-    double_label: Optional[str]   # "Double" (centered) / "Redouble" (owns) / None
+    double_label: str | None   # "Double" (centered) / "Redouble" (owns) / None
     cannot_take: bool              # True when this player owns the cube or opponent's cube is dead
     cannot_double: bool            # True when the opponent owns or cube is dead
     cannot_cash: bool              # == cannot_double

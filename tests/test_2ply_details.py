@@ -23,11 +23,10 @@ pytestmark = pytest.mark.usefixtures("stage11r_default")  # exercises bundled st
 import unittest
 from unittest import mock
 
-import bgbot_cpp
 
 import neongammon.strategies
 from neongammon import BgBotAnalyzer
-from neongammon.board import flip_board, check_game_over, is_race, possible_moves
+from neongammon.board import flip_board, check_game_over, possible_moves
 
 # Test position: contact/priming position with non-trivial cube dynamics
 BOARD = [0, 0, 0, 2, 3, 0, 4, -2, 2, 0, 0, 0, -4, 2, -3, 0, -1, 0, 0, -3, 2, 0, -2, 0, 0, 0]
@@ -443,7 +442,7 @@ class TestTwoPlyDetailsErrors(unittest.TestCase):
         1-ply Janowski leaf (true 2-ply — headline matches the plain call).
         """
         analyzer = BgBotAnalyzer(eval_level="1ply", cubeful=True)
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ValueError, "at least 2-ply"):
             analyzer.cube_action(
                 BOARD, cube_value=1, cube_owner="centered",
                 incl_2ply_details=True,

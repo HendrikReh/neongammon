@@ -175,7 +175,7 @@ class IntuitiveCubefulAnalytics:
     probs14: tuple[float, ...]
 
     @classmethod
-    def _eager_from_cpp(cls, o: Any) -> "IntuitiveCubefulAnalytics":
+    def _eager_from_cpp(cls, o: Any) -> IntuitiveCubefulAnalytics:
         p78 = tuple(float(x) for x in o.probs78)
         p14 = tuple(float(x) for x in o.probs14)
         c_probs = tuple(float(x) for x in o.cube_probs)
@@ -255,10 +255,10 @@ class IntuitiveCubefulAnalytics:
         )
 
     @classmethod
-    def from_cpp(cls, o: Any) -> "IntuitiveCubefulAnalytics":
+    def from_cpp(cls, o: Any) -> IntuitiveCubefulAnalytics:
         return _LazyIntuitiveCubefulAnalytics(cls._eager_from_cpp, o)
 
-    def flip_perspective(self) -> "IntuitiveCubefulAnalytics":
+    def flip_perspective(self) -> IntuitiveCubefulAnalytics:
         """Exact 78-way perspective inversion (player <-> opponent, matching C++ flip_outcomes)."""
         inp = self.probs78
         p = [0.0] * 78

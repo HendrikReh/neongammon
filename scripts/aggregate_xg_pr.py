@@ -68,9 +68,9 @@ for _p in (_NEONGAMMON_PYTHON, _BUILD_DIR):
         sys.path.insert(0, sp)
 
 
-from neongammon import TrialEvalConfig  # noqa: E402
-from neongammon.board import flip_board  # noqa: E402
-from neongammon.xg_compare import (  # noqa: E402
+from neongammon import TrialEvalConfig
+from neongammon.board import flip_board
+from neongammon.xg_compare import (
     _is_trivial_take_pass,
     compute_game_pr_stats,
     parse_xg_game,

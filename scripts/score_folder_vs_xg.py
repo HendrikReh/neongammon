@@ -63,10 +63,10 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
 
-import export_folder_benchmark_xg as fx  # noqa: E402
-from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER  # noqa: E402
-from neongammon import xg_file as xf  # noqa: E402
-from score_backgame_pr import cube_subdecisions, load_reference  # noqa: E402
+import export_folder_benchmark_xg as fx
+from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER
+from neongammon import xg_file as xf
+from score_backgame_pr import cube_subdecisions, load_reference
 
 DEFAULT_LEVELS = ("1ply", "2ply", "3ply")
 DEFAULT_SCORES_DIR = fx.DEFAULT_SCORES_DIR
@@ -103,7 +103,7 @@ def cmd_picks(args) -> None:
             path = picks_path(args.scores_dir, model, level, folder)
             done = set()
             if path.exists():
-                done = {json.loads(l)["key"] for l in path.read_text().splitlines() if l.strip()}
+                done = {json.loads(line)["key"] for line in path.read_text().splitlines() if line.strip()}
             todo = [e for e in entries if e["key"] not in done]
             print(f"{model} {level} {folder}: {len(entries)} decisions, {len(todo)} to play",
                   flush=True)

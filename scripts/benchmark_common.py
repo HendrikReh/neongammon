@@ -20,7 +20,8 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any
+from collections.abc import Callable, Iterable, Sequence
 
 # ---------------------------------------------------------------------------
 # Self-contained neongammon repo path setup
@@ -332,11 +333,11 @@ def _seed_in_range(dec: dict, min_seed: int | None, max_seed: int | None) -> boo
 def make_decision_key(
     kind: str,
     board: list[int],
-    dice: Optional[tuple[int, int] | list[int]],
+    dice: tuple[int, int] | list[int] | None,
     cube_value: int,
     cube_owner: str,
     *,
-    match_context: Optional[tuple[int, int, bool]] = None,
+    match_context: tuple[int, int, bool] | None = None,
 ) -> str:
     """Stable hash identifying a decision position (optional match context folded in)."""
     dice_part = None if dice is None else sorted(int(d) for d in dice)
@@ -401,7 +402,7 @@ def _gap_for(entry: dict) -> float:
     return min(gaps) if gaps else float("inf")
 
 
-def _missing_tier(entry: dict) -> Optional[str]:
+def _missing_tier(entry: dict) -> str | None:
     gap = _gap_for(entry)
     tier = entry.get("tier")
     if gap < ROLLOUT_GAP and tier != TIER_ROLLOUT:
@@ -524,8 +525,8 @@ def simulate_game_and_capture(
     score1: int = 0,
     score2: int = 0,
     is_crawford: bool = False,
-    game_number: Optional[int] = None,
-) -> tuple[list[dict], list[dict], Optional[int], Optional[str], int]:
+    game_number: int | None = None,
+) -> tuple[list[dict], list[dict], int | None, str | None, int]:
     """Play one 3P vs 3P game (money, Pasko, or match) and capture every decision."""
     from neongammon import check_game_over, classify_game_plan, possible_moves
     from neongammon.text_export import compute_move_notation
@@ -535,15 +536,15 @@ def simulate_game_and_capture(
     decisions: list[dict] = []
     move_history: list[dict] = []
 
-    winner: Optional[int] = None
-    win_type: Optional[str] = None
+    winner: int | None = None
+    win_type: str | None = None
     cube_at_end = 1
 
     for turn in range(_MAX_TURNS):
         away_mover = away_opp = 0
         if is_match:
             away_mover, away_opp = _away_counts_for_mover(state.active, score1, score2, match_length)
-        cube_action_str: Optional[str] = None
+        cube_action_str: str | None = None
 
         # --- Cube decision ---
         can_offer = (not is_crawford) if is_match else True
@@ -670,7 +671,7 @@ def simulate_game_and_capture(
 
 
 def build_unlimited_xg_record(
-    move_history: list[dict], winner: Optional[int], win_type: Optional[str], cube_at_end: int,
+    move_history: list[dict], winner: int | None, win_type: str | None, cube_at_end: int,
 ) -> dict:
     if winner is None:
         result_str, points = "", 0
@@ -1053,11 +1054,12 @@ def assemble_dataset(
     dataset_path: Path,
     *,
     meta_prefix: dict[str, Any],
-    sort_key: Optional[Callable[[dict], Any]] = None,
+    sort_key: Callable[[dict], Any] | None = None,
 ) -> dict:
     """Write the final benchmark JSON (+ .gz sibling) and return its metadata dict."""
     if sort_key is None:
-        sort_key = lambda d: (d.get("seed", 0), d.get("turn", 0), d["kind"])
+        def sort_key(d):
+            return d.get("seed", 0), d.get("turn", 0), d["kind"]
     decisions = sorted(unique.values(), key=sort_key)
 
     tier_counts = {TIER_3P: 0, TIER_3T: 0, TIER_ROLLOUT: 0}
@@ -1103,12 +1105,12 @@ def assemble_dataset(
 # ---------------------------------------------------------------------------
 
 
-def _scored(bucket: str, sub: str, plan: Optional[str], err: float) -> dict:
+def _scored(bucket: str, sub: str, plan: str | None, err: float) -> dict:
     return {"bucket": bucket, "sub": sub, "game_plan": plan, "error": err,
             "is_blunder": err > BLUNDER_THRESHOLD}
 
 
-def score_checker(bot: Any, entry: dict, *, match_mode: bool = False) -> Optional[dict]:
+def score_checker(bot: Any, entry: dict, *, match_mode: bool = False) -> dict | None:
     """Scored checker decision (bot's chosen play vs the reference best). None on mismatch."""
     if match_mode:
         cands = bot.checker_play(
@@ -1159,7 +1161,7 @@ def score_cube(bot: Any, entry: dict, *, match_mode: bool = False) -> list[dict]
     return out
 
 
-def score_entry(bot: Any, entry: dict, *, match_mode: bool = False) -> Optional[dict]:
+def score_entry(bot: Any, entry: dict, *, match_mode: bool = False) -> dict | None:
     if entry["kind"] == "checker":
         s = score_checker(bot, entry, match_mode=match_mode)
         if s is None:
@@ -1247,7 +1249,7 @@ def run_benchmark_pr(
     max_seed: int | None = None,
     match_mode: bool = False,
     unit_name: str = "games",
-    score_entry_fn: Optional[Callable[[Any, dict], Optional[dict]]] = None,
+    score_entry_fn: Callable[[Any, dict], dict | None] | None = None,
 ) -> dict:
     """Score ``bot`` against a benchmark dataset with resumable JSONL caching."""
     dataset_path = Path(dataset_path)
@@ -1382,7 +1384,7 @@ def add_common_build_args(
     p_build: argparse.ArgumentParser,
     *,
     unit_name: str = "game",
-    default_dataset: Optional[Path] = None,
+    default_dataset: Path | None = None,
 ) -> None:
     p_build.add_argument("--seed", type=int, default=1, help=f"First {unit_name} seed")
     p_build.add_argument("--n-threads", type=int, default=0,
@@ -1413,7 +1415,7 @@ def add_common_score_args(
     p_score: argparse.ArgumentParser,
     *,
     unit_name: str = "games",
-    default_dataset: Optional[Path] = None,
+    default_dataset: Path | None = None,
 ) -> None:
     p_score.add_argument("--level", default="3ply",
                          help="NeongammonBot eval level (1ply..4ply, truncated1/2/3, rollout)")

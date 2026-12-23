@@ -3,7 +3,6 @@
 """Tests for neongammon.settings (GNUbg path resolution and the settings file)."""
 
 import json
-import os
 
 import pytest
 

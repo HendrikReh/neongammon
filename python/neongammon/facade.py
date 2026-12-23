@@ -22,7 +22,7 @@ from dataclasses import fields, replace
 from functools import partial
 from operator import attrgetter
 import struct as _struct
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ._native import load_native
 from ._cube_context import CubeContext, cube_context
@@ -43,7 +43,6 @@ from .runtime import (
     _notify_thread_budget,
 )
 
-bgbot_cpp = load_native()
 from .strategies import (
     _CubelessBase,
     _MultiPlyAnalyzer,
@@ -66,6 +65,8 @@ from .types import (
     Probabilities,
 )
 from .weights import WeightConfig
+
+bgbot_cpp = load_native()
 
 if TYPE_CHECKING:
     from .batch import BatchModels
@@ -227,7 +228,7 @@ class _FastCubeActionResult(CubeActionResult):
         self.equity_double_gap_se = None
         self.details = None
         self._pack = pack_bytes
-        self._probs_c = False
+        self._probs_c: Probabilities | Literal[False] | None = False
         self._outs_c = None
 
     @property
@@ -311,7 +312,7 @@ class _FastMoveAnalysis(MoveAnalysis):
         self.prob_std_errors = None
         self._pack = pack_bytes
         self._idx = idx
-        self._probs_c = False
+        self._probs_c: Probabilities | Literal[False] | None = False
         self._out_c = None
 
     @property
@@ -546,6 +547,7 @@ class BgBotAnalyzer:
         self._eval_level = eval_level
         self._cubeful = bool(cubeful)
         self._direct_analyzer: DirectCubefulAnalyzer | None = None
+        self._analyzer: Any = None  # Set unless _direct_analyzer is.
         self._epc_db_path: str | None = None
 
         if self._weights.strategy_type != "direct_cubeful" and cube_late is not None:
@@ -588,7 +590,6 @@ class BgBotAnalyzer:
             # Stage 13 never consults the bearoff DB for evaluations.
             # Keep the resolved path available on demand for standalone epc().
             self._epc_db_path = self._models._db_path
-            self._analyzer = None
             plies = _direct_rollout_plies(
                 eval_level, decision_ply, late_ply, truncation_ply,
                 checker, checker_late, cube, cube_late,
@@ -788,7 +789,7 @@ class BgBotAnalyzer:
 
     def _cube_context(
         self, cube_value, cube_owner, away1, away2, is_crawford, jacoby, beaver, max_cube_value,
-        gammonless=False,
+        gammonless: bool | str = False,
     ) -> CubeContext:
         """Validate the cube, score and rule arguments of one call. Any false
         ``gammonless`` value counts as off."""

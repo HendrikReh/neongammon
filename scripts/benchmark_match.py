@@ -22,15 +22,15 @@ import random
 import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-import benchmark_common as bc  # noqa: E402
-import benchmark_money as bm  # noqa: E402
-from benchmark_common import (  # noqa: E402, F401
+import benchmark_common as bc
+import benchmark_money as bm
+from benchmark_common import (  # noqa: F401
     BLUNDER_THRESHOLD,
     GAME_PLANS,
     PR_MULTIPLIER,
@@ -84,7 +84,7 @@ class _Paths:
 
 
 def make_decision_key(
-    kind: str, board: list[int], dice: Optional[tuple[int, int] | list[int]],
+    kind: str, board: list[int], dice: tuple[int, int] | list[int] | None,
     cube_value: int, cube_owner: str, away1: int, away2: int, is_crawford: bool,
 ) -> str:
     return bc.make_decision_key(
@@ -118,7 +118,7 @@ class NeongammonBot(BenchmarkBot):
         self,
         eval_level: str = "3ply",
         weights: Any = None,
-        model: Optional[str] = None,
+        model: str | None = None,
         parallel_threads: int = 0,
     ):
         from neongammon import BgBotAnalyzer
@@ -167,7 +167,7 @@ def _is_crawford_game(score1: int, score2: int, match_length: int, crawford_done
 def _capture_one_game(
     analyzer, rng: random.Random, match_length: int,
     score1: int, score2: int, is_crawford: bool, seed: int, game_number: int,
-) -> tuple[list[dict], list[dict], Optional[int], Optional[str], int]:
+) -> tuple[list[dict], list[dict], int | None, str | None, int]:
     from neongammon import STARTING_BOARD
 
     return bc.simulate_game_and_capture(
@@ -400,7 +400,7 @@ def build_benchmark_data(
 # ===========================================================================
 
 
-def _score_checker(bot: BenchmarkBot, entry: dict) -> Optional[dict]:
+def _score_checker(bot: BenchmarkBot, entry: dict) -> dict | None:
     return bc.score_checker(bot, entry, match_mode=True)
 
 
@@ -408,7 +408,7 @@ def _score_cube(bot: BenchmarkBot, entry: dict) -> list[dict]:
     return bc.score_cube(bot, entry, match_mode=True)
 
 
-def _score_entry(bot: BenchmarkBot, entry: dict) -> Optional[dict]:
+def _score_entry(bot: BenchmarkBot, entry: dict) -> dict | None:
     return bc.score_entry(bot, entry, match_mode=True)
 
 
@@ -445,7 +445,7 @@ def benchmark_pr(
 # ===========================================================================
 
 
-def _main(argv: Optional[list[str]] = None) -> None:
+def _main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)

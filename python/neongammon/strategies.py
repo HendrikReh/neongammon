@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import functools
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from ._native import extension_constant as _extension_constant, load_native
 from ._primitives import (
@@ -27,20 +27,22 @@ if TYPE_CHECKING:
 # Cube owner mapping
 # ---------------------------------------------------------------------------
 
-OWNER_MAP: dict[str, bgbot_cpp.CubeOwner] = {
+_CubeOwner: TypeAlias = Any  # bgbot_cpp.CubeOwner. The extension has no type stubs.
+
+OWNER_MAP: dict[str, _CubeOwner] = {
     "centered": bgbot_cpp.CubeOwner.CENTERED,
     "player": bgbot_cpp.CubeOwner.PLAYER,
     "opponent": bgbot_cpp.CubeOwner.OPPONENT,
 }
 
-_FLIP_OWNER: dict[bgbot_cpp.CubeOwner, bgbot_cpp.CubeOwner] = {
+_FLIP_OWNER: dict[_CubeOwner, _CubeOwner] = {
     bgbot_cpp.CubeOwner.CENTERED: bgbot_cpp.CubeOwner.CENTERED,
     bgbot_cpp.CubeOwner.PLAYER: bgbot_cpp.CubeOwner.OPPONENT,
     bgbot_cpp.CubeOwner.OPPONENT: bgbot_cpp.CubeOwner.PLAYER,
 }
 
 
-def resolve_owner(cube_owner: object) -> bgbot_cpp.CubeOwner:
+def resolve_owner(cube_owner: object) -> _CubeOwner:
     """Resolve a case-insensitive owner name or a valid native cube owner."""
     if type(cube_owner) is str and cube_owner in OWNER_MAP:
         return OWNER_MAP[cube_owner]
@@ -49,7 +51,7 @@ def resolve_owner(cube_owner: object) -> bgbot_cpp.CubeOwner:
     return OWNER_MAP[_resolve_owner_name(cube_owner)]
 
 
-def flip_owner(cube_owner: object) -> bgbot_cpp.CubeOwner:
+def flip_owner(cube_owner: object) -> _CubeOwner:
     """Return the native cube owner from the other player's perspective."""
     return _FLIP_OWNER[resolve_owner(cube_owner)]
 
@@ -89,7 +91,7 @@ def _default_parallel_threads() -> int:
     return parsed if parsed > 0 else default
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def load_bearoff_db(path: str):
     """The one-sided bearoff database at ``path``, loaded once per process
     and shared (it is immutable once loaded; its data identity keys the
@@ -171,7 +173,7 @@ def _janowski_x(probs, board, n_plies: int | None, away1: int = 0, away2: int = 
 def _janowski_1ply_equity(
     probs,
     post_move_board,
-    owner: bgbot_cpp.CubeOwner,
+    owner: _CubeOwner,
     *,
     cube_value: int = 1,
     away1: int = 0,
@@ -458,7 +460,7 @@ class _MultiPlyAnalyzer(_CubelessBase):
 
         results = []
         effective_threads = self._strategy_nply.effective_parallel_threads()
-        for feq, cleq, b, p0 in survivors:
+        for _, _, b, _ in survivors:
             _notify_thread_budget(
                 "multipy_evaluate", effective_threads,
                 plies=self._n_plies, cubeful=False,
@@ -471,7 +473,7 @@ class _MultiPlyAnalyzer(_CubelessBase):
                 "eval_level": f"{self._n_plies}-ply",
             })
 
-        for feq, cleq, b, p in scored_1ply:
+        for _, cleq, b, p in scored_1ply:
             if tuple(b) not in survivor_set:
                 results.append({
                     "board": b,

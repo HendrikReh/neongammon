@@ -148,7 +148,7 @@ def test_provenance_ignores_untracked_cpp_files(tmp_path, monkeypatch):
 def test_provenance_and_strategy_builder_honor_routing(monkeypatch):
     import bgbot_cpp
     from neongammon import STARTING_BOARD
-    from neongammon.weights import PRODUCTION_MODEL, WeightConfig
+    from neongammon.weights import WeightConfig
 
     mod = _load_modal_rollout_module()
     cfg = dict(model="stage11r", n_trials=36, checker_ply=1, truncation_depth=0, seed=42)

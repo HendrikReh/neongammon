@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 
 import numpy as np
 
@@ -254,14 +255,14 @@ def _mlx_supervised_train(inputs, targets, weights_path, n_hidden, n_inputs, alp
             raise ValueError("sample_weights must contain only finite values")
         if not np.all(sample_weights >= 0):
             raise ValueError("sample_weights must be non-negative")
-    import mlx.core as mx
+    import mlx.core as mx  # pyright: ignore[reportMissingImports]
     print_interval = max(1, int(print_interval))
 
     x_all = mx.array(inputs)
     y_all = mx.array(targets)
     sw_all = mx.array(sample_weights) if sample_weights is not None else None
     params = [mx.array(a) for a in _initial_weights(weights_path, n_hidden, n_inputs, seed)]
-    step = _make_step(mx, sw_all is not None)
+    step: Any = _make_step(mx, sw_all is not None)
     dummy_sw = mx.zeros((1,), dtype=mx.float32)
 
     scenarios = benchmark_scenarios if benchmark_scenarios is not None and len(benchmark_scenarios) else None

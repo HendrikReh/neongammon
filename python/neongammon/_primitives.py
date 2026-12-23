@@ -213,11 +213,8 @@ def _validate_crawford_context(
     is_crawford = _validate_bool_flag(is_crawford, "is_crawford")
     if not is_crawford:
         return
-    owner = (
-        cube_owner.name.lower()
-        if hasattr(cube_owner, "name") and isinstance(cube_owner.name, str)
-        else resolve_owner(cube_owner)
-    )
+    name = getattr(cube_owner, "name", None)
+    owner = name.lower() if isinstance(name, str) else resolve_owner(cube_owner)
     if (
         away1 <= 0
         or away2 <= 0

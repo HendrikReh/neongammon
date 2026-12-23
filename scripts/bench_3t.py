@@ -39,9 +39,9 @@ _REFPOS_DEFAULT = _REPO_ROOT / "data" / "refpos.txt"
 sys.path.insert(0, str(_BUILD_DIR))
 sys.path.insert(0, str(_PY_PKG))
 
-import bgbot_cpp                             # noqa: E402
-from neongammon import BgBotAnalyzer            # noqa: E402
-from neongammon.weights import PRODUCTION_MODEL  # noqa: E402
+import bgbot_cpp
+from neongammon import BgBotAnalyzer
+from neongammon.weights import PRODUCTION_MODEL
 
 N_THREADS = 16
 EQUITY_BAND = 0.01
@@ -64,11 +64,16 @@ def build_analyzer(args) -> BgBotAnalyzer:
     if args.truncated3:
         return BgBotAnalyzer(eval_level="truncated3", parallel_threads=N_THREADS)
     cfg = dict(TRUNCATED3)
-    if args.n_trials is not None:        cfg["n_trials"] = args.n_trials
-    if args.trunc_depth is not None:     cfg["truncation_depth"] = args.trunc_depth
-    if args.decision_ply is not None:    cfg["decision_ply"] = args.decision_ply
-    if args.late_ply is not None:        cfg["late_ply"] = args.late_ply
-    if args.late_threshold is not None:  cfg["late_threshold"] = args.late_threshold
+    if args.n_trials is not None:
+        cfg["n_trials"] = args.n_trials
+    if args.trunc_depth is not None:
+        cfg["truncation_depth"] = args.trunc_depth
+    if args.decision_ply is not None:
+        cfg["decision_ply"] = args.decision_ply
+    if args.late_ply is not None:
+        cfg["late_ply"] = args.late_ply
+    if args.late_threshold is not None:
+        cfg["late_threshold"] = args.late_threshold
     if args.checker_ply is not None:
         cfg["checker"] = bgbot_cpp.TrialEvalConfig(ply=args.checker_ply)
     if args.cube_ply is not None:
@@ -171,13 +176,17 @@ def compare(baseline: dict, current: dict) -> None:
     for i in range(n):
         b, c = base[i], cur[i]
         for k in _EQUITY_KEYS:
-            d = abs(c[k] - b[k]); n_values += 1; worst_eq = max(worst_eq, d)
+            d = abs(c[k] - b[k])
+            n_values += 1
+            worst_eq = max(worst_eq, d)
             if d > EQUITY_BAND:
                 n_outside += 1
                 flagged.append(f"  Pos {i+1:2d} {k.upper():3s}: "
                                f"{b[k]:+.4f} -> {c[k]:+.4f}  (d={d:.4f} > {EQUITY_BAND})")
         for k in _PROB_KEYS:
-            d = abs(c[k] - b[k]); n_values += 1; worst_prob = max(worst_prob, d)
+            d = abs(c[k] - b[k])
+            n_values += 1
+            worst_prob = max(worst_prob, d)
             if d > PROB_BAND:
                 n_outside += 1
                 flagged.append(f"  Pos {i+1:2d} {k.upper():3s}: "
