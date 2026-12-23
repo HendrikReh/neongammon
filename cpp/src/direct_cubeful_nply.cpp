@@ -266,23 +266,23 @@ void DirectCubefulEngine::init_v45_node(
     st.roll_uids.clear();
     st.any_no_moves = false;
 
-    static thread_local std::vector<Board> tls_cands;
-    if (tls_cands.capacity() < 32) tls_cands.reserve(32);
+    const dcfn_detail::PlayBatchLease batch;
+    auto& cands = batch->plays;
 
     const bool leaf_level = (plies - 1 <= 1);
     for (int r = 0; r < 21; ++r) {
         st.roll_off[r] = static_cast<int>(st.roll_uids.size());
         st.roll_no_moves[r] = false;
         const auto& roll = dcfn_detail::ROLLS_21[r];
-        tls_cands.clear();
-        possible_boards_unsorted(board, roll.d1, roll.d2, tls_cands);
-        const int n_cand = static_cast<int>(tls_cands.size());
+        cands.clear();
+        possible_boards_unsorted(board, roll.d1, roll.d2, cands);
+        const int n_cand = static_cast<int>(cands.size());
         if (n_cand == 0) {
             st.roll_no_moves[r] = true;
             st.any_no_moves = true;
             continue;
         }
-        const Board* eval_set = tls_cands.data();
+        const Board* eval_set = cands.data();
         int n_eval = n_cand;
         Board shortlist[pf_keep];
         if (use_pubeval && n_cand > 5) {
@@ -345,20 +345,17 @@ void DirectCubefulEngine::eval_v45_live_chunk(V45NodeState& st, int u0, int u1) 
     if (cnt <= 0 || st.n_act_sl <= 0) return;
 
     const int n_uniq = static_cast<int>(st.uniq_post.size());
-    static thread_local std::vector<float> loc_v6_h0;
-    if (loc_v6_h0.size() < static_cast<size_t>(cnt) * dcfn_v6::MAX_S) {
-        loc_v6_h0.resize(static_cast<size_t>(std::max(64, cnt)) * dcfn_v6::MAX_S);
-    }
+    const dcfn_detail::PlayBatchLease batch;
+    batch->reserve_h0(static_cast<size_t>(cnt));  // The summaries belong to the node.
     for (int k = 0; k < cnt; ++k) {
         const int uid = st.live_uids[static_cast<size_t>(u0 + k)];
         const Board& post_b = st.uniq_post[static_cast<size_t>(uid)];
         auto& sum = st.v6_summaries[static_cast<size_t>(uid)];
-        encode_move_v6(st.base, post_b, flip(post_b), sum,
-                       loc_v6_h0.data() + static_cast<size_t>(k) * dcfn_v6::MAX_S);
+        encode_move_v6(st.base, post_b, flip(post_b), sum, batch->h0_row(static_cast<size_t>(k)));
         st.uniq_limits[static_cast<size_t>(uid)] = sum.limits;
     }
 
-    run_v6_grouped_trunks(loc_v6_h0.data(), cnt, st.live_uids.data() + u0, st.v6_summaries.data(), st.want_cl);
+    run_v6_grouped_trunks(batch->h0.data(), cnt, st.live_uids.data() + u0, st.v6_summaries.data(), st.want_cl);
 
     // Consume a context before looking up another. An interior node
     // may have more active cube states than the entire TLS cache.
@@ -493,10 +490,15 @@ void DirectCubefulEngine::pick_and_outcomes_v45_node(
     // Single-walk 78-way CubefulOutcomes & 5-way cubeless readout directly from cached root 1-ply feat (0 extra NN trunk calls!)
     if (st.want_outcomes && out_outcomes) {
         const int n_out_br = std::min(3, st.cci);
-        static thread_local std::vector<CubefulOutcomes> uid_memo_out;
-        static thread_local std::vector<std::array<float, 5>> uid_memo_cl;
-        static thread_local std::vector<uint8_t> uid_memo_done;
-        if (static_cast<int>(uid_memo_out.size()) < n_uniq) {
+        struct UidMemo {
+            std::vector<CubefulOutcomes> out;
+            std::vector<std::array<float, 5>> cl;
+            std::vector<uint8_t> done;
+        };
+        static thread_local UidMemo uid_memo;
+        auto& [uid_memo_out, uid_memo_cl, uid_memo_done] = uid_memo;
+        // Test the one that grows last, in case an earlier call ran out of memory.
+        if (static_cast<int>(uid_memo_cl.size()) < n_uniq) {
             uid_memo_out.resize(static_cast<size_t>(std::max(64, n_uniq)));
             uid_memo_cl.resize(static_cast<size_t>(std::max(64, n_uniq)));
         }
@@ -776,11 +778,24 @@ void DirectCubefulEngine::evaluate_cube_nply_multi_roots(
         ? std::max(1, static_cast<int>(std::thread::hardware_concurrency()))
         : n_threads;
 
-    static thread_local std::vector<V45NodeState> tls_multi_roots;
-    if (static_cast<int>(tls_multi_roots.size()) < n_roots) {
-        tls_multi_roots.resize(static_cast<size_t>(std::max(8, n_roots)));
+    struct UidChunkTask { int root_idx; int u0; int u1; };
+    struct RootSearch {
+        std::vector<V45NodeState> roots;
+        std::vector<UidChunkTask> chunk_tasks;
+        std::vector<V45ChildSubtree> child_tasks;
+        std::vector<int> pending_ids;
+    };
+    static thread_local RootSearch thread_search;
+    // Pool tasks must capture the calling thread's buffers by reference. The
+    // thread_local name would mean the worker's own copy.
+    RootSearch& search = thread_search;
+    auto& chunk_tasks = search.chunk_tasks;
+    auto& child_tasks = search.child_tasks;
+    auto& pending_ids = search.pending_ids;
+    if (static_cast<int>(search.roots.size()) < n_roots) {
+        search.roots.resize(static_cast<size_t>(std::max(8, n_roots)));
     }
-    V45NodeState* roots = tls_multi_roots.data();
+    V45NodeState* roots = search.roots.data();
     if (eff_threads > 1 && n_roots > 1) {
         multipy_cooperative_for(n_roots, std::min(eff_threads, n_roots), [&](int m) {
             init_v45_node(roots[static_cast<size_t>(m)], root_boards[m], branches.ci, branches.n, n_plies,
@@ -795,11 +810,6 @@ void DirectCubefulEngine::evaluate_cube_nply_multi_roots(
 
     const int uid_chunk = (n_plies <= 2) ? 16 : 24;
 
-    struct UidChunkTask { int root_idx; int u0; int u1; };
-    // Capture the submitting thread's buffers by reference. A worker
-    // must not resolve a thread_local name against its own storage.
-    static thread_local std::vector<UidChunkTask> tls_chunks;
-    auto& chunk_tasks = tls_chunks;
     chunk_tasks.clear();
     chunk_tasks.reserve(static_cast<size_t>(n_roots * 16));
     for (int m = 0; m < n_roots; ++m) {
@@ -837,8 +847,6 @@ void DirectCubefulEngine::evaluate_cube_nply_multi_roots(
             want_cl ? &root_cls[static_cast<size_t>(m)] : nullptr, details);
     }
 
-    static thread_local std::vector<V45ChildSubtree> tls_tasks;
-    auto& child_tasks = tls_tasks;
     child_tasks.clear();
     if (n_plies >= 3) {
         child_tasks.reserve(static_cast<size_t>(n_roots * 21));
@@ -846,8 +854,6 @@ void DirectCubefulEngine::evaluate_cube_nply_multi_roots(
             if (roots[static_cast<size_t>(m)].tt_hit) continue;
             collect_v45_child_subtrees(roots[static_cast<size_t>(m)], child_tasks);
         }
-        static thread_local std::vector<int> tls_pending;
-        auto& pending_ids = tls_pending;
         pending_ids.clear();
         pending_ids.reserve(child_tasks.size());
         for (int ti = 0; ti < static_cast<int>(child_tasks.size()); ++ti) {
