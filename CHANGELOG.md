@@ -50,6 +50,9 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **`observe_thread_budgets` sees every Stage 13 call:** `BgBotAnalyzer.post_move_analytics` and `record_paths`
   emitted no event. `post_move_analytics` now reports the opponent's cube decision (`cube_decision_1ply` or
   `cube_decision_nply`), and both report `rollout_evaluate` in rollouts.
+- **Stage 13 2-ply checker play repeats exactly with several threads:** outcome probabilities and cubeless equities
+  changed slightly between identical calls, usually by about 1e-7 and in rare cases by up to 4e-4. Equities and the
+  order of the moves were not affected.
 - **Stage 11R `batch_post_move_evaluate` checks `beaver` in every row:** a row value that is not a bool was ignored. It
   now raises `ValueError`, as in the other batch functions.
 

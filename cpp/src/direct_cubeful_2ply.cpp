@@ -388,7 +388,13 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
                     if (u.live_k >= 0) {
                         sum_ptr = &loc_live_sum[static_cast<size_t>(u.live_k)];
                     } else {
-                        v6_.encode_single_board_summary(flip(u.pb), u.pb, tmp_sum);
+                        // The play's equities came from another thread. Rebuild its
+                        // summary the way that thread did: encoding the board from
+                        // scratch rounds differently, so the outcomes would depend
+                        // on which thread got here first.
+                        alignas(64) float h0[dcfn_v6::MAX_S];
+                        encode_move_v6(rb, u.pb, flip(u.pb), tmp_sum, h0);
+                        run_v6_grouped_trunks(h0, 1, nullptr, &tmp_sum, /*need_cl6=*/want_cl);
                         sum_ptr = &tmp_sum;
                     }
                     eval_summary_v6(*sum_ptr, get_compiled_ctx_v6(opp_br[b], can_double(opp_br[b])),
