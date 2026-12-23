@@ -17,7 +17,7 @@ def test_one_ply_matches_scalar_cube_analysis(positions):
     analyzer = BgBotAnalyzer(eval_level="1ply", parallel_threads=1)
     results = batch_evaluate(positions, eval_level="1ply", n_threads=2)
     assert len(results) == len(positions)
-    for position, result in zip(positions, results):
+    for position, result in zip(positions, results, strict=True):
         expected = analyzer.cube_action(**position)
         assert result.probs.to_list() == pytest.approx(expected.probs.to_list(), abs=1e-6)
         assert result.cubeful_equity == pytest.approx(expected.equity_nd, abs=1e-6)

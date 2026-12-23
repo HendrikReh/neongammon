@@ -164,13 +164,7 @@ target-version = "py310"
 line-length = 120  # Not enforced: E501 is off, and the code is not auto-formatted.
 
 [tool.ruff.lint]
-select = ["B", "E4", "E7", "E9", "F", "RUF100", "UP", "W"]
-ignore = [
-    # Not cleaned up yet (bgsage-ise).
-    "B023",  # closure over a loop variable
-    "B904",  # raise without from inside except
-    "B905",  # zip without strict=
-]
+select = ["B", "E4", "E7", "E9", "F", "RUF100", "SIM115", "UP", "W"]
 
 [tool.ruff.lint.per-file-ignores]
 # These set sys.path before they import neongammon.

@@ -33,7 +33,7 @@ def compare(label, methods, repeats, threads):
             if result != expected:
                 raise AssertionError(f"{label}: {methods[i][0]} differs from scalar")
             samples[i].append(elapsed)
-    print(label, *(f"{name}={median(times):.2f} ms" for (name, _), times in zip(methods, samples)),
+    print(label, *(f"{name}={median(times):.2f} ms" for (name, _), times in zip(methods, samples, strict=True)),
           flush=True)
 
 
@@ -68,8 +68,9 @@ def main():
     for size in range(1, 5):
         positions = [dict(cubes[0], board=bearoff)] * (size - 1) + [cubes[0]]
         compare(f"cube 1 contact + {size - 1} bearoff",
-                [("scalar", lambda a, _: [a.cube_action(**p) for p in positions]),
-                 ("batch", lambda _, opts: ng.batch_cube_action_nply(positions, **opts))],
+                [("scalar", lambda a, _, positions=positions: [a.cube_action(**p) for p in positions]),
+                 ("batch", lambda _, opts, positions=positions:
+                     ng.batch_cube_action_nply(positions, **opts))],
                 args.repeats, args.threads)
 
 

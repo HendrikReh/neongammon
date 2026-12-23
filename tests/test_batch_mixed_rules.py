@@ -38,7 +38,8 @@ DICE = [(3, 1), (6, 2), (5, 5), (4, 2), (6, 6)]
 
 
 def _with_dice(positions):
-    return [dict(p, die1=d1, die2=d2) for p, (d1, d2) in zip(positions, DICE)]
+    # MATCH alone needs only the first two rolls.
+    return [dict(p, die1=d1, die2=d2) for p, (d1, d2) in zip(positions, DICE, strict=False)]
 
 
 def _pre_roll(r):

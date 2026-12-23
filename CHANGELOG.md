@@ -21,6 +21,8 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ### Fixed
 
+- **`neongammon.data.load_gnubg_training_data` reports malformed lines:** it skipped them silently and now raises
+  `ValueError` with the file and line number. Blank lines and `#` comments are still skipped.
 - **Stage 13 rollouts honor `target_se` and `max_batches`:** `BgBotAnalyzer(eval_level="rollout", target_se=...)`
   ignored both and always ran one batch of `n_trials`. It now adds batches until both reported standard errors
   reach the target or `max_batches` have run. `DirectCubefulAnalyzer` accepts the same options. Rollouts without

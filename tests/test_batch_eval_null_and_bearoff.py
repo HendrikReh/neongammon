@@ -235,13 +235,13 @@ def test_non_bearoff_2ply_bearoff_no_slowdown(model_strategies, bearoff_db):
         return time.perf_counter() - t0, probs
 
     # Warmup + parity check
-    for r, g in zip(_evaluate(mp_plain)[1], _evaluate(mp_with_db)[1]):
+    for r, g in zip(_evaluate(mp_plain)[1], _evaluate(mp_with_db)[1], strict=True):
         assert list(g) == pytest.approx(list(r), abs=1e-6)
 
     # Compare the fastest runs: other work on the machine can only add time.
     # Alternate the two so that both see the same conditions.
     runs = [(_evaluate(mp_plain)[0], _evaluate(mp_with_db)[0]) for _ in range(40)]
-    t_p, t_d = (min(times) for times in zip(*runs))
+    t_p, t_d = (min(times) for times in zip(*runs, strict=True))
     assert t_d < 1.25 * t_p, (
         f"2-ply {PRODUCTION_MODEL} with BearoffDB regressed: plain={t_p*1000:.2f}ms, "
         f"with_db={t_d*1000:.2f}ms, ratio={t_d/t_p:.2f}x"

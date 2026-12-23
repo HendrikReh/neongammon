@@ -27,7 +27,7 @@ def test_recursive_batch_matches_independent_scalar(level, decision_only):
     results = ng.batch_cube_action_nply(POSITIONS, eval_level=level, decision_only=decision_only,
                                         n_threads=3)
     assert len(results) == len(expected)
-    for got, want in zip(results, expected):
+    for got, want in zip(results, expected, strict=True):
         assert type(got) is type(want)
         for field in fields(want):
             value = getattr(want, field.name)
@@ -107,7 +107,7 @@ def test_public_top_two_matches_full_three_ply_at_same_root():
     expected = deep.checker_play(ng.STARTING_BOARD, 3, 1, **context).moves
     expected = [m for m in expected if m.board in [old.board for old in moves[:2]]]
     assert [m.board for m in promoted] == [m.board for m in expected]
-    for actual, reference in zip(promoted, expected):
+    for actual, reference in zip(promoted, expected, strict=True):
         assert actual.equity == pytest.approx(reference.equity, abs=1e-7)
         assert actual.probs == reference.probs
         assert actual.equity_diff == actual.equity - promoted[0].equity

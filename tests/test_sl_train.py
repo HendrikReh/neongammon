@@ -6,6 +6,7 @@ These tests run the MLX trainer for an epoch or two on small random data and com
 float64 NumPy implementation of the same update rules, using the same shuffle.
 """
 
+from pathlib import Path
 import tempfile
 
 import bgbot_cpp
@@ -64,7 +65,7 @@ def _data(n, ni, seed=3):
 def test_weights_file_roundtrip(tmp_path):
     out = tmp_path / 'copy.weights'
     sl_train.write_weights(str(out), *sl_train.read_weights(WEIGHTS))
-    assert out.read_bytes() == open(WEIGHTS, 'rb').read()
+    assert out.read_bytes() == Path(WEIGHTS).read_bytes()
 
 
 def test_random_init_matches_neural_network(tmp_path, monkeypatch):
@@ -74,7 +75,7 @@ def test_random_init_matches_neural_network(tmp_path, monkeypatch):
         pytest.fail("random initialization wrote an intermediate weight file")
 
     monkeypatch.setattr(tempfile, "mkstemp", reject_temporary_file)
-    for a, b in zip(sl_train._initial_weights('', 40, 196, 7), sl_train.read_weights(str(ref))):
+    for a, b in zip(sl_train._initial_weights('', 40, 196, 7), sl_train.read_weights(str(ref)), strict=True):
         np.testing.assert_array_equal(a, b)
 
 
@@ -93,7 +94,7 @@ def test_mlx_matches_reference_update(tmp_path, use_sw, require_mlx):
     assert r['epochs_completed'] == 2 and r['best_epoch'] == -1
     got = sl_train.read_weights(save)
     want = reference_train(start, x, y, sw, 3.0, 2, 128, 11)
-    for g, w, s in zip(got, want, start):
+    for g, w, s in zip(got, want, start, strict=True):
         assert np.abs(g - s).max() > 1e-4          # the step really moved the weights
         np.testing.assert_allclose(g, w, rtol=0, atol=2e-5)
 
@@ -106,7 +107,7 @@ def test_random_init_training_runs(tmp_path, require_mlx):
         x, y, '', 40, 196, 1.0, 1, 64, 5, 1, save, None, None, '')
     assert r['epochs_completed'] == 1
     want = reference_train(sl_train._initial_weights('', 40, 196, 5), x, y, None, 1.0, 1, 64, 5)
-    for g, w in zip(sl_train.read_weights(save), want):
+    for g, w in zip(sl_train.read_weights(save), want, strict=True):
         np.testing.assert_allclose(g, w, rtol=0, atol=2e-5)
 
 

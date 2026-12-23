@@ -670,7 +670,7 @@ class DirectCubefulAnalyzer:
             )
             opp_ow = _flip_owner_str(ow_b)
             rows: list[dict[str, Any]] = []
-            for (lo, hi, _w), mvs in zip(_ROLLS_21, batch_mvs):
+            for (lo, hi, _w), mvs in zip(_ROLLS_21, batch_mvs, strict=True):
                 if mvs:
                     best_b = list(mvs[0].board)
                     eq_b = float(mvs[0].equity)

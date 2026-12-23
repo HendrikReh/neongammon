@@ -152,7 +152,7 @@ def harvest_xg(xg_dir: Path, gen_dir: Path, folder: str) -> dict[str, dict]:
         games = fx.iter_games(tx)
         if len(games) != len(sidecar):
             raise ValueError(f"{path}: {len(games)} games, {len(sidecar)} sidecar rows")
-        for sc, g in zip(sidecar, games):
+        for sc, g in zip(sidecar, games, strict=True):
             if sc["kind"] == "checker":
                 rec = xf.parse_move_record(tx, g["move"][0])
                 if list(rec["mover_board"]) != list(sc["board"]):
@@ -192,7 +192,7 @@ def harvest_completion(comp_dir: Path | None, folder: str) -> dict[tuple, float]
         games = fx.iter_games(tx)
         if len(games) != len(sidecar):
             raise ValueError(f"{path}: {len(games)} games, {len(sidecar)} sidecar rows")
-        for sc, g in zip(sidecar, games):
+        for sc, g in zip(sidecar, games, strict=True):
             rec = xf.parse_move_record(tx, g["move"][0])
             if list(rec["mover_board"]) != list(sc["board"]):
                 raise ValueError(f"{path} game {sc['game_index']}: board mismatch")
@@ -268,7 +268,7 @@ def summarize(per_dec: list[list[float]], outside: int) -> dict:
 
 def paired(a: list[list[float]], b: list[list[float]]) -> tuple[float, float]:
     """Paired PR difference b - a per sub-decision, with its standard error."""
-    diffs = [y - x for da, db in zip(a, b) for x, y in zip(da, db)]
+    diffs = [y - x for da, db in zip(a, b, strict=True) for x, y in zip(da, db, strict=False)]
     n = len(diffs)
     if n < 2:
         return float("nan"), float("nan")
@@ -314,11 +314,11 @@ def cmd_score(args) -> None:
         for name, pk in players.items():
             errs[name] = {}
             row = {}
-            for refname, fn in (("rollout", lambda k, p: errors_vs_rollout(ref[k], p)),
-                                ("XG", lambda k, p: errors_vs_xg(xg[k], p, k, comp))):
+            by_ref = {"rollout": {k: errors_vs_rollout(ref[k], pk[k]) for k in keys},
+                      "XG": {k: errors_vs_xg(xg[k], pk[k], k, comp) for k in keys}}
+            for refname, scored in by_ref.items():
                 for part in ("all", "checker", "cube"):
-                    sel = [k for k in keys if part == "all" or ref[k]["kind"] == part]
-                    res = [fn(k, pk[k]) for k in sel]
+                    res = [scored[k] for k in keys if part == "all" or ref[k]["kind"] == part]
                     errs[name][f"{refname}/{part}"] = [r[0] for r in res]
                     row[f"{refname}/{part}"] = summarize([r[0] for r in res],
                                                          sum(r[1] for r in res))

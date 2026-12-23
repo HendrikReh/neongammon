@@ -90,7 +90,7 @@ def _rel(p: Path) -> Path:
 def load_sample(decision_step: int) -> list[dict]:
     """The decisions ``score_benchmark_pr.py --decision-step N`` scores, with
     their index in decisions.json and the rollout equity of every candidate."""
-    saved = json.load(open(BENCHMARK_DIR / "decisions.json"))
+    saved = json.loads((BENCHMARK_DIR / "decisions.json").read_text())
     eq = {}
     with open(BENCHMARK_DIR / "rollouts.jsonl") as f:
         for line in f:
@@ -229,12 +229,12 @@ def harvest(xg_dir: Path, gen_dir: Path) -> list[dict]:
         side = Path(str(shard) + fx.SIDECAR_SUFFIX)
         if not side.exists():
             side = gen_dir / side.name
-        rows = [json.loads(line) for line in open(side) if line.strip()]
+        rows = fx.read_jsonl(side)
         tx = xf.XgArchive.load(shard).get("temp.xg")
         games = fx.iter_games(tx)
         if len(games) != len(rows):
             raise SystemExit(f"{shard.name}: {len(games)} games, sidecar has {len(rows)}")
-        for row, g in zip(rows, games):
+        for row, g in zip(rows, games, strict=True):
             rec = xf.parse_move_record(tx, g["move"][0])
             if list(rec["mover_board"]) != row["board"] or rec["dice"] != row["dice"]:
                 raise SystemExit(f"{shard.name} game {row['game_index']}: record does not "
@@ -258,7 +258,7 @@ def cmd_score(args) -> None:
     groups: dict[str, list[float]] = {}
     outside = Counter()
     for r in analysed:
-        ref = {tuple(c): e for c, e in zip(r["candidates"], r["rollout_equities"])}
+        ref = {tuple(c): e for c, e in zip(r["candidates"], r["rollout_equities"], strict=True)}
         pick = tuple(r["xg_moves"][0]["board"])
         best = max(ref.values())
         if pick in ref:
@@ -324,7 +324,7 @@ def cmd_sage(args) -> None:
 
     from neongammon.weights import PRODUCTION_MODEL, WeightConfig
 
-    rows = [json.loads(line) for line in open(args.xg_dir / "xg_reference.jsonl")]
+    rows = fx.read_jsonl(args.xg_dir / "xg_reference.jsonl")
     rows = [r for r in rows if xg_decision(r) is not None]
     refs = {"stage5 RO": [{k: r[k] for k in REF_KEYS} for r in rows],
             "XG": [xg_decision(r) for r in rows]}
@@ -343,8 +343,8 @@ def cmd_sage(args) -> None:
         errors[label] = {}
         for ref, decs in refs.items():
             errs = []
-            for r, d in zip(rows, decs):
-                eq = dict(zip(map(tuple, d["candidates"]), d["rollout_equities"]))
+            for r, d in zip(rows, decs, strict=True):
+                eq = dict(zip(map(tuple, d["candidates"]), d["rollout_equities"], strict=True))
                 p = pick_of(r)
                 errs.append(max(eq.values()) - eq.get(tuple(p), min(eq.values())))
             errors[label][ref] = errs

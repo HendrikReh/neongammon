@@ -198,7 +198,7 @@ def test_run_keeps_simulation_payoffs_and_reports_paired_sample_se(monkeypatch, 
     records = result["games"]
     players = tuple(BgBotAnalyzer(eval_level=level, parallel_threads=1) for level in ("1ply", "2ply"))
     score_fields = ("seed", "raw_points", "luck_points", "adjusted_points")
-    for record, serial_record in zip(records, serial["games"]):
+    for record, serial_record in zip(records, serial["games"], strict=True):
         assert [record[key] for key in score_fields] == [serial_record[key] for key in score_fields]
         replay = simulate_game(seed=record["seed"], config=config, players=players)
         sign = 1 if replay["winner"] == 1 else -1
@@ -225,7 +225,7 @@ def test_model_vs_model_stage13_vs_stage11r_replays_exact_models(monkeypatch):
         BgBotAnalyzer(weights=WeightConfig.from_model("stage13"), eval_level="1ply", parallel_threads=1),
         BgBotAnalyzer(weights=WeightConfig.from_model("stage11r"), eval_level="1ply", parallel_threads=1),
     )
-    for rec, srec in zip(result["games"], serial["games"]):
+    for rec, srec in zip(result["games"], serial["games"], strict=True):
         assert rec["raw_points"] == srec["raw_points"]
         assert rec["adjusted_points"] == srec["adjusted_points"]
         replay = simulate_game(seed=rec["seed"], config=GameConfig(), players=players)

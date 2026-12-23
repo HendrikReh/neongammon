@@ -25,7 +25,6 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import sys
 from pathlib import Path
@@ -37,6 +36,7 @@ for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
         sys.path.insert(0, str(_p))
 
 import bgbot_cpp
+import export_folder_benchmark_xg as fx
 import export_money_cube_xg as mx
 from neongammon import BatchModels
 from neongammon.strategies import (
@@ -50,8 +50,7 @@ GRID = [(v, s) for v in (0.70, 0.72, 0.74, 0.76, 0.78, 0.80, 0.82)
 
 class Scorer:
     def __init__(self, xg_dir: Path, threads: int):
-        self.rows = [json.loads(line) for line in open(xg_dir / "xg_reference.jsonl")
-                     if line.strip()]
+        self.rows = fx.read_jsonl(xg_dir / "xg_reference.jsonl")
         by_key = {e["key"]: e for e in mx.load_cube_entries()}
         self.half = [by_key[r["key"]]["seed"] % 2 for r in self.rows]
         self.refs = {"xg": [r["xg"] for r in self.rows],
@@ -71,17 +70,17 @@ class Scorer:
 
     def errors(self, picks, ref, half=None):
         out = []
-        for i, (r, rf, (sd, st)) in enumerate(zip(self.rows, self.refs[ref], picks)):
+        for i, (r, rf, (sd, st)) in enumerate(zip(self.rows, self.refs[ref], picks, strict=True)):
             if half is None or self.half[i] == half:
                 out += mx.errors(rf, r["has_double"], r["has_take"], sd, st)
         return out
 
     def per_position(self, picks, ref):
         return [sum(mx.errors(rf, r["has_double"], r["has_take"], sd, st))
-                for r, rf, (sd, st) in zip(self.rows, self.refs[ref], picks)]
+                for r, rf, (sd, st) in zip(self.rows, self.refs[ref], picks, strict=True)]
 
     def paired(self, base, picks, ref):
-        d = [y - x for x, y in zip(self.per_position(base, ref), self.per_position(picks, ref))]
+        d = [y - x for x, y in zip(self.per_position(base, ref), self.per_position(picks, ref), strict=True)]
         m = sum(d) / len(d)
         se = math.sqrt(sum((v - m) ** 2 for v in d) / (len(d) - 1) / len(d))
         scale = len(self.rows) / self.n_dec * mx.PR_MULTIPLIER   # per-decision PR units

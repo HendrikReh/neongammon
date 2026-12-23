@@ -45,7 +45,6 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from itertools import repeat
 from typing import Any
 
 from ._cube_context import CubeContext, cube_context
@@ -167,7 +166,7 @@ def _run_by_rules(
         return run(items, *default)
     results: list = [None] * len(items)
     for flags, idxs in grouped.items():
-        for idx, r in zip(idxs, run([items[i] for i in idxs], *flags)):
+        for idx, r in zip(idxs, run([items[i] for i in idxs], *flags), strict=True):
             results[idx] = r
     return results
 
@@ -819,7 +818,7 @@ def batch_cube_action_nply(
                 ))
         return results
     inputs = []
-    for p, (board, ctx) in zip(positions, rows):
+    for p, (board, ctx) in zip(positions, rows, strict=True):
         life, slope = (-1.0, 0.0) if ctx.is_match else (
             p.get("contact_x", contact_cube_life(ply, 0, 0)),
             p.get("contact_x_pip_slope", contact_cube_slope(ply, 0, 0)),
@@ -932,7 +931,7 @@ def batch_checker_play(
         eng = models.direct_engine()
         direct_reqs = [
             {"board": board, "die1": die1, "die2": die2, **ctx._asdict()}
-            for (board, ctx), (die1, die2) in zip(rows, dice)
+            for (board, ctx), (die1, die2) in zip(rows, dice, strict=True)
         ]
         _notify_thread_budget(
             "batch_checker_play",
@@ -968,9 +967,10 @@ def batch_checker_play(
             for k, move in enumerate(zip(
                 boards_arr.tolist(),
                 eq_arr.tolist(),
-                cl_eq_arr.tolist() if has_cl else repeat(None),
+                cl_eq_arr.tolist() if has_cl else [None] * len(ply_arr),
                 diff_arr.tolist(),
                 map(labels.__getitem__, ply_arr.tolist()),
+                strict=True,
             ))
         ]
         offs_list = offs_arr.tolist()
@@ -994,7 +994,7 @@ def batch_checker_play(
     cpp_inputs = [
         {"board": board, "die1": die1, "die2": die2, **ctx._asdict(),
          "force_boards": [list(b) for b in p.get("force_boards") or ()]}
-        for p, (board, ctx), (die1, die2) in zip(positions, rows, dice)
+        for p, (board, ctx), (die1, die2) in zip(positions, rows, dice, strict=True)
     ]
 
     strategy_1ply = models.base()

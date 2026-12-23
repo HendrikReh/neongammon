@@ -146,7 +146,7 @@ def _fmt(x) -> str:
 
 
 def print_results(positions: list[dict], data: dict) -> None:
-    for i, (pos, r) in enumerate(zip(positions, data["results"])):
+    for i, (pos, r) in enumerate(zip(positions, data["results"], strict=True)):
         print(f"\nPos {i+1:2d}: {pos['cube_owner']} cv={pos['cube_value']}"
               f" away=({pos['away1']},{pos['away2']}) craw={int(pos['is_crawford'])}"
               f" jac={int(pos['jacoby'])} bvr={int(pos['beaver'])}")

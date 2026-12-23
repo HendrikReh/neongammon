@@ -71,17 +71,17 @@ def sweep(rows: list[dict], levels: list[str], threads: int) -> dict:
     try:
         for level in levels:
             n = int(level[0])
-            race_picks = dict(zip(race, run(level, race)))  # contact_x leaves races alone
+            race_picks = dict(zip(race, run(level, race), strict=True))  # contact_x leaves races alone
             picks[level] = {}
             for a, b in itertools.product(A_GRID, B_GRID):
                 A.MONEY_CONTACT_CUBE_LIFE[n] = a
                 A.MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE[n] = b
-                got = {**race_picks, **dict(zip(contact, run(level, contact)))}
+                got = {**race_picks, **dict(zip(contact, run(level, contact), strict=True))}
                 picks[level][(a, b)] = [got[i] for i in range(len(rows))]
             print(f"swept {level}: {len(A_GRID) * len(B_GRID)} grid points", flush=True)
     finally:
         for table, old in zip((A.MONEY_CONTACT_CUBE_LIFE, A.MONEY_CONTACT_CUBE_LIFE_PIP_SLOPE),
-                              saved):
+                              saved, strict=True):
             table.clear()
             table.update(old)
     return picks
@@ -100,7 +100,7 @@ def summarise(errs):
 
 
 def paired(a, b, k):
-    d = [y - x for x, y in zip(a, b)]
+    d = [y - x for x, y in zip(a, b, strict=True)]
     n = len(d)
     m = sum(d) / n
     return m * k, math.sqrt(sum((v - m) ** 2 for v in d) / (n - 1) / n) * k
@@ -145,7 +145,9 @@ def main() -> None:
             print(f"  {name:4s} fitted on even / odd / all seeds: " + " / ".join(
                 f"{a:.4f} + {b:.5f}" for a, b in (fits[0], fits[1], all_fit)))
             # each half scored by the model fitted on the other half
-            oof = lambda i, fits=fits: grid[fits[1 - rows[i]["seed"] % 2]][i]  # noqa: E731
+            def oof(i, grid=grid, fits=fits):
+                return grid[fits[1 - rows[i]["seed"] % 2]][i]
+
             for ref in ("xg", "sage"):
                 p, b, e = summarise(per_position(rows, every, oof, ref))
                 oof_err[(name, ref)] = e

@@ -174,7 +174,7 @@ def test_stage13_invariants_direct_cubeful_readout_probs_no_bearoff_db_and_direc
         chk = az.checker_play(b, 5, 3, include_game_plans=True)
         dchk = daz.checker_play(b, 5, 3)
         assert len(chk.moves) == len(dchk)
-        for m, dm in zip(chk.moves, dchk):
+        for m, dm in zip(chk.moves, dchk, strict=True):
             _assert_valid_probs5(m.probs, m.cubeless_equity)
             _assert_valid_probs5(dm.probs, dm.cubeless_equity)
             assert m.probs.to_list() == pytest.approx(dm.probs.to_list(), abs=1e-6)
@@ -269,7 +269,7 @@ def test_stage13_1ply_scalar_batch_and_post_move_parity(board, rules):
     assert len(chk.moves) == len(bchk.moves)
     if chk.moves:
         assert chk.moves[0].board == bchk.moves[0].board
-        for m_s, m_b in zip(chk.moves, bchk.moves):
+        for m_s, m_b in zip(chk.moves, bchk.moves, strict=True):
             _assert_valid_probs5(m_s.probs, m_s.cubeless_equity, is_match=is_match)
             _assert_valid_probs5(m_b.probs, m_b.cubeless_equity, is_match=is_match)
             assert m_s.probs.to_list() == pytest.approx(m_b.probs.to_list(), abs=1e-5)
@@ -556,7 +556,7 @@ def test_stage13_backgame_fan_scores_anchor_breaks_as_contact(reply):
     )
     rec = az.record_paths(start)
     seen = 0
-    for offset, length in zip(rec["step_offset"], rec["n_steps"]):
+    for offset, length in zip(rec["step_offset"], rec["n_steps"], strict=True):
         if reply and (length < 2 or sorted(rec["dice"][offset]) != [4, 5]):
             continue
         step = offset + int(reply)

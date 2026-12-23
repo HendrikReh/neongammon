@@ -105,7 +105,7 @@ def compare(baseline: dict, current: dict) -> None:
     n_vals = n_outside = 0
     worst_eq = worst_prob = 0.0
     flagged: list[str] = []
-    for i, (b, c) in enumerate(zip(baseline["results"], current["results"])):
+    for i, (b, c) in enumerate(zip(baseline["results"], current["results"], strict=True)):
         for key in ("cubeful", "cubeless"):
             d = abs(c[key] - b[key])
             n_vals += 1
@@ -140,7 +140,7 @@ def compare(baseline: dict, current: dict) -> None:
     else:
         print("  All values within band. OK")
     print("\n  Per-position time (baseline -> current):")
-    for i, (b, c) in enumerate(zip(baseline["results"], current["results"])):
+    for i, (b, c) in enumerate(zip(baseline["results"], current["results"], strict=True)):
         print(f"    Pos {i+1:2d}: {b['time']:7.3f}s -> {c['time']:7.3f}s")
 
 

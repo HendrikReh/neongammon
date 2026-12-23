@@ -348,6 +348,28 @@ def test_data_loaders_validate_malformed_bm_and_empty_training_shapes(tmp_path):
     assert targets.dtype == np.float32
 
 
+@pytest.mark.parametrize(("bad_line", "message"), [
+    (f"{'A' * 20} 0.5 0.1 0.0 0.1", "expected 6 fields, got 5"),
+    (f"{'A' * 19} 0.5 0.1 0.0 0.1 0.0", "length 19"),
+    (f"{'Z' * 20} 0.5 0.1 0.0 0.1 0.0", "characters must be in A..P"),
+    (f"{'A' * 20} 0.5 0.1 0.0 0.1 x", "could not convert"),
+])
+def test_training_data_loader_names_the_malformed_line(tmp_path, bad_line, message):
+    from neongammon import data
+
+    good_line = f"{'A' * 20} 0.6 0.1 0.0 0.2 0.0"
+    path = tmp_path / "train-data"
+    path.write_text(f"# comment\n\n{good_line}\n", encoding="utf-8")
+    boards, targets = data.load_gnubg_training_data(str(path))
+    assert boards.shape == (1, 26)
+    assert targets[0] == pytest.approx([0.4, 0.2, 0.0, 0.1, 0.0])
+
+    path.write_text(f"# comment\n\n{good_line}\n{bad_line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="train-data:4: malformed training line") as error:
+        data.load_gnubg_training_data(str(path))
+    assert message in str(error.value)
+
+
 # ---------------------------------------------------------------------------
 # 4. gnubg.py edge cases
 # ---------------------------------------------------------------------------

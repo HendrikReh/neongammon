@@ -108,7 +108,7 @@ def evaluate(analyzer: BgBotAnalyzer, positions: list[dict],
              dice: list[tuple[int, int]]) -> dict:
     results = []
     total_time = 0.0
-    for pos, (d1, d2) in zip(positions, dice):
+    for pos, (d1, d2) in zip(positions, dice, strict=True):
         t0 = time.perf_counter()
         r = analyzer.checker_play(
             pos["board"], d1, d2,
@@ -153,7 +153,7 @@ def compare(baseline: dict, current: dict) -> None:
     worst_eq = worst_prob = 0.0
     best_flips = 0
     flagged: list[str] = []
-    for i, (b, c) in enumerate(zip(baseline["results"], current["results"])):
+    for i, (b, c) in enumerate(zip(baseline["results"], current["results"], strict=True)):
         cmap = {tuple(m["board"]): m for m in c["moves"]}
         if tuple(b["moves"][0]["board"]) != tuple(c["moves"][0]["board"]):
             best_flips += 1
@@ -205,7 +205,7 @@ def compare(baseline: dict, current: dict) -> None:
     else:
         print("  All values within band. OK")
     print("\n  Per-position time (baseline -> current):")
-    for i, (b, c) in enumerate(zip(baseline["results"], current["results"])):
+    for i, (b, c) in enumerate(zip(baseline["results"], current["results"], strict=True)):
         print(f"    Pos {i+1:2d}: {b['time']:7.3f}s -> {c['time']:7.3f}s")
 
 

@@ -180,9 +180,14 @@ def load_gnubg_training_data(filepath: str):
     The positions are PRE-ROLL, from the perspective of the player on roll.
     For training we need POST-MOVE boards, so we flip the board and probabilities.
 
+    Blank lines and lines starting with ``#`` are skipped.
+
     Returns:
         boards: numpy array of int32, shape [N, 26]
         targets: numpy array of float32, shape [N, 5]
+
+    Raises:
+        ValueError: a line is malformed. The message names the file and line.
     """
     import numpy as np
 
@@ -192,25 +197,17 @@ def load_gnubg_training_data(filepath: str):
     targets = []
 
     with open(filepath) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-
+        for line_number, line in enumerate(f, start=1):
             parts = line.split()
-            if len(parts) != 6:
+            if not parts or parts[0].startswith('#'):
                 continue
-
-            pos_str = parts[0]
-            if len(pos_str) != 20:
-                continue
-
             try:
-                board = board_from_gnubg_position_string(pos_str)
-            except (ValueError, IndexError):
-                continue
-
-            probs = [float(x) for x in parts[1:6]]
+                if len(parts) != 6:
+                    raise ValueError(f"expected 6 fields, got {len(parts)}")
+                board = board_from_gnubg_position_string(parts[0])
+                probs = [float(x) for x in parts[1:]]
+            except ValueError as error:
+                raise ValueError(f"{filepath}:{line_number}: malformed training line: {error}") from error
 
             # The data is from the on-roll player's perspective (pre-roll).
             # For supervised training, we need to flip both the board and the probabilities

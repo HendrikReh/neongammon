@@ -100,7 +100,7 @@ def _assert_moves_match(level, batch_moves, analyzer_moves, *, tol=1e-5):
     # BgBotAnalyzer("1ply") calls scalar evaluate_board per candidate; float32
     # accumulation order can differ by ~1e-6 while move ordering stays exact.
     assert len(batch_moves) == len(analyzer_moves)
-    for bm, am in zip(batch_moves, analyzer_moves):
+    for bm, am in zip(batch_moves, analyzer_moves, strict=True):
         assert bm["board"] == am["board"]
         assert bm["eval_level"] == am["eval_level"]
         assert bm["player_game_plan"] == am["player_game_plan"]
@@ -116,7 +116,7 @@ def _assert_moves_match(level, batch_moves, analyzer_moves, *, tol=1e-5):
 
 def test_batch_returns_the_analyzers_list(lists):
     level, batch, analyzer = lists
-    for b, a in zip(batch, analyzer):
+    for b, a in zip(batch, analyzer, strict=True):
         _assert_moves_match(level, b, a)
 
 
@@ -139,7 +139,7 @@ def test_the_fixture_exercises_promotion(_lists_cache):
     batch, _ = _lists_cache["2ply"]
     inner = BgBotAnalyzer(eval_level="2ply", cubeful=True, parallel_threads=2)._analyzer._inner
     promoted_best = promoted_any = 0
-    for p, moves in zip(POSITIONS["2ply"], batch):
+    for p, moves in zip(POSITIONS["2ply"], batch, strict=True):
         kw = {k: p[k] for k in ("cube_value", "away1", "away2", "is_crawford") if k in p}
         scored = inner._score_candidates(
             possible_moves(p["board"], p["die1"], p["die2"]), p["board"],
@@ -171,7 +171,7 @@ def test_without_the_bearoff_database():
         _analyzer_moves("2ply", positions, bearoff_db=False)
     for db in (False, True):
         for bm, am in zip(_batch_moves("1ply", positions, bearoff_db=db),
-                          _analyzer_moves("1ply", positions, bearoff_db=db)):
+                          _analyzer_moves("1ply", positions, bearoff_db=db), strict=True):
             _assert_moves_match("1ply", bm, am)
     # And the database does change these positions.
     assert _batch_moves("2ply", positions, bearoff_db=False) != \
@@ -248,7 +248,7 @@ def test_beaver_forwarding_and_parity(level, beaver):
             positions, eval_level=level, n_threads=2, beaver=beaver,
         )
     assert spy.call_args.kwargs["beaver"] is beaver
-    for p, br in zip(positions, batch_res):
+    for p, br in zip(positions, batch_res, strict=True):
         kw = {k: v for k, v in p.items() if k not in ("board", "die1", "die2")}
         ar = analyzer.checker_play(p["board"], p["die1"], p["die2"],
                                    beaver=beaver, **kw)
@@ -464,7 +464,7 @@ def test_post_move_analytics_cubeful_false_and_batch_parity(level):
     ]
     batch_rows = [dict(board=board, **kw) for kw in cases]
     batch_res = batch_post_move_evaluate(batch_rows, eval_level=level, n_threads=1)
-    for kw, br in zip(cases, batch_res):
+    for kw, br in zip(cases, batch_res, strict=True):
         sr = cf_analyzer.post_move_analytics(board, **kw)
         assert sr.cubeless_equity == pytest.approx(br.cubeless_equity, abs=1e-6)
         assert sr.cubeful_equity == pytest.approx(br.cubeful_equity, abs=1e-6)

@@ -65,7 +65,7 @@ def _rollout_eval_candidate(
                 cand_board, ref_board, progress,
             )
     except bgbot_cpp.RolloutCancelled:
-        raise RolloutCancelled()
+        raise RolloutCancelled() from None
 
     probs = list(r["probs"])
     equity = r["equity"]
@@ -378,7 +378,7 @@ class _RolloutAnalyzer(_CubelessBase):
                 progress=_cube_trial_progress if progress_callback else None,
             )
         except bgbot_cpp.RolloutCancelled:
-            raise RolloutCancelled()
+            raise RolloutCancelled() from None
         result = self._format_cube_result(r, eval_level="Rollout")
 
         # Override cubeless probs with exact bearoff DB values when available.

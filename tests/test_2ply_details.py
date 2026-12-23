@@ -426,7 +426,7 @@ class TestDetailsAcrossCubeStates(unittest.TestCase):
                                 opp_avg, pr["cubeful_equity"], places=4,
                                 msg=f"{label} {section} roll {pr['die1']}-{pr['die2']}",
                             )
-                for nd, dt in zip(detailed.details["nd"], detailed.details["dt"]):
+                for nd, dt in zip(detailed.details["nd"], detailed.details["dt"], strict=True):
                     self.assertEqual(nd["checkers"], dt["checkers"], label)
                     assert_legal(self, board, nd["die1"], nd["die2"], nd["checkers"], label)
 
