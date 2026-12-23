@@ -58,25 +58,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from collections import Counter
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 import export_folder_benchmark_xg as fx
 from neongammon import possible_moves, xg_file as xf
 from neongammon.weights import bearoff_db_path
 from xg_export_common import _templates, derive_half_moves, write_xg
 
-BENCHMARK_DIR = _PROJECT_ROOT / "data" / "benchmark_pr"
-DEFAULT_OUT_DIR = _PROJECT_ROOT / "data" / "benchmark_pr_xg"
+BENCHMARK_DIR = PROJECT_ROOT / "data" / "benchmark_pr"
+DEFAULT_OUT_DIR = PROJECT_ROOT / "data" / "benchmark_pr_xg"
 DEFAULT_TEMPLATE = DEFAULT_OUT_DIR / "template.xg"
 SUBSETS = ("race", "contact", "all")
 PR_MULTIPLIER = 500.0
@@ -84,7 +78,7 @@ PR_MULTIPLIER = 500.0
 
 def _rel(p: Path) -> Path:
     p = p.resolve()
-    return p.relative_to(_PROJECT_ROOT) if p.is_relative_to(_PROJECT_ROOT) else p
+    return p.relative_to(PROJECT_ROOT) if p.is_relative_to(PROJECT_ROOT) else p
 
 
 def load_sample(decision_step: int) -> list[dict]:
@@ -367,7 +361,7 @@ def cmd_sage(args) -> None:
     for net_label, net in nets.items():
         paths, hidden = list(w.weight_paths_list), list(w.hidden_sizes_list)
         if net is not None:
-            path = Path(net[0]) if Path(net[0]).exists() else _PROJECT_ROOT / "models" / net[0]
+            path = Path(net[0]) if Path(net[0]).exists() else PROJECT_ROOT / "models" / net[0]
             if not path.exists():
                 raise SystemExit(f"race net not found: {net[0]}")
             paths[0], hidden[0] = str(path), net[1]

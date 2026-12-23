@@ -37,12 +37,10 @@ import sys
 import time
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-sys.path.insert(0, str(_SCRIPT_DIR))
+from repo_paths import PROJECT_ROOT
 
-MASTER = _PROJECT_ROOT / "data" / "backgame_xg"
-FLAT = _PROJECT_ROOT / "data" / "backgame_xg_flat"
+MASTER = PROJECT_ROOT / "data" / "backgame_xg"
+FLAT = PROJECT_ROOT / "data" / "backgame_xg_flat"
 SIDECAR = ".sidecar.jsonl"
 #: tag -> the XG analysis PROFILE selected in Batch Analyze's "Analyze Level"
 #: combo. XG lists PROFILES there, not raw levels, and each profile analyses at
@@ -104,10 +102,10 @@ def wait(tag: str, quiet_minutes: float, poll_seconds: float, started_after: flo
 
 
 def score(tag: str) -> None:
-    cmd = [sys.executable, str(_SCRIPT_DIR / "export_folder_benchmark_xg.py"), "score",
+    cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "export_folder_benchmark_xg.py"), "score",
            "--xg-dir", str(FLAT / tag), "--level", tag]
     print(" ".join(cmd), flush=True)
-    raise SystemExit(subprocess.call(cmd, cwd=str(_PROJECT_ROOT)))
+    raise SystemExit(subprocess.call(cmd, cwd=str(PROJECT_ROOT)))
 
 
 def main(argv=None) -> None:

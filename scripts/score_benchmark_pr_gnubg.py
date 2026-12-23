@@ -17,28 +17,19 @@ Usage:
 """
 
 import os
-import sys
 import time
 import argparse
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-# Setup import paths
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_dir = os.path.dirname(script_dir)  # the neongammon repo root
-build_dir = os.path.join(project_dir, 'build')
-
-sys.path.insert(0, build_dir)
-sys.path.insert(0, os.path.join(project_dir, 'python'))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 from neongammon.settings import gnubg_path
 
-sys.path.insert(0, script_dir)
 from benchmark_common import load_benchmark_pr_data
 
-DATA_DIR = os.path.join(project_dir, 'data')
+DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
 # NEONGAMMON_GNUBG, the user settings file, or auto-detection (CLAUDE.md "GNUbg Path")
 GNUBG_CLI = gnubg_path()

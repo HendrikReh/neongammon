@@ -19,16 +19,13 @@ import os
 import time
 import argparse
 
-# Add build directory to path for bgbot_cpp
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'build'))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate bearoff database")
-    parser.add_argument("--output", default=os.path.join(
-        os.path.dirname(__file__), '..', 'data', 'bearoff_1sided.db'),
+    parser.add_argument("--output", default=str(PROJECT_ROOT / 'data' / 'bearoff_1sided.db'),
         help="Output path for the database file")
     args = parser.parse_args()
 

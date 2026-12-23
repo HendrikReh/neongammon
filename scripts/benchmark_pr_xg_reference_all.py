@@ -30,12 +30,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from collections import defaultdict
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(_SCRIPT_DIR))
 import benchmark_money as bm
 import xg_batch_common as xbc
 from neongammon import xg_file

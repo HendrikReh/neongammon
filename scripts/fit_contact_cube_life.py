@@ -26,17 +26,11 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-
+import repo_paths  # noqa: F401  (sets sys.path)
 import bgbot_cpp
 import neongammon.strategies as A
 from neongammon import BgBotAnalyzer, WeightConfig

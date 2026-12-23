@@ -112,19 +112,11 @@ from __future__ import annotations
 import argparse
 import json
 import struct
-import sys
 import time
 from collections import Counter
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent          # = neongammon repo root
-# Final sys.path order: python, build, scripts.
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    _sp = str(_p)
-    if _sp not in sys.path:
-        sys.path.insert(0, _sp)
-
+from repo_paths import PROJECT_ROOT
 from neongammon import possible_moves, xg_file as xf
 from benchmark_money import BLUNDER_THRESHOLD, PR_MULTIPLIER, _scored
 from xg_export_common import (
@@ -140,11 +132,11 @@ FOLDERS = ("21 backgame", "31 backgame", "32 backgame", "41 backgame", "42 backg
 #: Any XG-analysed unlimited game with Jacoby + Beaver on. The upstream template
 #: is gone from this fork; the Benchmark PR export's template has the same header.
 DEFAULT_TEMPLATE = next(
-    (p for p in (_PROJECT_ROOT / "data" / "money_benchmark" / "xg" / "seed_2.xg",
-                 _PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg") if p.exists()),
-    _PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg")
-DEFAULT_OUT_DIR = _PROJECT_ROOT / "data" / "backgame_xg"
-DEFAULT_SCORES_DIR = _PROJECT_ROOT / "data" / "backgame_xg_scores"
+    (p for p in (PROJECT_ROOT / "data" / "money_benchmark" / "xg" / "seed_2.xg",
+                 PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg") if p.exists()),
+    PROJECT_ROOT / "data" / "benchmark_pr_xg" / "template.xg")
+DEFAULT_OUT_DIR = PROJECT_ROOT / "data" / "backgame_xg"
+DEFAULT_SCORES_DIR = PROJECT_ROOT / "data" / "backgame_xg_scores"
 DEFAULT_PER_FILE = 200
 SHARD_NAME = "bench_shard_{:03d}.xg"
 SIDECAR_SUFFIX = ".sidecar.jsonl"

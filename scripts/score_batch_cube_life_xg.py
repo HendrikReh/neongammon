@@ -26,15 +26,9 @@ from __future__ import annotations
 
 import argparse
 import math
-import sys
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROJECT_ROOT = _SCRIPT_DIR.parent
-for _p in (_SCRIPT_DIR, _PROJECT_ROOT / "build", _PROJECT_ROOT / "python"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 import export_folder_benchmark_xg as fx
 import export_money_cube_xg as mx
@@ -102,7 +96,7 @@ class Scorer:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--levels", type=int, nargs="+", default=[2, 3])
-    ap.add_argument("--xg-dir", type=Path, default=_PROJECT_ROOT / "data" / "money_cube_xg")
+    ap.add_argument("--xg-dir", type=Path, default=PROJECT_ROOT / "data" / "money_cube_xg")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--grid", action="store_true",
                     help="also score a (value, slope) grid and its out-of-fold fit")

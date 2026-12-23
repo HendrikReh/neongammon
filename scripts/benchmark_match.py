@@ -19,21 +19,16 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
 import benchmark_common as bc
 import benchmark_money as bm
+from repo_paths import PROJECT_ROOT
 from benchmark_common import (
     CheckerCandidate,
     CubeAssessment,
-    _PROJECT_ROOT,
     _log,
 )
 
@@ -50,7 +45,7 @@ class _Paths:
 
     def __init__(self, match_length: int):
         self.match_length = int(match_length)
-        self.data_dir = _PROJECT_ROOT / "data" / "match_benchmark" / f"{self.match_length}pt"
+        self.data_dir = PROJECT_ROOT / "data" / "match_benchmark" / f"{self.match_length}pt"
         self.build = self.data_dir / "build"
         self.stage1 = self.build / "stage1"
         self.stage2 = self.build / "stage2_3t.jsonl"

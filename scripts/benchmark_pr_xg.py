@@ -31,14 +31,9 @@ Usage:
 import argparse
 import json
 import logging
-import os
-import sys
 from pathlib import Path
 
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _SCRIPT_DIR)
-
-# benchmark_money sets up the neongammon import path (and DLL dirs) at import time and
+# benchmark_money sets up the neongammon import path at import time and
 # supplies the scoring/aggregate/report helpers we reuse. Its neongammon imports are
 # deferred, so importing it here does NOT load the engine -- and this script never
 # needs it (pure parse + match + score).

@@ -20,21 +20,13 @@ import sys
 import time
 import argparse
 
-# Setup import paths
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_dir = os.path.dirname(script_dir)  # neongammon repo root
-build_dir = os.path.join(project_dir, 'build')
-
-sys.path.insert(0, build_dir)
-sys.path.insert(0, os.path.join(project_dir, 'python'))
-
+from repo_paths import PROJECT_ROOT
 import bgbot_cpp
 from neongammon.weights import MODELS, WeightConfig, bearoff_db_path, is_direct_cubeful_model
 
-sys.path.insert(0, script_dir)
 from benchmark_common import load_benchmark_pr_data
 
-DATA_DIR = os.path.join(project_dir, 'data')
+DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
 BENCHMARK_DIR = os.path.join(DATA_DIR, 'benchmark_pr')
 
 GAME_PLANS = ['purerace', 'racing', 'attacking', 'priming', 'anchoring']

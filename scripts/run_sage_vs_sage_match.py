@@ -27,11 +27,11 @@ import argparse
 from functools import partial
 from pathlib import Path
 
-from benchmark_common import _PROJECT_ROOT
+from repo_paths import PROJECT_ROOT
 from benchmark_match import _simulate_match_and_capture
 from run_sage_vs_sage_games import add_run_args, positive_int, write_transcripts
 
-_DEFAULT_OUT_DIR = _PROJECT_ROOT / "logs" / "sage_vs_sage_match"
+_DEFAULT_OUT_DIR = PROJECT_ROOT / "logs" / "sage_vs_sage_match"
 
 
 def _play_match(level: str, match_length: int, seed: int, parallel_threads: int) -> tuple[str, dict]:

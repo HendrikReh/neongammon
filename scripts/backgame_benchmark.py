@@ -96,24 +96,13 @@ import fcntl
 import json
 import random
 import re
-import sys
 import time
 from pathlib import Path
 from typing import NamedTuple
 from collections.abc import Callable
 
-# ---------------------------------------------------------------------------
-# neongammon path setup - self-contained within the neongammon repo. Never reaches into
-# a parent project: weights, build artifacts and outputs all live under neongammon/.
-# (Mirrors scripts/benchmark_money.py.)
-# ---------------------------------------------------------------------------
-
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
+from repo_paths import PROJECT_ROOT
 from benchmark_common import (
-    _PROJECT_ROOT,
     atomic_write_text,
     cube_decision_flags,
     flip_owner as _flip_owner,
@@ -124,7 +113,7 @@ from benchmark_common import (
 # Locations
 # ---------------------------------------------------------------------------
 
-_REF_DIR = _PROJECT_ROOT / "backgame_ref_positions"
+_REF_DIR = PROJECT_ROOT / "backgame_ref_positions"
 _SRC_DIR = _REF_DIR / "Positions for Mark"
 _OUT_DIR = _REF_DIR / "benchmark"
 
