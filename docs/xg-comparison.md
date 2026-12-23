@@ -179,12 +179,12 @@ The **XG-reference** table needs XG's own evaluations as the reference as well:
 harvest XG's Roller ++ analysis for the 3T tier and its Batch Rollout for the
 rolled-out tier (the Disputed Positions pipeline below drives that rollout),
 then re-score every level from the picks each scorer recorded. The Sage picks
-are read under a model label, so score them with `--model stage11`:
+are read under a model label, so score them with `--model stage11r`:
 
 ```bash
 python scripts/xg_harvest_results.py --benchmark money --set rollerpp
 python scripts/xg_harvest_results.py --benchmark money --set rollout
-python scripts/benchmark_pr_xg_reference_all.py --sage-suffix stage11
+python scripts/benchmark_pr_xg_reference_all.py --sage-suffix stage11r
 ```
 
 ### Match Play
@@ -233,6 +233,7 @@ The assembled benchmark is written to `data/match_benchmark/5pt/benchmark.json` 
 ```bash
 python scripts/benchmark_match.py score --match-length 5 --level truncated3        # Sage 3T
 python scripts/benchmark_pr_xg_levels_all.py --benchmark match --match-length 5    # XG at every level, from the batch-analyzed .xg files
+python scripts/benchmark_pr_xg_match.py --match-length 5                           # XG at the level in the transcripts' own .xg files
 ```
 
 As with the money build, pass 3 is by far the longest stage and fully resumable; the hardest backgame and long-race positions take well over an hour each.

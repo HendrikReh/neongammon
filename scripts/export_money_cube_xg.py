@@ -25,7 +25,7 @@ the same decisions instead.
    emptied) and the current one ("new"), and scores both against the Neongammon
    reference and against XG, with paired new-minus-old differences.
 
-Scoring is ``benchmark_money._score_cube``'s: the doubler's error
+Scoring is ``benchmark_common.score_cube``'s: the doubler's error
 ``max(0, max(ND, min(DT, DP)) - actual)`` and the receiver's
 ``max(0, actual - min(DT, DP))``, over the sub-decisions the benchmark marks
 live (``has_double`` / ``has_take``), with the reference's equities swapped
@@ -173,7 +173,7 @@ def harvest(xg_dir: Path, gen_dir: Path) -> tuple[list[dict], int]:
 
 def errors(ref: dict, has_double: bool, has_take: bool, should_double: bool,
            should_take: bool) -> list[float]:
-    """``benchmark_money._score_cube``'s sub-decision errors against ``ref``
+    """``benchmark_common.score_cube``'s sub-decision errors against ``ref``
     (keys nd / dt / dp)."""
     nd, dt, dp = ref["nd"], ref["dt"], ref["dp"]
     out = []

@@ -36,8 +36,7 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 - **Stage 13 rejects trial policies it does not have:** `ultra_late_threshold` below 200, `cubeful_late_threshold`
   other than 0 or at least 200, and `cubeful_trial_moves=False` were ignored and now raise `ValueError`.
 - **`scripts/aggregate_xg_pr.py --re-eval-trunc-depth` works on Stage 13:** it now changes only the truncation depth
-  of the chosen preset. Removed `--re-eval-ultra-late`, and `--ultra-late` and `--cubeful-late` from
-  `scripts/bench_3t.py`, which had no effect on Stage 13.
+  of the chosen preset. Removed `--re-eval-ultra-late`, which had no effect on Stage 13.
 - **`DirectCubefulAnalyzer` and `DirectCubefulEngine` reject invalid cube owners:** unknown names and numbers were
   evaluated as another cube, or raised `KeyError` in rollouts. They now raise `ValueError` everywhere. Names in any
   case, `CubeOwner` values and the codes 0-2 work on every path; `DirectCubefulEngine.cube_action` and `checker_play`
@@ -76,6 +75,8 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ### Removed
 
+- **`scripts/bench_3t*.py`:** the four scripts needed a `refpos.txt` that was never in this repository.
+  `scripts/benchmark_multi_ply.py` times the same 3T cube, checker and post-move calls on the tracked positions.
 - **Leftovers in the native Stage 13 engine:** `bgbot_cpp.DirectCubefulEngine` and its `load` now take one argument, the
   `.dcfn` path. The two other paths were ignored. `is_v4`, `is_v5`, `is_v6`, `uses_avx_vnni`, `set_canonical_1ply` and
   `canonical_1ply` are gone; `simd_backend` still names the active kernels. Unused C++ functions, the Windows-only code

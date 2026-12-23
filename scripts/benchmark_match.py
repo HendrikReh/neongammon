@@ -30,26 +30,10 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import benchmark_common as bc
 import benchmark_money as bm
-from benchmark_common import (  # noqa: F401
-    BLUNDER_THRESHOLD,
-    GAME_PLANS,
-    PR_MULTIPLIER,
-    ROLLOUT_GAP,
-    ROLLOUT_MAX_BATCHES,
-    ROLLOUT_N_TRIALS,
-    ROLLOUT_TARGET_SE,
-    THREE_T_GAP,
-    TIER_3P,
-    TIER_3T,
-    TIER_ROLLOUT,
-    TRIVIAL_SPREAD,
+from benchmark_common import (
     CheckerCandidate,
     CubeAssessment,
-    _BUILD_DIR,
-    _NEONGAMMON_PYTHON,
     _PROJECT_ROOT,
-    _away_counts_for_mover,
-    _fmt_dur,
     _log,
 )
 
@@ -305,26 +289,6 @@ def _reeval_decision_rollout(analyzer, decision: dict, progress_callback=None) -
     return bc.reeval_decision_rollout(analyzer, decision, progress_callback=progress_callback, match_mode=True)
 
 
-def _export_threet_jobs(
-    paths: _Paths, unique: dict[str, dict],
-    min_seed: int | None = None, max_seed: int | None = None,
-) -> Path:
-    return bc.export_threet_jobs(
-        unique, paths.stage2, paths.threet_jobs,
-        match_mode=True, min_seed=min_seed, max_seed=max_seed,
-    )
-
-
-def _export_rollout_jobs(
-    paths: _Paths, unique: dict[str, dict],
-    min_seed: int | None = None, max_seed: int | None = None,
-) -> Path:
-    return bc.export_rollout_jobs(
-        unique, paths.stage3, paths.rollout_jobs,
-        match_mode=True, min_seed=min_seed, max_seed=max_seed,
-    )
-
-
 def _assemble_dataset(
     paths: _Paths, unique: dict[str, dict], n_matches: int, match_length: int, seed: int,
 ) -> dict:
@@ -398,14 +362,6 @@ def build_benchmark_data(
 # ===========================================================================
 # Scoring
 # ===========================================================================
-
-
-def _score_checker(bot: BenchmarkBot, entry: dict) -> dict | None:
-    return bc.score_checker(bot, entry, match_mode=True)
-
-
-def _score_cube(bot: BenchmarkBot, entry: dict) -> list[dict]:
-    return bc.score_cube(bot, entry, match_mode=True)
 
 
 def _score_entry(bot: BenchmarkBot, entry: dict) -> dict | None:

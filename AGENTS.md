@@ -129,7 +129,7 @@ GitHub Actions test and wheel workflows are disabled: verify on this Mac. Run `s
 | Rollouts, truncated rollouts (`1T`/`2T`/`3T`), variance reduction, `Move0Cache`/`Move1Cache`/`SharedPosCache`, `TrialEvalConfig` | [docs/rollout.md](docs/rollout.md) |
 | One-sided bearoff DB (`data/bearoff_1sided.db`), combinatorial indexing, `BearoffStrategy`, EPC | [docs/bearoff.md](docs/bearoff.md) |
 | Training pipeline (TD, MLX GPU SL `neongammon.sl_train`, Modal cloud rollouts, 5-NN/17-NN/backgame recipes, `.bm`/train data formats) | [docs/training.md](docs/training.md) |
-| Benchmark scripts, 1-in-20 Benchmark PR rollout sample, XG referee, `bench_3t*.py` regression baselines | [docs/benchmarking.md](docs/benchmarking.md) |
+| Benchmark scripts, 1-in-20 Benchmark PR rollout sample, XG referee, fixed Open Sage corpus | [docs/benchmarking.md](docs/benchmarking.md) |
 | XG comparison studies, `.xg` Batch Analyze workflow, `scripts/xg_h2h.py`, `neongammon.xg_compare` | [docs/xg-comparison.md](docs/xg-comparison.md) |
 | Historical benchmark tables (Stages 3–11, five-point difficulty profiles) | [docs/model-benchmarks.md](docs/model-benchmarks.md) |
 | Local verification, strict handbook checks, release wheel builds, and publishing to GitHub Releases | [docs/releasing.md](docs/releasing.md) |
