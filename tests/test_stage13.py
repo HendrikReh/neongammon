@@ -453,6 +453,26 @@ def test_stage13_record_paths_replay_seed_and_basis():
     assert np.abs(first["luck_cl"][opening].sum(axis=0)).max() < 1e-9
 
 
+@pytest.mark.parametrize("rules", [{}, {"away1": 3, "away2": 5}])
+def test_stage13_2ply_checker_play_repeats_exactly_with_threads(rules):
+    """Threads share play equities, and which one computes a play first varies.
+
+    The outcomes of a shared play were computed from a differently rounded
+    encoding, so they changed from run to run.
+    """
+    plays = [
+        ([0, 1, 3, -1, 0, -3, 6, 0, 0, -1, -1, -1, 0, 0, 3, 0, 0, 0, 0, 1, 0, 1, -2, -3, -3, 0], 2, 5),
+        ([0, 3, 2, 3, -1, 0, -1, 0, 0, 0, 0, -3, 0, 0, 1, 1, 0, 0, 0, -6, 4, 0, 1, -3, -1, 0], 1, 4),
+        ([0, 10, 2, 0, -1, 0, 0, 0, 0, -1, -1, 0, 0, -1, 0, 0, 0, 0, 0, -2, 0, 0, 0, -4, -5, 0], 1, 1),
+        ([0, 0, 0, -1, -2, -4, 4, 0, 2, 0, 0, 0, 1, 2, 0, 0, 0, -1, 2, 0, 2, -1, -1, -5, 2, 0], 2, 2),
+    ]
+    analyzer = BgBotAnalyzer(eval_level="2ply", parallel_threads=8)
+    for board, die1, die2 in plays:
+        first = analyzer.checker_play(board, die1, die2, **rules)
+        for _ in range(15):
+            assert analyzer.checker_play(board, die1, die2, **rules) == first
+
+
 def test_stage13_snake_2ply_uses_full_checker_set():
     one = BgBotAnalyzer(weights=_w13(), eval_level="1ply")
     two = BgBotAnalyzer(weights=_w13(), eval_level="2ply")
