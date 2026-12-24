@@ -94,6 +94,8 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ### Removed
 
+- **Stage 8 scan weights:** the 130 intermediate weight files in `models/s8_gpw_scan` (52 MB) are gone. Nothing used them.
+  The Stage 8 section of `docs/model-history.md` lists the values the scan chose and how to restore the files.
 - **`scripts/bench_3t*.py`:** the four scripts needed a `refpos.txt` that was never in this repository.
   `scripts/benchmark_multi_ply.py` times the same 3T cube, checker and post-move calls on the tracked positions.
 - **Leftovers in the native Stage 13 engine:** `bgbot_cpp.DirectCubefulEngine` and its `load` now take one argument, the

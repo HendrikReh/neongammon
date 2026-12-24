@@ -518,6 +518,9 @@ are copies of S5 plan weights (due to fallback).
 - TD: 300k games @ α=0.1 + 1.5M @ α=0.02 (same as S7)
 - GPW scan: For each of 13 canonical contact NNs, try gpw in [2, 5, 7, 10, 12]
   with phases 1-2 (100ep@α=20 + 200ep@α=10). Pick gpw minimizing pair-filtered ER.
+  Chosen: 2 for race_prim; 5 for prim_anch, anch_race and anch_att; 7 for
+  race_race and prim_att; 10 for att_race; 12 for race_att, race_anch, att_att,
+  att_prim, att_anch and prim_race.
 - SL phases 3-4: 200ep@α=3.1 + 500ep@α=1.0 with optimal gpw, starting from
   scan's best weights.
 - S5 fallback: replace any pair NN with worse pair-filtered ER than S5.
@@ -537,6 +540,14 @@ are copies of S5 plan weights (due to fallback).
 
 **Training script:** `scripts/run_s8_training.py` — unified pipeline (TD + GPW scan +
 SL phases 3-4 + S5 fallback + scoring + benchmarks).
+
+**Scan weights:** the 130 intermediate weight files of the GPW scan (52 MB) are no
+longer in the repository. Release `v6.0.0` still has them, as Git tree
+`0cd1b7a9b3d8d425df2bc12f8d455f2205fd71fe`. To restore them:
+
+```bash
+git restore --source=v6.0.0 -- models/s8_gpw_scan
+```
 
 
 ## Stage 5 Small (S5S) — Fast Filter Model
