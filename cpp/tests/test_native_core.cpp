@@ -278,7 +278,7 @@ void test_budget_forwarding_and_cache_raii() {
         std::atomic<int> checks{0};
         bool threw = false;
         try {
-            cubeful_checker_endpoints_nply(board, endpoints, opp_ci, *pubeval, 2, 1, [&] {
+            (void)cubeful_checker_endpoints_nply(board, endpoints, opp_ci, *pubeval, 2, 1, [&] {
                 if (checks.fetch_add(1, std::memory_order_relaxed) >= 2) throw Expired{};
             });
         } catch (const Expired&) {
@@ -295,8 +295,8 @@ void test_budget_forwarding_and_cache_raii() {
         int checks = 0;
         bool threw = false;
         try {
-            cubeful_probs_and_equity_nply(flip(endpoints[0]), opp_ci, *pubeval, 2,
-                                          MoveFilters::TINY, 1, nullptr, &board, [&] {
+            (void)cubeful_probs_and_equity_nply(flip(endpoints[0]), opp_ci, *pubeval, 2,
+                                                MoveFilters::TINY, 1, nullptr, &board, [&] {
                 if (++checks >= 3) throw Expired{};
             });
         } catch (const Expired&) {
@@ -321,8 +321,8 @@ void test_budget_forwarding_and_cache_raii() {
         TwoPlyDetails partial;
         bool threw = false;
         try {
-            evaluate_cube_tree(board, money_ci, pubeval, nullptr, 2, MoveFilters::TINY, 1,
-                               decision_only, decision_only ? nullptr : &partial, [&] {
+            (void)evaluate_cube_tree(board, money_ci, pubeval, nullptr, 2, MoveFilters::TINY, 1,
+                                     decision_only, decision_only ? nullptr : &partial, [&] {
                 if (++checks == 4) throw Expired{};
             });
         } catch (const Expired&) {

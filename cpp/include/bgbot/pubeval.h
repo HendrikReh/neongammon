@@ -15,11 +15,11 @@ public:
 
     explicit PubEval(WeightSource src = WeightSource::TESAURO);
 
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
 
     // Tesauro shortlist score for legal moves from a live position.
     // Terminal wins must survive the screen regardless of other scores.
-    static double score_candidate(const Board& board, bool pre_move_is_race);
+    [[nodiscard]] static double score_candidate(const Board& board, bool pre_move_is_race);
 
 private:
     // Compute the 122 PubEval inputs from a board position

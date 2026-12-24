@@ -205,8 +205,8 @@ void compute_WL(const std::array<float, NUM_OUTPUTS>& probs, float& W, float& L)
 
 // Live cube equity (piecewise linear, depends on cube ownership).
 // Returns equity normalized to cube value 1.
-float money_live(float W, float L, float p_win, CubeOwner owner,
-                 bool jacoby = false);
+[[nodiscard]] float money_live(float W, float L, float p_win, CubeOwner owner,
+                               bool jacoby = false);
 
 // Epsilon within which two candidate selection values count as TIED for
 // move-selection purposes. See pick_best_with_tiebreak().
@@ -244,9 +244,9 @@ inline constexpr float MOVE_TIE_EPSILON = 1e-6f;
 // and the move the VR MEAN assumes to be selected by an IDENTICAL rule. Any
 // site that adopts this tie-break must be reachable from both, or luck stops
 // having zero mean and every rolled-out probability is biased.
-inline int pick_best_with_tiebreak(const float* values,
-                                   const std::array<float, NUM_OUTPUTS>* probs,
-                                   int n)
+[[nodiscard]] inline int pick_best_with_tiebreak(const float* values,
+                                                 const std::array<float, NUM_OUTPUTS>* probs,
+                                                 int n)
 {
     if (n <= 0) return 0;
     float best_v = values[0];
@@ -270,8 +270,8 @@ inline int pick_best_with_tiebreak(const float* values,
 // MWC there -- inserting money equity silently corrupts the result once it is
 // normalised (observed: a 2-ply match ND of +10.43 where +0.31 was correct).
 // Money behaviour is exactly cubeless_equity(), unchanged.
-inline float cubeless_value(const std::array<float, NUM_OUTPUTS>& probs,
-                            const CubeInfo& ci) {
+[[nodiscard]] inline float cubeless_value(const std::array<float, NUM_OUTPUTS>& probs,
+                                          const CubeInfo& ci) {
     if (ci.is_money()) return cubeless_equity(probs);
     return cubeless_mwc(probs, ci.match.away1, ci.match.away2,
                         ci.cube_value, ci.match.is_crawford);
@@ -279,8 +279,8 @@ inline float cubeless_value(const std::array<float, NUM_OUTPUTS>& probs,
 
 // Value of a finished game in the same units. Gammons do not count while the
 // Jacoby rule is active and the cube is live.
-inline float terminal_value(const std::array<float, NUM_OUTPUTS>& probs,
-                            const CubeInfo& ci) {
+[[nodiscard]] inline float terminal_value(const std::array<float, NUM_OUTPUTS>& probs,
+                                          const CubeInfo& ci) {
     if (!cube_is_dead(ci) && ci.jacoby_active()) return 2.0f * probs[0] - 1.0f;
     return cubeless_value(probs, ci);
 }
@@ -288,16 +288,16 @@ inline float terminal_value(const std::array<float, NUM_OUTPUTS>& probs,
 // Cubeless-to-cubeful conversion (Janowski interpolation).
 // E_cubeful = E_dead * (1 - x) + E_live * x
 // Returns cubeful equity normalized to cube value 1.
-float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
-                  CubeOwner owner, float cube_x);
+[[nodiscard]] float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
+                                CubeOwner owner, float cube_x);
 
 // Jacoby-aware overload: when jacoby_active, gammons/backgammons are zeroed
 // (W=1, L=1, dead-cube equity = 2*P(win)-1).
-float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
-                  CubeOwner owner, float cube_x, bool jacoby_active);
+[[nodiscard]] float cl2cf_money(const std::array<float, NUM_OUTPUTS>& probs,
+                                CubeOwner owner, float cube_x, bool jacoby_active);
 
 // Gammonless unlimited cubeful no-double value from dead-cube DMP equity.
-float gammonless_no_double(float dead, const CubeInfo& ci);
+[[nodiscard]] float gammonless_no_double(float dead, const CubeInfo& ci);
 
 // Cube efficiency (Janowski cube life index x) for a position.
 // Single canonical entry point for all cube life index calculations.
@@ -308,7 +308,7 @@ float gammonless_no_double(float dead, const CubeInfo& ci);
 // Current implementation:
 //   Contact/crashed:  0.68 (probs ignored)
 //   Race:             clamp(0.55 + 0.00125 * avg_pips, 0.6, 0.7) (probs ignored)
-float cube_efficiency(
+[[nodiscard]] float cube_efficiency(
     const std::array<float, NUM_OUTPUTS>& probs,
     bool is_race_pos,
     int player_pips,
@@ -320,11 +320,11 @@ constexpr float CONTACT_X_PIP_PIVOT = 120.0f;
 // Contact cube life under `cube` (contact_x must be set):
 // clamp(contact_x + contact_x_pip_slope * (avg_pips - CONTACT_X_PIP_PIVOT),
 // 0.5, 1.0). The clamp is a guard; fitted slopes stay well inside it.
-float contact_cube_x(const CubeInfo& cube, int player_pips, int opponent_pips);
+[[nodiscard]] float contact_cube_x(const CubeInfo& cube, int player_pips, int opponent_pips);
 
 // Cube efficiency for a position under `cube`: cube_x_override if set, else
 // cube_efficiency(), with cube.contact_x replacing it for contact positions.
-float resolve_cube_x(
+[[nodiscard]] float resolve_cube_x(
     const std::array<float, NUM_OUTPUTS>& probs,
     const CubeInfo& cube,
     bool is_race_pos,
@@ -357,23 +357,23 @@ void get_match_points(
 // Cubeless-to-cubeful for match play (returns MWC).
 // Uses Janowski interpolation in MWC space with MET-based anchor points.
 // Three internal variants by ownership (centered/owned/unavailable).
-float cl2cf_match(const std::array<float, NUM_OUTPUTS>& probs,
-                  const CubeInfo& cube, float cube_x);
+[[nodiscard]] float cl2cf_match(const std::array<float, NUM_OUTPUTS>& probs,
+                                const CubeInfo& cube, float cube_x);
 
 // Unified cubeless-to-cubeful in raw engine units, respecting cube_is_dead:
 //   - Money game: cubeful equity normalized to cube=1 (cubeless equity if dead)
 //   - Match play: cubeful MWC (cubeless MWC if dead)
-float cl2cf_raw(const std::array<float, NUM_OUTPUTS>& probs,
-                const CubeInfo& cube, float cube_x);
+[[nodiscard]] float cl2cf_raw(const std::array<float, NUM_OUTPUTS>& probs,
+                              const CubeInfo& cube, float cube_x);
 
 // Unified cubeless-to-cubeful: dispatches via cl2cf_raw().
 // For money game: returns cubeful equity.
 // For match play: returns cubeful equity (MWC converted to equity via mwc2eq).
-float cl2cf(const std::array<float, NUM_OUTPUTS>& probs,
-            const CubeInfo& cube, float cube_x);
+[[nodiscard]] float cl2cf(const std::array<float, NUM_OUTPUTS>& probs,
+                          const CubeInfo& cube, float cube_x);
 
 // Result of a cube decision analysis.
-struct CubeDecision {
+struct [[nodiscard]] CubeDecision {
     float equity_nd;      // No Double equity (normalized to cube=1)
     float equity_dt;      // Double/Take equity (or Double/Beaver if is_beaver)
     float equity_dp;      // Double/Pass equity (+1.0 for money, MET-based for match)
@@ -444,9 +444,9 @@ CubeDecision decision_from_raw_equities(
 // Scale a standard error in MWC space to equity space by the local slope of
 // mwc2eq around `mean_mwc`. mwc2eq is piecewise linear, so a small numerical
 // derivative is exact within the active segment.
-float mwc_se_to_eq_se(float mwc_se, float mean_mwc,
-                      int away1, int away2, int cube_value,
-                      bool is_crawford);
+[[nodiscard]] float mwc_se_to_eq_se(float mwc_se, float mean_mwc,
+                                    int away1, int away2, int cube_value,
+                                    bool is_crawford);
 
 // Per-cube 1-ply cubeful candidate filter, unioned across `cubes`.
 // Evaluates 1-ply probabilities for all `candidates` via `filter_strategy`
@@ -455,7 +455,7 @@ float mwc_se_to_eq_se(float mwc_se, float mean_mwc,
 // `threshold` of each cube's best, and returns the deduplicated survivor
 // indices. If `probs_out` is non-null, fills it with the clamped per-candidate
 // probabilities.
-std::vector<int> filter_candidates_cubeful_1ply(
+[[nodiscard]] std::vector<int> filter_candidates_cubeful_1ply(
     const Strategy& filter_strategy,
     const std::vector<Board>& candidates,
     const Board& pre_move_board,
@@ -498,7 +498,7 @@ CubeDecision cube_decision_1ply(
 // Returns cubeful equity normalized to cube value 1.
 //
 // Checker play uses cubeless evaluation (negligible impact on move selection).
-float cubeful_equity_nply(
+[[nodiscard]] float cubeful_equity_nply(
     const Board& board,           // pre-roll, player's perspective
     CubeOwner owner,              // cube ownership from player's perspective
     const Strategy& strategy,     // cubeless base strategy
@@ -511,7 +511,7 @@ float cubeful_equity_nply(
 // Uses full CubeInfo including match state. For money game, dispatches to
 // the CubeOwner overload. For match play, works in MWC space internally
 // and returns cubeful equity (MWC converted via mwc2eq).
-float cubeful_equity_nply(
+[[nodiscard]] float cubeful_equity_nply(
     const Board& board,
     const CubeInfo& cube,
     const Strategy& strategy,
@@ -526,7 +526,7 @@ float cubeful_equity_nply(
 // 1-ply cubeful equity against `cube` (shared-cube MVP), so the returned probs
 // reflect match-aware play throughout, unlike `evaluate_probs_nply` which uses
 // cubeless interior picks.
-std::array<float, NUM_OUTPUTS> cubeful_probs_nply(
+[[nodiscard]] std::array<float, NUM_OUTPUTS> cubeful_probs_nply(
     const Board& board,
     const CubeInfo& cube,
     const Strategy& strategy,
@@ -540,7 +540,7 @@ std::array<float, NUM_OUTPUTS> cubeful_probs_nply(
 // same equity as `cubeful_equity_nply` (CubeInfo overload). Use this when the
 // caller wants both (e.g. per-candidate checker play analytics) to avoid two
 // independent tree traversals.
-struct CubefulProbsAndEquity {
+struct [[nodiscard]] CubefulProbsAndEquity {
     std::array<float, NUM_OUTPUTS> probs;
     float equity;
 };
@@ -559,7 +559,7 @@ CubefulProbsAndEquity cubeful_probs_and_equity_nply(
 // Evaluate several post-move checker endpoints under the same cube and root
 // position, sharing 2-ply subtrees across concurrent 4-ply endpoints and
 // splitting 21 rolls cooperatively when enough threads are available.
-std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
+[[nodiscard]] std::vector<CubefulProbsAndEquity> cubeful_checker_endpoints_nply(
     const Board& before,
     const std::vector<Board>& endpoints,
     const CubeInfo& cube,

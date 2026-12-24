@@ -29,7 +29,7 @@ public:
 
     // Forward pass: inputs -> 5 sigmoid outputs.
     // `inputs` must point to at least n_inputs_ floats.
-    std::array<float, NN_OUTPUTS> forward(const float* inputs) const;
+    [[nodiscard]] std::array<float, NN_OUTPUTS> forward(const float* inputs) const;
 
     // Batch forward pass: evaluate multiple input vectors at once.
     // Each input is n_inputs_ floats, stored contiguously (stride = n_inputs_).
@@ -46,7 +46,7 @@ public:
     // and input vector into caller-provided buffers.
     //   saved_base: must be at least n_hidden_ floats (pre-sigmoid hidden sums)
     //   saved_inputs: must be at least n_inputs_ floats (input vector copy)
-    std::array<float, NN_OUTPUTS> forward_save_base(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> forward_save_base(
         const float* inputs, float* saved_base, float* saved_inputs) const;
 
     // Prepare the same delta-evaluation state without evaluating its output.
@@ -59,12 +59,12 @@ public:
     //   saved_base: pre-sigmoid hidden sums from forward_save_base
     //   saved_inputs: input vector from forward_save_base
     // Both saved_base and saved_inputs are NOT modified.
-    std::array<float, NN_OUTPUTS> forward_from_base(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> forward_from_base(
         const float* inputs, const float* saved_base, const float* saved_inputs) const;
 
     // Evaluate a sibling using the dense base board's saved state. Both boards
     // must route to this network, using either Tesauro or extended contact inputs.
-    std::array<float, NN_OUTPUTS> forward_board_from_base(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> forward_board_from_base(
         const Board& board, const Board& base, const float* saved_hidden, const float* saved_inputs) const;
 
     // Evaluate `count` input vectors stored contiguously (stride n_inputs_),
@@ -182,15 +182,15 @@ public:
                         int n_inputs = TESAURO_INPUTS);
 
     // Evaluate a post-move board. Returns equity.
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
 
     // Returns the 5 raw NN output probabilities.
-    std::array<float, NN_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const override;
 
     // Batched best_move_index
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      bool pre_move_is_race) const override;
 
     NeuralNetwork& network() { return *nn_; }
     const NeuralNetwork& network() const { return *nn_; }
@@ -314,17 +314,17 @@ public:
     RoutedStrategy(std::vector<std::shared_ptr<NeuralNetwork>> nns,
                    RoutingManifest routing = {});
 
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
 
-    std::array<float, NN_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NN_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NN_OUTPUTS> evaluate_probs(
         const Board& board, const Board& pre_move_board) const override;
 
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      bool pre_move_is_race) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      const Board& pre_move_board) const override;
 
     int evaluate_candidates_equity(
         const std::vector<Board>& candidates,
@@ -360,14 +360,14 @@ public:
         int pinned) const override;
 
     // Raw-NN probs for a board given an NN index.
-    std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, int nn_idx) const;
+    [[nodiscard]] std::array<float, NN_OUTPUTS> probs_with_nn(const Board& board, int nn_idx) const;
 
     // Root routing. A search tree rooted at a position one of these nets
     // owns is evaluated by that net throughout — every candidate, reply and
     // leaf, races excepted — instead of each node picking its own net.
     // An empty list disables root routing.
     int root_pin_for(const Board& root) const override;
-    std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
         const Board& board, bool race, int pinned) const override;
     RolloutVRNetwork rollout_vr_network(const Board& board) const override;
     void set_root_pinned(std::vector<int> nn_indices) override {
@@ -394,7 +394,7 @@ private:
 
     int select_nn_idx(const Board& board) const;
 
-    double evaluate_with_nn(const Board& board, int nn_idx) const;
+    [[nodiscard]] double evaluate_with_nn(const Board& board, int nn_idx) const;
 };
 
 // True when compiled with Apple Accelerate batched BLAS NN evaluation.

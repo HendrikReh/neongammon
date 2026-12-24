@@ -109,7 +109,7 @@ struct RolloutConfig {
 };
 
 // Result of rolling out a single position.
-struct RolloutResult {
+struct [[nodiscard]] RolloutResult {
     double equity = 0.0;                             // From per-prob VR corrected probs
     double std_error = 0.0;                          // SE of equity
     std::array<float, NUM_OUTPUTS> mean_probs = {};
@@ -163,15 +163,15 @@ public:
     RolloutStrategy(std::shared_ptr<Strategy> base, RolloutConfig config);
 
     // Strategy interface
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, const Board& pre_move_board) const override;
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      bool pre_move_is_race) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      const Board& pre_move_board) const override;
 
     // Cube-aware overrides: runs the cubeless 1-ply filter to narrow
     // candidates, then evaluates each survivor with cubeful_rollout_position
@@ -182,7 +182,7 @@ public:
     // primary use case is when this RolloutStrategy is the trial-level checker
     // strategy of an outer rollout (truncated-rollout-within-rollout), where
     // n_trials is small (e.g. 42-360) and n_threads = 1.
-    int best_move_index_cubeful(
+    [[nodiscard]] int best_move_index_cubeful(
         const std::vector<Board>& candidates,
         const Board& pre_move_board,
         const CubeInfo& ci,
@@ -202,7 +202,7 @@ public:
         RolloutProgressCallback progress = nullptr) const;
 
     // Result of a cubeful cube decision rollout.
-    struct CubefulRolloutResult {
+    struct [[nodiscard]] CubefulRolloutResult {
         double nd_equity = 0.0;     // ND cubeful equity (basis cube units)
         double nd_se = 0.0;         // Standard error of ND
         double dt_equity = 0.0;     // DT cubeful equity (basis cube units)
@@ -270,7 +270,7 @@ public:
         RolloutProgressCallback progress = nullptr) const;
 
     // Result of a cubeful position rollout (single-branch, for checker play).
-    struct CubefulPositionResult {
+    struct [[nodiscard]] CubefulPositionResult {
         double cubeful_equity = 0.0;   // Cubeful equity (basis cube units, mover perspective)
         double cubeful_se = 0.0;       // Standard error of cubeful equity
         bool is_beaver = false;        // True if opponent's double would be beavered
@@ -345,7 +345,7 @@ public:
         std::array<double, NUM_OUTPUTS> cl_cont_luck{};
     };
 
-    struct RecordedPaths {
+    struct [[nodiscard]] RecordedPaths {
         int n_trials = 0;
         uint32_t seed = 0;
         int basis_cube = 1;

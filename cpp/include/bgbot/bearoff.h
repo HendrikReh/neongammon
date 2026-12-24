@@ -86,14 +86,14 @@ public:
     //   Use when evaluating a position after the player has moved, matching NN
     //   output semantics ("probs from the perspective of the player who just moved,
     //   before the opponent rolls").
-    std::array<float, NUM_OUTPUTS> lookup_probs(const Board& board,
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> lookup_probs(const Board& board,
                                                  bool post_move = false) const;
 
     // Get EPC (Effective Pip Count) for one side.
     // player=0: player on roll (checkers on points 1-6)
     // player=1: opponent (checkers on points 19-24 from player's view)
     // Returns mean_rolls * (49.0 / 6.0).
-    float lookup_epc(const Board& board, int player) const;
+    [[nodiscard]] float lookup_epc(const Board& board, int player) const;
 
     // --- Position indexing ---
 
@@ -189,26 +189,26 @@ public:
     }
     const std::vector<int>& root_pinned() const override { return base_->root_pinned(); }
 
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
 
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const override;
 
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, const Board& pre_move_board) const override;
 
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      bool pre_move_is_race) const override;
 
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      const Board& pre_move_board) const override;
 
     // Cube-aware overrides. Non-bearoff candidate sets delegate directly to
     // base_->best_move_index_cubeful*; all-bearoff and mixed bearoff/non-bearoff
     // sets evaluate via batch_evaluate_candidates_equity_probs (exact DB probs
     // for bearoff hits + batched base NN eval for non-bearoff candidates), clamp,
     // and select with cl2cf + pick_best_with_tiebreak.
-    int best_move_index_cubeful(
+    [[nodiscard]] int best_move_index_cubeful(
         const std::vector<Board>& candidates,
         const Board& pre_move_board,
         const CubeInfo& ci,
@@ -248,7 +248,7 @@ public:
         std::array<float, NUM_OUTPUTS>* best_probs_out) const override;
 
     BearoffLayer bearoff_layer() const override { return {db_, base_.get()}; }
-    std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
         const Board& board, bool race, int pinned) const override;
 
     const Strategy& base() const { return *base_; }
