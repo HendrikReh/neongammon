@@ -111,7 +111,7 @@ public:
     DirectCubeDecision evaluate_cube_1ply(
         const Board& roller_board, const CubeInfo& roller_ci, bool with_outcomes = true) const;
 
-    std::vector<DirectMoveEval> evaluate_checker_1ply(
+    [[nodiscard]] std::vector<DirectMoveEval> evaluate_checker_1ply(
         const Board& mover_board, int die1, int die2, const CubeInfo& mover_ci,
         bool with_outcomes = true) const;
 
@@ -123,18 +123,18 @@ public:
         const Board& roller_board, const CubeInfo& roller_ci, int n_plies,
         bool with_outcomes = true, int n_threads = 1, DirectRollDetails* details = nullptr) const;
 
-    std::vector<DirectMoveEval> evaluate_checker_nply(
+    [[nodiscard]] std::vector<DirectMoveEval> evaluate_checker_nply(
         const Board& mover_board, int die1, int die2, const CubeInfo& mover_ci,
         int n_plies, int filter_max_moves = 5, float filter_threshold = 0.08f,
         bool with_outcomes = true,
         const std::vector<Board>* force_boards = nullptr,
         int n_threads = 1) const;
 
-    std::vector<DirectMoveEval> analyze_checker_1ply(
+    [[nodiscard]] std::vector<DirectMoveEval> analyze_checker_1ply(
         const Board& b, int d1, int d2, const CubeInfo& ci, bool outcomes,
         bool /*choice_only*/ = false) const;
 
-    std::vector<DirectMoveEval> analyze_checker_nply(
+    [[nodiscard]] std::vector<DirectMoveEval> analyze_checker_nply(
         const Board& b, int d1, int d2, const CubeInfo& ci, int ply, int limit,
         float threshold, bool outcomes, const std::vector<Board>* forced, int threads) const;
 
@@ -178,7 +178,7 @@ public:
     int rollout_trial_units(const Board& roller_board, const CubeInfo& roller_ci,
                             int level_code, int n_trials_override) const;
 
-    std::vector<DirectMoveEval> evaluate_checker_rollout(
+    [[nodiscard]] std::vector<DirectMoveEval> evaluate_checker_rollout(
         const Board& mover_board, int die1, int die2, const CubeInfo& mover_ci,
         int level_code, int n_trials_override = 0, uint32_t seed = 42,
         int filter_max_moves = 5, float filter_threshold = 0.08f,

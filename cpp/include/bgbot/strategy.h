@@ -44,24 +44,24 @@ constexpr int NUM_OUTPUTS = 5;  // P(win), P(gw), P(bw), P(gl), P(bl)
 // 2*P(win) - 1 + P(gw) - P(gl) + P(bw) - P(bl). Use compute_equity() for
 // double precision and cubeless_equity() for float.
 template <typename Real, typename Prob>
-inline Real equity_from_probs(const std::array<Prob, NUM_OUTPUTS>& probs) {
+[[nodiscard]] inline Real equity_from_probs(const std::array<Prob, NUM_OUTPUTS>& probs) {
     return Real(2) * probs[0] - Real(1)
          + probs[1] - probs[3]
          + probs[2] - probs[4];
 }
 
-inline double compute_equity(const std::array<float, NUM_OUTPUTS>& probs) {
+[[nodiscard]] inline double compute_equity(const std::array<float, NUM_OUTPUTS>& probs) {
     return equity_from_probs<double>(probs);
 }
 
-inline float cubeless_equity(const std::array<float, NUM_OUTPUTS>& probs) {
+[[nodiscard]] inline float cubeless_equity(const std::array<float, NUM_OUTPUTS>& probs) {
     return equity_from_probs<float>(probs);
 }
 
 // Probabilities for terminal (game-over) positions from the perspective
 // of the player who is "player 1" on the board.
 // WIN means player 1 won; LOSS means player 1 lost.
-inline std::array<float, NUM_OUTPUTS> terminal_probs(GameResult result) {
+[[nodiscard]] inline std::array<float, NUM_OUTPUTS> terminal_probs(GameResult result) {
     switch (result) {
         case GameResult::WIN_SINGLE:      return {1, 0, 0, 0, 0};
         case GameResult::WIN_GAMMON:      return {1, 1, 0, 0, 0};
@@ -75,7 +75,7 @@ inline std::array<float, NUM_OUTPUTS> terminal_probs(GameResult result) {
 
 // Invert probabilities from one player's perspective to the other's.
 // If probs are from the opponent's viewpoint, this gives player 1's probs.
-inline std::array<float, NUM_OUTPUTS> invert_probs(
+[[nodiscard]] inline std::array<float, NUM_OUTPUTS> invert_probs(
     const std::array<float, NUM_OUTPUTS>& p)
 {
     return {
@@ -176,7 +176,7 @@ public:
         static const std::vector<int> empty;
         return empty;
     }
-    virtual std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
+    [[nodiscard]] virtual std::array<float, NUM_OUTPUTS> evaluate_pinned_probs(
         const Board& board, bool race, int /*pinned*/) const {
         return evaluate_probs(board, race);
     }
@@ -199,8 +199,8 @@ public:
     virtual void clear_cache() const {}
     virtual void set_bearoff_db(const BearoffDB*) {}
     virtual void set_move_prefilter(std::shared_ptr<Strategy>) {}
-    virtual int rollout_cubeless_move(const std::vector<Board>& candidates,
-                                      const Board& pre_move_board) const {
+    [[nodiscard]] virtual int rollout_cubeless_move(const std::vector<Board>& candidates,
+                                                    const Board& pre_move_board) const {
         return best_move_index(candidates, pre_move_board);
     }
 
@@ -218,31 +218,31 @@ public:
     // RoutedStrategy picks the network from the evaluated board (or a generic
     // contact one) when given a bool, and from `pre_move_board` when given
     // the board, so the two can return different values.
-    virtual double evaluate(const Board& board, bool pre_move_is_race) const = 0;
+    [[nodiscard]] virtual double evaluate(const Board& board, bool pre_move_is_race) const = 0;
 
     // Returns the 5 NN output probabilities for a position.
     // [P(win), P(gw), P(bw), P(gl), P(bl)]
     // Default implementation synthesizes from evaluate() equity.
     // Subclasses with actual NN should override for accuracy.
-    virtual std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] virtual std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const;
 
     // Overload that takes the full pre-move board.
     // Default calls evaluate_probs(board, is_race(pre_move_board)).
-    virtual std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] virtual std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, const Board& pre_move_board) const;
 
     // Select the best post-move board from a list of candidates.
     // Returns the index into `candidates`. Default implementation calls
     // evaluate() on each and picks the highest.
-    virtual int best_move_index(const std::vector<Board>& candidates,
-                                bool pre_move_is_race) const;
+    [[nodiscard]] virtual int best_move_index(const std::vector<Board>& candidates,
+                                              bool pre_move_is_race) const;
 
     // Overload that takes the full pre-move board for strategies that need it
     // (e.g., RoutedStrategy needs to classify the pre-move game plan).
     // Default implementation calls best_move_index(candidates, is_race(pre_move_board)).
-    virtual int best_move_index(const std::vector<Board>& candidates,
-                                const Board& pre_move_board) const;
+    [[nodiscard]] virtual int best_move_index(const std::vector<Board>& candidates,
+                                              const Board& pre_move_board) const;
 
     // ----- Cube-aware move selection -----
     //
@@ -257,7 +257,7 @@ public:
     // and returns the argmax. Strategies with batch evaluation (NNStrategy)
     // or deeper search (MultiPlyStrategy, RolloutStrategy) override this for
     // speed and accuracy.
-    virtual int best_move_index_cubeful(
+    [[nodiscard]] virtual int best_move_index_cubeful(
         const std::vector<Board>& candidates,
         const Board& pre_move_board,
         const CubeInfo& ci,

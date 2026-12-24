@@ -32,7 +32,7 @@ struct ClearSearchCacheOnExit {
     ~ClearSearchCacheOnExit() { strategy.clear_cache(); }
 };
 
-struct CubeEvaluation {
+struct [[nodiscard]] CubeEvaluation {
     CubeDecision decision{};
     std::array<float, NUM_OUTPUTS> probs{};
     float cube_x = -1.0f;
@@ -50,11 +50,11 @@ public:
                     MoveFilter filter, bool jacoby, bool beaver,
                     ContactCubeLife leaf, ContactCubeLife tree, bool filtered);
 
-    std::vector<ScoredMove> score_checker_position(const CheckerPosition& pos,
+    [[nodiscard]] std::vector<ScoredMove> score_checker_position(const CheckerPosition& pos,
         int candidate_threads, const std::function<void()>& check_budget = {}) const;
 
     bool can_share_checker_endpoints() const { return !filtered && strategy_nply.n_plies() == 3; }
-    std::vector<std::vector<ScoredMove>> score_unfiltered_checker_batch(
+    [[nodiscard]] std::vector<std::vector<ScoredMove>> score_unfiltered_checker_batch(
         const std::vector<CheckerPosition>& positions, int threads) const;
 
     static constexpr std::array<ContactCubeLife, 2> money_contact_life{{
@@ -77,11 +77,11 @@ std::shared_ptr<MultiPlyStrategy> make_multipy(std::shared_ptr<Strategy> base, i
     int filter_max_moves, float filter_threshold,
     bool parallel_evaluate, int parallel_threads);
 
-std::vector<ScoredMove> ranked_checker_moves_1ply(const CheckerPosition& pos,
+[[nodiscard]] std::vector<ScoredMove> ranked_checker_moves_1ply(const CheckerPosition& pos,
     const Strategy& strategy, bool jacoby, bool beaver, ContactCubeLife life,
     const std::function<void()>& check_budget = {});
 
-std::vector<ScoredMove> score_checker_endpoints(const Board& before,
+[[nodiscard]] std::vector<ScoredMove> score_checker_endpoints(const Board& before,
     const std::vector<Board>& endpoints, const CubeInfo& opp_ci, const Strategy& strategy,
     int plies, int threads, const std::function<void()>& check_budget = {});
 

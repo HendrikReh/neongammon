@@ -59,24 +59,24 @@ extern const std::array<float, MAX_MATCH_LENGTH> MET_POST_CRAWFORD;
 // is_post_crawford: true only when the Crawford game has already been played
 // and someone is still 1-away. The pre-Crawford table (MET_PRE) has correct
 // values for 1-away positions before Crawford occurs.
-float get_met(int away1, int away2, bool is_post_crawford = false);
+[[nodiscard]] float get_met(int away1, int away2, bool is_post_crawford = false);
 
 // MWC after nPoints are scored.
 // player_wins=true: player wins nPoints (player's away decreases).
 // player_wins=false: opponent wins nPoints (opponent's away decreases).
-float get_met_after(int away1, int away2, int nPoints,
-                    bool player_wins, bool is_crawford);
+[[nodiscard]] float get_met_after(int away1, int away2, int nPoints,
+                                  bool player_wins, bool is_crawford);
 
 // Cubeless MWC from 5 NN probability outputs and MET.
 // Decomposes cumulative probs into exclusive probs, weights by 6 outcome MWCs.
-float cubeless_mwc(const std::array<float, 5>& probs,
-                   int away1, int away2, int cube_value, bool is_crawford);
+[[nodiscard]] float cubeless_mwc(const std::array<float, 5>& probs,
+                                 int away1, int away2, int cube_value, bool is_crawford);
 
 // Linear equity ↔ MWC conversions, anchored at win/lose cube_value points.
-float eq2mwc(float equity, int away1, int away2, int cube_value,
-             bool is_crawford);
-float mwc2eq(float mwc, int away1, int away2, int cube_value,
-             bool is_crawford);
+[[nodiscard]] float eq2mwc(float equity, int away1, int away2, int cube_value,
+                           bool is_crawford);
+[[nodiscard]] float mwc2eq(float mwc, int away1, int away2, int cube_value,
+                           bool is_crawford);
 
 // Can the player on roll legally double in match play?
 bool can_double_match(int away1, int away2, int cube_value,
@@ -84,6 +84,6 @@ bool can_double_match(int away1, int away2, int cube_value,
 
 // Double/Pass MWC: MWC for the doubler when opponent passes.
 // (Player wins cube_value points.)
-float dp_mwc(int away1, int away2, int cube_value, bool is_crawford);
+[[nodiscard]] float dp_mwc(int away1, int away2, int cube_value, bool is_crawford);
 
 } // namespace bgbot

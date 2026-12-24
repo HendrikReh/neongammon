@@ -345,19 +345,19 @@ public:
                      int parallel_threads = 0);
 
     // Evaluate a post-move board at N-ply depth. Returns equity.
-    double evaluate(const Board& board, bool pre_move_is_race) const override;
+    [[nodiscard]] double evaluate(const Board& board, bool pre_move_is_race) const override;
 
     // Returns the full 5 probabilities at N-ply depth.
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, bool pre_move_is_race) const override;
-    std::array<float, NUM_OUTPUTS> evaluate_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs(
         const Board& board, const Board& pre_move_board) const override;
 
     // Filter candidates at 1-ply, then evaluate survivors at N-ply.
-    int best_move_index(const std::vector<Board>& candidates,
-                        bool pre_move_is_race) const override;
-    int best_move_index(const std::vector<Board>& candidates,
-                        const Board& pre_move_board) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      bool pre_move_is_race) const override;
+    [[nodiscard]] int best_move_index(const std::vector<Board>& candidates,
+                                      const Board& pre_move_board) const override;
 
     // Cube-aware overrides: runs the existing cubeless filter chain to narrow
     // candidates, then evaluates survivors at full N-ply CUBEFUL depth via
@@ -365,7 +365,7 @@ public:
     // NN tree across all cube states). cube_x is unused by this override —
     // cubeful_equity_nply_multi computes per-leaf cube efficiency from the
     // leaf board, which is the correct convention at N-ply.
-    int best_move_index_cubeful(
+    [[nodiscard]] int best_move_index_cubeful(
         const std::vector<Board>& candidates,
         const Board& pre_move_board,
         const CubeInfo& ci,
@@ -382,8 +382,8 @@ public:
     // Cache management.
     void clear_cache() const override;
 
-    int rollout_cubeless_move(const std::vector<Board>& candidates,
-                              const Board& pre_move_board) const override;
+    [[nodiscard]] int rollout_cubeless_move(const std::vector<Board>& candidates,
+                                            const Board& pre_move_board) const override;
 
     // Set/get a shared cross-thread cache for parallel rollouts (used by
     // cube_eval.cpp and rollout_runner.cpp).
@@ -430,9 +430,9 @@ private:
     // Returns 5 probabilities from player 1's perspective.
     // Delegates to cubeless_tree_probs (the cubeful evaluation engine with a
     // dead cube).
-    std::array<float, NUM_OUTPUTS> evaluate_probs_nply(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> evaluate_probs_nply(
         const Board& board, const Board& pre_move_board, int plies) const;
-    std::array<float, NUM_OUTPUTS> cubeless_tree_probs(
+    [[nodiscard]] std::array<float, NUM_OUTPUTS> cubeless_tree_probs(
         const Board& board, const Board& pre_move_board,
         int plies, int n_threads, bool deep_prefilter) const;
     int parallel_thread_count(int plies = 1) const;

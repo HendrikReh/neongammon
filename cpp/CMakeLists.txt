@@ -75,6 +75,10 @@ add_library(bgbot_lib STATIC
 )
 target_include_directories(bgbot_lib PUBLIC ${BGBOT_CPU_ROOT}/include)
 target_compile_options(bgbot_lib PRIVATE ${BGBOT_OPT_FLAGS})
+# Ignoring a [[nodiscard]] function (unused-result) or type (unused-value) is an error.
+# GCC (Modal) only warns: its unused-result also covers C library calls.
+target_compile_options(bgbot_lib PUBLIC
+    $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Werror=unused-result$<SEMICOLON>-Werror=unused-value>)
 if(NOT BGBOT_BUILD_PYTHON)
     # Standalone C++ builds disable RTTI across bgbot_lib and its C++ consumers.
     target_compile_options(bgbot_lib PUBLIC -fno-rtti)
