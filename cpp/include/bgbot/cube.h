@@ -110,6 +110,12 @@ inline bool can_double(const CubeInfo& ci) {
     return ci.owner == CubeOwner::CENTERED || ci.owner == CubeOwner::PLAYER;
 }
 
+// True when losing at the current stake already costs the player on roll the
+// match, as for the trailer after the Crawford game. Doubling then risks nothing.
+inline bool loss_ends_match(const CubeInfo& ci) {
+    return !ci.is_money() && ci.match.away2 <= ci.cube_value;
+}
+
 // A beaver would quadruple the cube in force before the offer.
 inline bool can_beaver_after_double(const CubeInfo& ci) {
     return ci.is_money() && ci.beaver

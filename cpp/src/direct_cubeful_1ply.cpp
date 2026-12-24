@@ -122,6 +122,39 @@ float DirectCubefulEngine::gammonless_value(
     return dcfn_detail::combine_nd_take_direct(nd, take, ci, beaver).optimal_equity;
 }
 
+float DirectCubefulEngine::free_double_value(
+    const dcfn_v6::BoardSummaryV6& sum, const CubeInfo& ci, CubefulOutcomes* outcomes) const {
+    const auto branches = dcfn_detail::cube_branches(ci);
+    CubefulOutcomes outs[3]{};
+    float eq[3]{};
+    for (int b = 0; b < branches.n; ++b) {
+        eq[b] = roller_equity_v6(sum, get_compiled_ctx_v6<true>(branches.ci[b], /*ica=*/false),
+                                 branches.ci[b], outcomes ? &outs[b] : nullptr);
+    }
+    const auto cd = dcfn_detail::decide_cube(branches, eq, outcomes ? outs : nullptr);
+    if (outcomes) *outcomes = cd.outcomes_optimal;
+    // Every play that lets the opponent cash is worth the same, which would leave
+    // the choice to the board order. Prefer the one closest to a take. The
+    // difference stays within PICK_TIE_EPS, so searches still see a tie.
+    if (cd.should_double && !cd.should_take) return 1.0f - dcfn_detail::PICK_TIE_EPS / cd.equity_dt;
+    return cd.optimal_equity;
+}
+
+float DirectCubefulEngine::play_on_value(
+    float value, const dcfn_v6::BoardSummaryV6& sum, const CubeInfo& ci) const {
+    const bool roller = value > 0.0f;
+    const CubeInfo doubler = roller ? ci : flip_cube_perspective(ci);
+    if (!can_double(doubler) || !loss_ends_match(doubler)) return value;
+    // The same stake with the cube out of play. With the cube at 1 that is the
+    // Crawford game, which leads to the same scores.
+    CubeInfo held = ci;
+    if (ci.cube_value == 1) held.match.is_crawford = true;
+    else held.owner = roller ? CubeOwner::OPPONENT : CubeOwner::PLAYER;
+    const float play_on = v6_.eval_summary_for_ctx(
+        sum, get_compiled_ctx_v6<true>(held, /*ica=*/false), held, nullptr);
+    return roller ? std::max(value, play_on) : std::min(value, play_on);
+}
+
 void DirectCubefulEngine::run_v6_grouped_trunks(
     const float* __restrict h0_stride_maxS, int cnt, const int32_t* __restrict uids,
     dcfn_v6::BoardSummaryV6* __restrict summaries, bool need_cl6) const {

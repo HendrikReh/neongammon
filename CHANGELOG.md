@@ -67,6 +67,12 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   order of the moves were not affected.
 - **Stage 11R `batch_post_move_evaluate` checks `beaver` in every row:** a row value that is not a bool was ignored. It
   now raises `ValueError`, as in the other batch functions.
+- **Stage 13 values free doubles in match play correctly:** when losing at the current cube already costs the match,
+  as at 5-away/2-away with the cube on 2 or for the trailer after the Crawford game, doubling risks nothing. Stage 13
+  undervalued that by 0.07 to 0.10, and often waited after the Crawford game where doubling is free. It now compares
+  the cube choices explicitly, never rates waiting above a free double, and values playing on for a gammon (the last
+  two from upstream `3bbc1cd`, `d3aa639`). Money play and scores without a free double are bit-identical.
+  [Free doubles](docs/multi-ply.md#free-doubles-in-stage-13)
 
 ### Changed
 

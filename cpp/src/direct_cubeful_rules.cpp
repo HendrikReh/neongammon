@@ -266,6 +266,22 @@ float award_equity_norm(int signed_award, const CubeInfo& ci) {
     return mwc2eq(mwc, ci.match.away1, ci.match.away2, ci.cube_value, ci.match.is_crawford);
 }
 
+// Choose between no double and a legal offer, both in units of the current cube.
+//
+// When a loss already ends the match, a take only raises what a win pays, and
+// the opponent can't use the cube. No double is then never worth more than
+// double/take. The two are separate estimates that don't know this, so cap no
+// double at double/take, and make the free offer on a tie. No double can still
+// be worth more than a pass (too good to double).
+static void choose_double(DirectCubeDecision& cd, const CubeInfo& ci) {
+    const bool free_offer = loss_ends_match(ci);
+    if (free_offer) cd.equity_nd = std::min(cd.equity_nd, cd.equity_dt);
+    const float offer = std::min(1.0f, cd.equity_dt);
+    cd.should_double = free_offer ? offer >= cd.equity_nd : offer > cd.equity_nd;
+    cd.should_take = cd.equity_dt <= 1.0f;
+    cd.optimal_equity = cd.should_double ? offer : cd.equity_nd;
+}
+
 DirectCubeDecision combine_nd_take_direct(
     float nd, float take, const CubeInfo& ci, float beaver_capped_eq, const CubefulOutcomes* out_nd,
     const CubefulOutcomes* out_take_branch, const CubefulOutcomes* out_beaver_branch) {
@@ -302,10 +318,7 @@ DirectCubeDecision combine_nd_take_direct(
         const float mwc = eq2mwc(take, m.away1, m.away2, 2 * ci.cube_value, m.is_crawford);
         cd.equity_dt = mwc2eq(mwc, m.away1, m.away2, ci.cube_value, m.is_crawford);
     }
-    const float offer = std::min(1.0f, cd.equity_dt);
-    cd.should_double = (offer > nd);
-    cd.should_take = (cd.equity_dt <= 1.0f);
-    cd.optimal_equity = cd.should_double ? offer : nd;
+    choose_double(cd, ci);
 
     if (out_take_branch) {
         if (cd.is_beaver) {

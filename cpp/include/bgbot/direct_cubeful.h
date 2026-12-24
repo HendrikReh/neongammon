@@ -490,11 +490,30 @@ private:
                            dcfn_v6::CompiledCtxV6& ctx, const CubeInfo& ci,
                            CubefulOutcomes* outcomes) const;
 
+    // The value before the cube decision of a player whose double is free (see
+    // loss_ends_match). The network reads one value that includes the decision,
+    // and undervalues a free double by 0.07 to 0.10. Compare no double, take and
+    // pass instead, on the same board trunk.
+    float free_double_value(const dcfn_v6::BoardSummaryV6& sum, const CubeInfo& ci,
+                            CubefulOutcomes* outcomes) const;
+
+    // A player with a free double can also play the game out without it, and the
+    // opponent can't use the cube. The position is worth at least that. The
+    // network misses this when the player is too good to double: it values the
+    // position near a pass, whatever the gammons are worth.
+    float at_least_play_on(float value, const dcfn_v6::BoardSummaryV6& sum, const CubeInfo& ci) const {
+        // Far from a pass, playing on is not the better choice. Skip the readout.
+        if (ci.is_money() || std::abs(value) < 0.8f) return value;
+        return play_on_value(value, sum, ci);
+    }
+    float play_on_value(float value, const dcfn_v6::BoardSummaryV6& sum, const CubeInfo& ci) const;
+
     float eval_summary_v6(const dcfn_v6::BoardSummaryV6& sum,
                           dcfn_v6::CompiledCtxV6& ctx, const CubeInfo& ci,
                           CubefulOutcomes* outcomes) const {
         if (ci.singles_only()) return gammonless_value(sum, ctx, ci, outcomes);
-        return v6_.eval_summary_for_ctx(sum, ctx, ci, outcomes);
+        if (ctx.cached_ica && loss_ends_match(ci) && can_double(ci)) return free_double_value(sum, ci, outcomes);
+        return at_least_play_on(v6_.eval_summary_for_ctx(sum, ctx, ci, outcomes), sum, ci);
     }
 
     // Equity for the side to roll, limited to what the position can still score.
