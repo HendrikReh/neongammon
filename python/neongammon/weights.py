@@ -104,7 +104,7 @@ BUNDLED_ASSET_SHA256: dict[str, str] = {
     "sl_s11r_bg_middle.weights.best": "821397c84bb96c9532304bbddb92948b62a3056d36090d5a11ab8f9023e9d551",
     "sl_s11r_bg_p3.weights.best": "09f9b98096af8f1fa8ae7b69bd54b33856cf651198662cdf73824970c61497d4",
     "sl_s11r_bg_snake.weights.best": "2a2c0c60c3c5230bba5e3d5a21b1c43795b0e6183e261924dcefe3f0b798dd95",
-    "sl_s13_cubeful.dcfn": "37fe7c598f82e99f035afa568db827cbb234ed0fe96e78c15d7cc2db16b42c87",
+    "sl_s13_cubeful.dcfn": "fa0ce1291b0aba85b82482dcdb7ad7523e540269bb37fa8e7d52c7fcb5854128",
     "sl_s5_purerace.weights.best": "4f3bedb89abe0fc0fa9550eea2a3dafb263ef124c0cb10f7dd6bdef415505d3d",
     "sl_s9_anch_att.weights.best": "94345949736aed37fad339d56f7c3c5a386da3303e4c975bc20fe31de4b3c3b1",
     "sl_s9_anch_race.weights.best": "522e1de2d65d7d8c0b2f571b9cfab8b5f3113c68d194b0ad3414025a86d065bf",

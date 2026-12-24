@@ -1645,3 +1645,52 @@ ARMv8.6-A (`-march=armv8.6-a+fp16+dotprod+i8mm`) backend (`neon_i8mm_fp16`):
   rollouts (`108.7 ms -> 18.9 ms` at 8 threads; `10.2 ms` on all cores).
 - **M1 limitation:** Because `i8mm` (`vusmmlaq_s32`/`vusdotq_s32`) requires
   ARMv8.6-A (Apple M2 and later), Apple M1 (`ARMv8.5-A`) is unsupported in v6.0.
+
+### Race chances (2026-12-24)
+
+Until this change the cubeless head was badly wrong once contact had ended. It
+could show a 99% backgammon chance where a backgammon was impossible. The
+training loader took regime 0 (contact) for race instead of -1, so the head saw
+no races except bearoffs with both sides home. Plays and cube decisions come
+from the cubeful values, which were trained on other data and were sound.
+
+The repair is upstream's (`markbgsage/bgsage` `d3aa639af`). Its race part is
+ported here:
+
+- **Weights:** `models/sl_s13_cubeful.dcfn` holds a new linear readout for each
+  of the two race specialists, fitted to S11R3 labels, in columns 6-11 of the
+  last 16 head outputs. Bit 7 of the header flags tells the engine to use them.
+  Only 2,302 of 22,881,224 bytes changed, all in the flag and those columns. The
+  first six outputs stay, because the 78-way settlement head reads them.
+- **Impossible backgammons:** `always_escapes_backgammon` in
+  `cpp/src/dcfn_v6_routing.cpp` proves that the last checkers get out in time
+  even if every roll is 2-1 and the winner bears off four checkers a roll. The
+  reported chances and settlement outcomes then show no backgammon. Equities
+  keep the plain limits, since capping them would make different plays tie. A
+  search over every dice sequence for up to four checkers agreed in all 3,750
+  cases.
+
+A new export of the network drops the readouts and the flag. Upstream's
+`experiments/s13_race_chances/fit.py` adds them again.
+
+Mean error against Stage 11R at 4-ply, before → after. The first set comes from
+the boards of the cubeful Benchmark PR games. The second is synthetic, with one
+to five checkers still in or near the winner's home board:
+
+| Positions | Level | Count | Win | Gammon | Backgammon | Any chance off by over 0.1 |
+|---|---|---:|---:|---:|---:|---:|
+| Races from games | 1-ply | 400 | .0032 → .0043 | .0417 → .0024 | .0295 → .0001 | 18.8% → 0.8% |
+| Races from games | 2-ply | 400 | .0036 → .0039 | .0321 → .0022 | .0338 → .0002 | 17.0% → 0.5% |
+| Races from games | 3-ply | 100 | .0044 → .0046 | .0319 → .0016 | .0313 → .0000 | 16.0% → 0.0% |
+| With stragglers | 1-ply | 400 | .0006 → .0001 | .1826 → .0082 | .0796 → .0064 | 82.2% → 5.2% |
+| With stragglers | 2-ply | 400 | .0005 → .0001 | .1885 → .0078 | .0566 → .0061 | 79.5% → 5.8% |
+| With stragglers | 3-ply | 100 | .0005 → .0001 | .2169 → .0104 | .0426 → .0050 | 86.0% → 5.0% |
+
+Some error remains. Full Stage 11R rollouts of the 21 straggler positions that
+were still off at 1-ply put Stage 13's largest error at 0.35, in a backgammon
+chance.
+
+Equities, the order of the plays and cube decisions were bit-identical in all
+25,082 calls compared: money and match play, with and without contact, at 1-, 2-
+and 3-ply, `truncated1` and 36-trial rollouts. Chances of contact positions also
+change where the search or rollout reaches a race.
