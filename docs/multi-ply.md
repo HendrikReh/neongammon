@@ -580,7 +580,7 @@ batched kernel rather than one full NN forward pass per candidate:
      196/244 inputs).
    - **Sigmoid parity:** on arm64, all hidden-layer forward paths (`forward`,
      `forward_batch`, `forward_save_base`, `forward_with_deltas`, and
-     `forward_group`) use exact NEON Cephes sigmoid (`sigmoid_inplace_neon`),
+     `forward_group`) use exact NEON Cephes sigmoid (`sigmoid_inplace`),
      matching x86-64 AVX2 `sigmoid256_ps` without LUT clamp drift between
      single-board and batched evaluations.
 
