@@ -78,6 +78,7 @@ void test_shared_pos_cache_abandonment_and_probing() {
 
     // 1. Reserve slot for b1 and abandon it via exception unwinding.
     struct Cancelled {};
+    bool cancelled = false;
     try {
         auto res = cache.lookup_or_reserve(h1, 2, b1);
         require(res.probs == nullptr && res.reservation != nullptr,
@@ -88,7 +89,9 @@ void test_shared_pos_cache_abandonment_and_probing() {
         cache.insert(h2, 2, b2, p2);
         throw Cancelled{};
     } catch (const Cancelled&) {
+        cancelled = true;
     }
+    require(cancelled, "the reservation holder must be cancelled");
 
     // 2. Colliding key b2 at slot+1 MUST still be found past the tombstone!
     const auto* got2 = cache.lookup(h2, 2, b2);
@@ -545,6 +548,7 @@ void test_bearoff_concurrent_indexing(const std::string& db_path) {
 
     std::atomic<bool> ok{true};
     std::vector<std::thread> workers;
+    workers.reserve(4);
     for (int t = 0; t < 4; ++t) {
         workers.emplace_back([&, t]() {
             for (int iter = 0; iter < 500; ++iter) {

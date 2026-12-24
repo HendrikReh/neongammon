@@ -14,8 +14,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace bgbot {
-namespace dcfn_detail {
+namespace bgbot::dcfn_detail {
 
 struct Roll21 { int d1; int d2; int weight; };
 static constexpr Roll21 ROLLS_21[21] = {
@@ -228,5 +227,4 @@ inline float bounded_equity(const ridge_detail::OutcomeLimits& limits, float raw
     return (bounds.high - bounds.low <= 1e-6f) ? bounds.low : bounds.apply(raw);
 }
 
-} // namespace dcfn_detail
-} // namespace bgbot
+} // namespace bgbot::dcfn_detail

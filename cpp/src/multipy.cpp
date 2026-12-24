@@ -87,7 +87,7 @@ public:
                 err = std::current_exception();
             }
             std::lock_guard<std::mutex> lock(job->mutex);
-            if (err && !job->error) job->error = err;
+            if (err && !job->error) job->error = std::move(err);
             if (--job->active == 0) job->done.notify_one();
         };
 
@@ -159,7 +159,7 @@ public:
             }
             if (!completed) return;
             std::lock_guard<std::mutex> lock(job->mutex);
-            if (error && !job->error) job->error = error;
+            if (error && !job->error) job->error = std::move(error);
             job->completed += completed;
             if (job->completed == n_items) job->done.notify_one();
         };
@@ -207,7 +207,7 @@ private:
             }
             try {
                 item.fn();
-            } catch (...) {
+            } catch (...) {  // NOLINT(bugprone-empty-catch)
                 // Every pool entry point catches inside its job wrapper; guard
                 // worker_loop as defense-in-depth against std::terminate().
             }
@@ -298,9 +298,7 @@ MultiPlyStrategy::MultiPlyStrategy(std::shared_ptr<Strategy> base_strategy,
 
 void MultiPlyStrategy::set_bearoff_db(const BearoffDB* db) {
     bearoff_db_ = db;
-    if (!raw_base_ || !db) {
-        base_ = raw_base_;
-    } else if (raw_base_->bearoff_layer().db == db) {
+    if (!raw_base_ || !db || raw_base_->bearoff_layer().db == db) {
         base_ = raw_base_;
     } else {
         base_ = std::make_shared<BearoffStrategy>(raw_base_, db);

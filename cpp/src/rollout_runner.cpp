@@ -40,7 +40,7 @@ SharedPosCache* RolloutStrategy::shared_cache_with_room() const {
 
 RolloutResult RolloutStrategy::run_trials_parallel(
     const Board& board,
-    RolloutProgressCallback progress) const
+    const RolloutProgressCallback& progress) const
 {
     std::lock_guard<std::recursive_mutex> instance_lock(rollout_mutex_);
     clear_cubeful_eval_cache();
@@ -126,7 +126,7 @@ RolloutResult RolloutStrategy::run_trials_parallel(
 RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_impl(
     const Board& pre_roll_board,
     const CubeInfo& cube,
-    RolloutProgressCallback progress,
+    const RolloutProgressCallback& progress,
     int max_batches,
     double target_se) const
 {
@@ -365,20 +365,20 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_imp
 RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision(
     const Board& pre_roll_board,
     const CubeInfo& cube,
-    RolloutProgressCallback progress) const
+    const RolloutProgressCallback& progress) const
 {
     return cubeful_cube_decision_impl(
-        pre_roll_board, cube, std::move(progress), /*max_batches=*/1, /*target_se=*/0.0);
+        pre_roll_board, cube, progress, /*max_batches=*/1, /*target_se=*/0.0);
 }
 
 RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_batched(
     const Board& pre_roll_board,
     const CubeInfo& cube,
-    RolloutProgressCallback progress) const
+    const RolloutProgressCallback& progress) const
 {
     const int max_batches = config_.max_batches > 0 ? config_.max_batches : 1;
     return cubeful_cube_decision_impl(
-        pre_roll_board, cube, std::move(progress), max_batches, config_.target_se);
+        pre_roll_board, cube, progress, max_batches, config_.target_se);
 }
 
 // ======================== Cubeful Position Rollout (post-move) ========================
@@ -386,7 +386,7 @@ RolloutStrategy::CubefulRolloutResult RolloutStrategy::cubeful_cube_decision_bat
 RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position(
     const Board& post_move_board,
     const CubeInfo& cube,
-    RolloutProgressCallback progress) const
+    const RolloutProgressCallback& progress) const
 {
     validate_cube_value(cube.cube_value);
     if (!cube.is_money()) {
@@ -420,8 +420,8 @@ RolloutStrategy::CubefulPositionResult RolloutStrategy::cubeful_rollout_position
     // Honor target_se consistently with RolloutStrategy.cube_decision so
     // checker_play and cube_action preserve exact symmetry under target_se.
     CubefulRolloutResult cfr = (config_.target_se > 0.0)
-        ? cubeful_cube_decision_batched(opp_board, opp_cube, std::move(progress))
-        : cubeful_cube_decision(opp_board, opp_cube, std::move(progress));
+        ? cubeful_cube_decision_batched(opp_board, opp_cube, progress)
+        : cubeful_cube_decision(opp_board, opp_cube, progress);
 
     const float nd_raw = static_cast<float>(cfr.nd_equity);
     const float dt_raw = static_cast<float>(cfr.dt_equity);
@@ -504,7 +504,7 @@ std::array<float, NUM_OUTPUTS> RolloutStrategy::evaluate_probs(
 
 RolloutResult RolloutStrategy::rollout_position(
     const Board& board,
-    RolloutProgressCallback progress) const
+    const RolloutProgressCallback& progress) const
 {
     GameResult gr_term = check_game_over(board);
     if (gr_term != GameResult::NOT_OVER) {
@@ -515,7 +515,7 @@ RolloutResult RolloutStrategy::rollout_position(
         return tr;
     }
     rollout_profile::reset();
-    auto result = run_trials_parallel(board, std::move(progress));
+    auto result = run_trials_parallel(board, progress);
     rollout_profile::print();
     return result;
 }

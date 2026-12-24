@@ -86,6 +86,17 @@ lint() {
   pyright
 }
 
+# Homebrew's LLVM is large and optional, so its absence does not fail the run.
+cpp_lint() {
+  if [ ! -x scripts/clang_tidy.sh ]; then
+    echo "This commit has no clang-tidy configuration. Skipped."
+  elif [ ! -x "${CLANG_TIDY_BIN:-/opt/homebrew/opt/llvm/bin}/run-clang-tidy" ]; then
+    echo "SKIPPED: clang-tidy is not installed (brew install llvm)."
+  else
+    scripts/clang_tidy.sh
+  fi
+}
+
 native_tests() {
   cmake -S cpp -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DBGBOT_BUILD_PYTHON=OFF \
@@ -149,6 +160,7 @@ wheel_from_sdist() {
 echo "Verifying $label"
 step "Python 3.12 environment" python_env
 step "Lint and type checks" lint
+step "C++ lint (clang-tidy)" cpp_lint
 step "Native C++ unit tests (ASan + UBSan)" native_tests
 step "Python extension" extension
 step "Deterministic pytest suite" deterministic_pytest

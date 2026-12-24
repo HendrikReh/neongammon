@@ -610,7 +610,7 @@ void bind_direct_cubeful(py::module_& m) {
             d["by_cube"] = by_cube;
             return d;
         })
-        .def_static("from_probs78", [](py::array_t<float, py::array::c_style | py::array::forcecast> p78_arr,
+        .def_static("from_probs78", [](const CArray<float>& p78_arr,
                                        int start_cube,
                                        int start_owner) {
             auto buf = p78_arr.request();
@@ -688,7 +688,7 @@ void bind_direct_cubeful(py::module_& m) {
                                int max_cube_value,
                                int n_plies,
                                int n_threads,
-                               py::object details,
+                               const py::object& details,
                                int gammonless) {
             const Board b = parse_board_handle(board_obj);
             const CubeInfo ci = make_direct_ci(cube_value, parse_owner(cube_owner),
@@ -932,7 +932,7 @@ void bind_direct_cubeful(py::module_& m) {
             std::memcpy(p5, pack.data() + off, sizeof(p5));
             return py::make_tuple(p5[0], p5[1], p5[2], p5[3], p5[4]);
         })
-        .def("bgbot_cube_action_fast", [](py::object eng_self,
+        .def("bgbot_cube_action_fast", [](const py::object& eng_self,
                                           const py::handle& board_obj,
                                           int cube_value,
                                           const py::handle& owner_obj,
@@ -1013,7 +1013,7 @@ void bind_direct_cubeful(py::module_& m) {
            py::arg("away2"), py::arg("is_crawford"), py::arg("jacoby"), py::arg("beaver"),
            py::arg("max_cube_value"), py::arg("n_plies"), py::arg("n_threads"),
            py::arg("level_lbl"), py::arg("fast_cube_cls"), py::arg("gammonless") = 0)
-        .def("bgbot_checker_play_fast", [](py::object eng_self,
+        .def("bgbot_checker_play_fast", [](const py::object& eng_self,
                                            const py::handle& board_obj,
                                            int die1,
                                            int die2,

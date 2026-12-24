@@ -108,7 +108,7 @@ void load_weights_or_throw(NeuralNetwork& nn,
         throw std::runtime_error("Failed to load " + label + " weights: " + path);
     }
     if (log) {
-        std::cout << "  Resumed " << label << " from: " << path << std::endl;
+        std::cout << "  Resumed " << label << " from: " << path << '\n';
     }
 }
 
@@ -278,17 +278,17 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
 
     const auto& pair_names = game_plan_pair_names();
 
-    std::cout << "=== Game Plan Pair TD Training (17-NN) ===" << std::endl;
+    std::cout << "=== Game Plan Pair TD Training (17-NN) ===\n";
     for (int i = 0; i < NUM_PAIR_NNS; ++i) {
         int n_inp = (i == 0) ? TESAURO_INPUTS : EXTENDED_CONTACT_INPUTS;
         std::cout << "  " << std::setw(12) << std::left << pair_names[i]
-                  << ": " << config.hidden_sizes[i] << " hidden, " << n_inp << " inputs" << std::endl;
+                  << ": " << config.hidden_sizes[i] << " hidden, " << n_inp << " inputs\n";
     }
     std::cout << std::right;
-    std::cout << "  Alpha:     " << config.alpha << std::endl;
-    std::cout << "  Games:     " << config.n_games << std::endl;
-    std::cout << "  Seed:      " << config.seed << std::endl;
-    std::cout << std::endl;
+    std::cout << "  Alpha:     " << config.alpha << '\n';
+    std::cout << "  Games:     " << config.n_games << '\n';
+    std::cout << "  Seed:      " << config.seed << '\n';
+    std::cout << '\n' << std::flush;
 
     for (int i = 0; i < NUM_PAIR_NNS; ++i) {
         int canonical = config.canonical_map[i];
@@ -310,13 +310,13 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
         if (config.canonical_map[i] != i) { has_sharing = true; break; }
     }
     if (has_sharing) {
-        std::cout << "  NN sharing:" << std::endl;
+        std::cout << "  NN sharing:\n";
         for (int i = 0; i < NUM_PAIR_NNS; ++i) {
             if (config.canonical_map[i] != i) {
-                std::cout << "    " << pair_names[i] << " -> " << pair_names[config.canonical_map[i]] << std::endl;
+                std::cout << "    " << pair_names[i] << " -> " << pair_names[config.canonical_map[i]] << '\n';
             }
         }
-        std::cout << std::endl;
+        std::cout << '\n' << std::flush;
     }
 
     std::array<std::shared_ptr<NeuralNetwork>, NUM_PAIR_NNS> nns;
@@ -408,7 +408,7 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
         outcomes.print_to(std::cout);
         std::cout << "  time=" << std::setprecision(1) << elapsed << "s";
         if (is_final) std::cout << "  (final)";
-        std::cout << std::endl;
+        std::cout << '\n' << std::flush;
 
         outcomes.reset();
         for (int i = 0; i < NUM_PAIR_NNS; ++i) {
@@ -420,7 +420,7 @@ TDTrainResult td_train_gameplan_pair(const GamePlanPairTDTrainConfig& config)
             for (int i = 0; i < NUM_PAIR_NNS; ++i) {
                 if (config.canonical_map[i] == i) nns[i]->save_weights(best_paths[i]);
             }
-            std::cout << "  ** New best (contact_avg=" << contact_avg << ")" << std::endl;
+            std::cout << "  ** New best (contact_avg=" << contact_avg << ")\n" << std::flush;
         }
         save_history_csv(history, history_path);
     };
@@ -464,16 +464,16 @@ TDTrainResult td_train_backgame_truncated(const BackgameTDTrainConfig& config)
     if (config.ref_weight_paths.empty())
         throw std::runtime_error("td_train_backgame_truncated: no reference weights");
 
-    std::cout << "=== Stage 11 truncated backgame TD (single 244-input NN) ===" << std::endl;
-    std::cout << "  Hidden:  " << config.n_hidden << ", " << EXTENDED_CONTACT_INPUTS << " inputs" << std::endl;
-    std::cout << "  Alpha:   " << config.alpha << std::endl;
-    std::cout << "  Games:   " << config.n_games << std::endl;
-    std::cout << "  Seeds:   " << config.start_boards.size() << " start positions" << std::endl;
-    std::cout << "  Target:  reference " << config.ref_plies << "-ply cubeless post-move eval on region exit" << std::endl;
-    std::cout << "  Seed:    " << config.seed << std::endl;
+    std::cout << "=== Stage 11 truncated backgame TD (single 244-input NN) ===\n";
+    std::cout << "  Hidden:  " << config.n_hidden << ", " << EXTENDED_CONTACT_INPUTS << " inputs\n";
+    std::cout << "  Alpha:   " << config.alpha << '\n';
+    std::cout << "  Games:   " << config.n_games << '\n';
+    std::cout << "  Seeds:   " << config.start_boards.size() << " start positions\n";
+    std::cout << "  Target:  reference " << config.ref_plies << "-ply cubeless post-move eval on region exit\n";
+    std::cout << "  Seed:    " << config.seed << '\n';
     if (!config.resume_from.empty())
-        std::cout << "  Resume:  " << config.resume_from << std::endl;
-    std::cout << std::endl;
+        std::cout << "  Resume:  " << config.resume_from << '\n';
+    std::cout << '\n' << std::flush;
 
     auto nn = std::make_shared<NeuralNetwork>(
         config.n_hidden, EXTENDED_CONTACT_INPUTS, config.weight_init_eps, config.seed);
@@ -521,7 +521,7 @@ TDTrainResult td_train_backgame_truncated(const BackgameTDTrainConfig& config)
         }
         std::cout << "  time=" << std::setprecision(1) << elapsed << "s";
         if (is_final) std::cout << "  (final)";
-        std::cout << std::endl;
+        std::cout << '\n' << std::flush;
 
         interval_truncated = interval_terminal = interval_capped = 0;
         interval_half_moves = 0;
@@ -531,7 +531,7 @@ TDTrainResult td_train_backgame_truncated(const BackgameTDTrainConfig& config)
         if (bg_score >= 0 && bg_score < best_bg_score && game_idx > 0) {
             best_bg_score = bg_score;
             nn->save_weights(best_path);
-            std::cout << "  ** New best (bg=" << std::setprecision(2) << bg_score << ")" << std::endl;
+            std::cout << "  ** New best (bg=" << std::setprecision(2) << bg_score << ")\n" << std::flush;
         }
         save_history_csv(history, history_path);
     };

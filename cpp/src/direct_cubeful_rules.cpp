@@ -10,9 +10,7 @@
 #include <cmath>
 #include <limits>
 
-namespace bgbot {
-
-namespace dcfn_detail {
+namespace bgbot::dcfn_detail {
 
 std::array<float, PSI_DIM> universal_payoff_psi20(const CubeInfo& ci, bool* out_dead) {
     const bool is_match = !ci.is_money();
@@ -347,6 +345,4 @@ DirectCubeDecision exact_award_decision(const ExactAward& exact, const CubeInfo&
                                   std::numeric_limits<float>::infinity(), &o_nd, &o_tk);
 }
 
-} // namespace dcfn_detail
-
-} // namespace bgbot
+} // namespace bgbot::dcfn_detail

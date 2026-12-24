@@ -22,27 +22,27 @@ int main() {
     double elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
     std::cout << std::fixed << std::setprecision(4);
-    std::cout << "=== PubEval vs PubEval: " << N_GAMES << " games ===" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Player 1:" << std::endl;
+    std::cout << "=== PubEval vs PubEval: " << N_GAMES << " games ===\n";
+    std::cout << '\n';
+    std::cout << "Player 1:\n";
     std::cout << "  Wins (single):     " << stats.p1_wins
-              << "  (" << stats.p1_win_frac() << ")" << std::endl;
+              << "  (" << stats.p1_win_frac() << ")\n";
     std::cout << "  Wins (gammon):     " << stats.p1_gammons
-              << "  (" << stats.p1_gammon_frac() << ")" << std::endl;
+              << "  (" << stats.p1_gammon_frac() << ")\n";
     std::cout << "  Wins (backgammon): " << stats.p1_backgammons
-              << "  (" << stats.p1_backgammon_frac() << ")" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Player 2:" << std::endl;
+              << "  (" << stats.p1_backgammon_frac() << ")\n";
+    std::cout << '\n';
+    std::cout << "Player 2:\n";
     std::cout << "  Wins (single):     " << stats.p2_wins
-              << "  (" << stats.p2_win_frac() << ")" << std::endl;
+              << "  (" << stats.p2_win_frac() << ")\n";
     std::cout << "  Wins (gammon):     " << stats.p2_gammons
-              << "  (" << stats.p2_gammon_frac() << ")" << std::endl;
+              << "  (" << stats.p2_gammon_frac() << ")\n";
     std::cout << "  Wins (backgammon): " << stats.p2_backgammons
-              << "  (" << stats.p2_backgammon_frac() << ")" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Avg ppg (player 1):  " << stats.avg_ppg() << std::endl;
+              << "  (" << stats.p2_backgammon_frac() << ")\n";
+    std::cout << '\n';
+    std::cout << "Avg ppg (player 1):  " << stats.avg_ppg() << '\n';
     std::cout << "Time:                " << std::setprecision(1) << elapsed_ms << " ms"
-              << " (" << std::setprecision(1) << elapsed_ms / N_GAMES << " ms/game)" << std::endl;
+              << " (" << std::setprecision(1) << elapsed_ms / N_GAMES << " ms/game)\n";
 
     return 0;
 }

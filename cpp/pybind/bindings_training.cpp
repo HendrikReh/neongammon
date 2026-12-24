@@ -119,7 +119,7 @@ void bind_training(py::module_& m) {
                                         const std::string& model_name,
                                         const std::string& models_dir,
                                         std::vector<std::string> resume_paths,
-                                        py::list benchmarks_py,
+                                        const py::list& benchmarks_py,
                                         std::vector<int> canonical_map) {
         if (static_cast<int>(hidden_sizes.size()) != NUM_PAIR_NNS)
             throw std::runtime_error("hidden_sizes must have " + std::to_string(NUM_PAIR_NNS) + " elements");

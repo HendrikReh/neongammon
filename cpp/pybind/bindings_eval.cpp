@@ -43,14 +43,11 @@ py::list player_rolls_to_list(const std::vector<PlayerRollDetail>& rolls) {
         d["checkers"] = board_to_list(pr.post_move_board);
         d["cubeful_equity"] = pr.cubeful_equity;
         d["probs"] = pr.probs;
-        if (pr.is_terminal) {
-            // Terminal: no opponent_rolls field
-        } else if (pr.opponent_dp) {
-            // Opponent D/P: no opponent_rolls field
+        // No opponent_rolls field after a terminal move or an opponent D/P, nor
+        // in a 2-ply analysis, which does not capture that level.
+        if (!pr.is_terminal && pr.opponent_dp) {
             d["opponent_dp"] = true;
-        } else if (pr.opponent_rolls.empty()) {
-            // 2-ply analysis: opponent-roll level not captured — omit the field
-        } else {
+        } else if (!pr.is_terminal && !pr.opponent_rolls.empty()) {
             py::list opp_list;
             for (const auto& opp : pr.opponent_rolls) {
                 py::dict od;
@@ -191,7 +188,7 @@ CheckerPosition checker_position_from_dict(const py::dict& inp) {
 // 1-ply batch checker play: score_checker_1ply per position, the positions
 // spread cooperatively over n_threads workers.
 py::list batch_checker_play_1ply(
-        py::list inputs,
+        const py::list& inputs,
         const Strategy& strategy_1ply,
         int filter_max_moves,
         float filter_threshold,
@@ -226,7 +223,7 @@ py::list batch_checker_play_1ply(
 // N-ply batch checker play: score_checker_position per position, the
 // thread budget shared between positions and their candidate searches.
 py::list batch_checker_play_nply(
-        py::list inputs,
+        const py::list& inputs,
         const Strategy& strategy_1ply,
         const std::shared_ptr<MultiPlyStrategy>& strategy_nply,
         int filter_max_moves,
@@ -275,7 +272,7 @@ py::list batch_checker_play_nply(
 }
 
 py::list batch_evaluate_positions_impl(
-        py::list positions,
+        const py::list& positions,
         const Strategy& strategy,
         MultiPlyStrategy* multipy_to_clear,
         int n_threads,
@@ -385,7 +382,7 @@ py::list batch_evaluate_positions_impl(
 }
 
 py::list batch_evaluate_post_move_impl(
-        py::list positions,
+        const py::list& positions,
         const Strategy& strategy,
         MultiPlyStrategy* multipy_to_clear,
         int n_threads,
@@ -675,8 +672,8 @@ void bind_eval(py::module_& m) {
     // Uses a MultiPlyStrategy or any 1-ply Strategy shared across workers.
     // MultiPlyStrategy overload is registered first so pybind11 clears its cache.
     m.def("batch_evaluate_positions", [](
-            py::list positions,
-            std::shared_ptr<MultiPlyStrategy> strategy,
+            const py::list& positions,
+            const std::shared_ptr<MultiPlyStrategy>& strategy,
             int n_threads,
             bool jacoby,
             bool beaver,
@@ -699,7 +696,7 @@ void bind_eval(py::module_& m) {
        py::arg("contact_x_pip_slope") = 0.0f);
 
     m.def("batch_evaluate_positions", [](
-            py::list positions,
+            const py::list& positions,
             Strategy& strategy,
             int n_threads,
             bool jacoby,
@@ -727,8 +724,8 @@ void bind_eval(py::module_& m) {
     // Each position is a (board, cube_owner[, cube_value, away1, away2, is_crawford]) tuple.
     // MultiPlyStrategy overload is registered first so pybind11 clears its cache.
     m.def("batch_evaluate_post_move", [](
-            py::list positions,
-            std::shared_ptr<MultiPlyStrategy> strategy,
+            const py::list& positions,
+            const std::shared_ptr<MultiPlyStrategy>& strategy,
             int n_threads,
             bool jacoby,
             float contact_x,
@@ -749,7 +746,7 @@ void bind_eval(py::module_& m) {
        py::arg("contact_x_pip_slope") = 0.0f);
 
     m.def("batch_evaluate_post_move", [](
-            py::list positions,
+            const py::list& positions,
             Strategy& strategy,
             int n_threads,
             bool jacoby,
@@ -775,7 +772,7 @@ void bind_eval(py::module_& m) {
     // Delegates to batch_checker_play_1ply -> score_checker_1ply (batched NN
     // evaluation, probability clamping, double-precision dead-cube handling).
     m.def("batch_checker_play", [](
-            py::list inputs,
+            const py::list& inputs,
             Strategy& strategy_1ply,
             int filter_max_moves,
             float filter_threshold,
@@ -805,7 +802,7 @@ void bind_eval(py::module_& m) {
     m.def("checker_play_nply", [](
             const std::vector<int>& board, int die1, int die2,
             const Strategy& strategy_1ply,
-            std::shared_ptr<MultiPlyStrategy> strategy_nply,
+            const std::shared_ptr<MultiPlyStrategy>& strategy_nply,
             int cube_value, CubeOwner cube_owner,
             int away1, int away2, bool is_crawford, int max_cube_value,
             const std::vector<std::vector<int>>& force_boards,
@@ -859,9 +856,9 @@ void bind_eval(py::module_& m) {
 
     // One N-ply overload accepts every derived 1-ply strategy.
     m.def("batch_checker_play", [](
-            py::list inputs,
+            const py::list& inputs,
             Strategy& strategy_1ply,
-            std::shared_ptr<MultiPlyStrategy> strategy_nply,
+            const std::shared_ptr<MultiPlyStrategy>& strategy_nply,
             int filter_max_moves,
             float filter_threshold,
             int n_threads,
