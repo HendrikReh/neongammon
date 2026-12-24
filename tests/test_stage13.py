@@ -413,6 +413,92 @@ def test_stage13_roll_details_reconstruct_search(level, rules):
         assert avg == pytest.approx(getattr(fast, "equity_" + key), abs=2e-6)
 
 
+# The next player to roll owns the cube, and a win at the current cube already
+# gives the other player the match. Doubling then risks nothing.
+FREE_DOUBLES = [
+    dict(cube_value=2, cube_owner="opponent", away1=2, away2=5),
+    dict(cube_value=2, cube_owner="opponent", away1=2, away2=3),
+    dict(cube_value=4, cube_owner="opponent", away1=4, away2=7),
+    dict(cube_value=1, cube_owner="centered", away1=1, away2=4),
+]
+
+
+@pytest.mark.parametrize("cube", FREE_DOUBLES)
+@pytest.mark.parametrize("board", [STARTING_BOARD, CONTACT, flip_board(CONTACT), RACE, BEAROFF])
+def test_stage13_1ply_plays_value_a_free_double_like_the_cube_decision(board, cube):
+    az = BgBotAnalyzer(weights=_w13(), eval_level="1ply")
+    for dice in ((3, 1), (6, 5), (4, 4)):
+        for move in az.checker_play(board, *dice, **cube).moves:
+            after = az.post_move_analytics(move.board, **cube)
+            assert move.equity == pytest.approx(after.cubeful_equity, abs=1e-5)
+            assert move.outcomes.probs78 == pytest.approx(after.outcomes.probs78, abs=1e-5)
+
+
+def test_stage13_1ply_breaks_ties_between_passed_free_doubles():
+    # Every play lets the opponent cash, so all are worth a pass. The best one
+    # leaves the double closest to a take.
+    board = [0, 2, 2, 2, 2, 0, 2, 0, 1, 0, 0, 0, 0, 2, -2, 0, 0, -2, -3, -4, 2, -2, -1, -1, 0, 0]
+    az = BgBotAnalyzer(weights=_w13(), eval_level="1ply")
+    moves = az.checker_play(board, 6, 3, cube_value=2, cube_owner="opponent", away1=2, away2=4).moves
+    doubles = [az.cube_action(flip_board(m.board), cube_value=2, cube_owner="player", away1=4, away2=2).equity_dt
+               for m in moves]
+    assert len(moves) > 5 and min(doubles) > 1
+    assert [m.equity for m in moves] == pytest.approx([-1] * len(moves), abs=2e-6)
+    assert max(doubles) - min(doubles) > 0.15
+    # The difference in value is tiny, so close doubles may swap places.
+    assert doubles == pytest.approx(sorted(doubles), abs=0.08)
+
+
+# A race, because other 3-ply searches look at fewer replies than the 2-ply one.
+@pytest.mark.parametrize("board", [RACE])
+def test_stage13_searches_value_a_free_double_like_the_cube_decision(board):
+    cube = FREE_DOUBLES[0]
+    w13 = _w13()
+    one, two, three = [
+        BgBotAnalyzer(weights=w13, eval_level=f"{ply}ply", parallel_threads=4) for ply in (1, 2, 3)
+    ]
+    holder = dict(cube, cube_owner="player", away1=cube["away2"], away2=cube["away1"])
+    expected = 0.0
+    for row in two.cube_action(board, incl_2ply_details=True, **cube).details["nd"]:
+        after = flip_board(row["board"])
+        assert row["cubeful_equity"] == pytest.approx(-one.cube_action(after, **holder).optimal_equity, abs=2e-5)
+        weight = (1 if row["die1"] == row["die2"] else 2) / 36
+        expected -= weight * two.cube_action(after, **holder).optimal_equity
+    assert three.cube_action(board, **cube).equity_nd == pytest.approx(expected, abs=2e-5)
+
+
+@pytest.mark.parametrize("level", ["1ply", "2ply", "3ply", "4ply", "truncated1", "rollout"])
+@pytest.mark.parametrize("board,cube", [
+    # The trailer after the Crawford game, at two scores.
+    ([0, -2, 0, 0, 0, 0, 5, 0, 4, 1, 0, 0, -4, 3, 0, 0, 0, -4, 0, -4, -1, 0, 0, 0, 2, 0],
+     dict(cube_value=1, cube_owner="centered", away1=3, away2=1)),
+    ([0, -2, 0, 0, 0, 0, 5, 0, 4, 0, 0, 1, -4, 3, 0, 0, 0, -2, -2, -5, 0, 0, 0, 0, 2, 0],
+     dict(cube_value=1, cube_owner="centered", away1=9, away2=1)),
+    # Losing a 4-cube already costs the match, with neither player at match point.
+    ([0, 1, 2, 3, 2, 2, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 1, -3, -2, -4, -3, 0],
+     dict(cube_value=4, cube_owner="player", away1=5, away2=3)),
+])
+def test_stage13_doubles_when_a_loss_already_costs_the_match(level, board, cube):
+    kwargs = {"n_trials": 36} if level == "rollout" else {}
+    cd = BgBotAnalyzer(weights=_w13(), eval_level=level, parallel_threads=4, **kwargs).cube_action(board, **cube)
+    assert cd.equity_nd <= cd.equity_dt < cd.equity_dp
+    assert cd.should_double and cd.should_take
+    assert cd.optimal_equity == cd.equity_dt
+
+
+@pytest.mark.parametrize("level", ["1ply", "2ply", "3ply", "4ply", "truncated1", "rollout"])
+def test_stage13_can_still_be_too_good_to_double_after_crawford(level):
+    # Four checkers closed out: at 2-away an undoubled gammon wins the match,
+    # and a pass gives up most of it.
+    board = [4, 2, 2, 2, 3, 3, 3, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0]
+    kwargs = {"n_trials": 36} if level == "rollout" else {}
+    az = BgBotAnalyzer(weights=_w13(), eval_level=level, parallel_threads=4, **kwargs)
+    cd = az.cube_action(board, away1=2, away2=1)
+    assert cd.equity_dt >= cd.equity_nd > 2.5
+    assert not cd.should_double
+    assert cd.optimal_equity == cd.equity_nd
+
+
 @pytest.mark.parametrize("trials", [36, 100])
 def test_stage13_post_move_progress_and_stratified_error(trials):
     az = BgBotAnalyzer(weights=_w13(), eval_level="rollout", truncation_depth=1,

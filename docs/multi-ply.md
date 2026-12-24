@@ -526,6 +526,28 @@ rounding. Playing on takes precedence when it gives a higher match-winning
 probability, for example when a gammon wins the match and a pass would give
 the trailer only one point.
 
+#### Free doubles in Stage 13
+
+A double is free when losing at the current cube already costs the match. This
+holds for the trailer after the Crawford game, and for example at 5-away/2-away
+with the cube on 2. The network undervalues it, so Stage 13 adds three rules:
+
+- **Compare the choices:** where the next player has a free double, checker play
+  and searches compare no double, double/take and double/pass on the same board
+  (`free_double_value`). Elsewhere they read one value that includes the decision.
+  Plays that all let the opponent cash are ranked by how close the double is to a
+  take. Their values differ by at most about `1e-6`.
+- **Waiting is never better than a free double:** no double is capped at
+  double/take, at the root and inside searches, and a tie doubles. The player
+  still waits when too good to double. `equity_nd` can therefore be lower than the
+  average of its 21 roll details.
+- **Playing on:** the position is worth at least the same game with the cube out
+  of play (`at_least_play_on`).
+
+The last two rules come from upstream. At 1-ply, `equity_nd` itself is still about
+0.08 to 0.09 too low at these scores, because no search follows it.
+[Measured effect](model-benchmarks.md#stage-13-free-doubles-2026-12-24)
+
 ### Cubeful Equity (Single Value)
 
 The `cubeful_equity_nply` function returns a single cubeful equity value for a

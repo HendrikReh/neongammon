@@ -776,6 +776,33 @@ faster 1T rollouts).
 | `truncated2` (2T) | 76.78 ms | 360 trials, trunc-7 |
 | `truncated3` (3T) | 139.48 ms | 360 trials, trunc-7 |
 
+### Stage 13 Free Doubles (2026-12-24)
+
+Stage 13 undervalued doubles that risk nothing, at match scores where losing at
+the current cube already costs the match. [Rules](multi-ply.md#free-doubles-in-stage-13)
+
+353 checker decisions at 11 such scores, before and after the fix, against
+Stage 11R 3-ply. Errors are the mean equity error of the best play. Changes in
+play loss are per decision, with 95% bootstrap intervals over positions.
+
+| Level | Free double held by | Equity error before | Equity error after | Change in play loss |
+|---|---|---|---|---|
+| 1-ply | opponent | -0.011 to +0.098 | -0.003 to +0.007 | -0.0006 [-0.0011, -0.0001] |
+| 1-ply | mover | -0.009 to +0.006 | -0.007 to +0.007 | -0.0002 [-0.0005, 0.0000] |
+| 2-ply | opponent | -0.022 to -0.011 | -0.020 to -0.010 | 0.0000 [-0.0001, +0.0001] |
+| 2-ply | mover | -0.096 to -0.003 | -0.012 to -0.007 | -0.0011 [-0.0023, -0.0004] |
+| 3-ply | opponent | -0.016 to +0.001 | -0.005 to 0.000 | -0.0004 [-0.0006, -0.0002] |
+| 3-ply | mover | -0.001 to +0.007 | -0.001 to +0.008 | +0.0001 [-0.0001, +0.0002] |
+
+- After the Crawford game, the trailer waited without being too good to double in
+  221, 171 and 189 of 400 cube decisions at 1-, 2- and 3-ply. Now that never happens.
+- Results are bit-identical in 84 sets of money and match contexts where no free
+  double can arise (1- to 3-ply and 1T).
+- Money play and equal scores execute at most 0.4% more instructions, scores with a
+  free double up to about 10% more.
+- The positions are the same at every score, and the referee is a search, not a
+  rollout. The effect on match PR has not been measured.
+
 ### Stage 13 Five-Point `DifficultyPolicy` Calibration (M4 Pro, 2026-12-19)
 
 Validated with `scripts/calibrate_difficulty.py validate --matches 60 --workers 8 --reference 3ply`

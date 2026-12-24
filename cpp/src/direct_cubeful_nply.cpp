@@ -25,9 +25,6 @@ constexpr int MAX_BRANCHES = 6 * 3 * 3;
 
 constexpr int SLOT_COUNT = MAX_BRANCHES + 1;
 
-// Primary-state values within this of the best count as tied for the shared pick.
-constexpr float V45_PICK_TIE_EPS = 1e-6f;
-
 } // namespace
 
 struct DirectCubefulEngine::V45ChildSubtree {
@@ -427,7 +424,7 @@ void DirectCubefulEngine::pick_and_outcomes_v45_node(
             if (n_eval > 1 && !st.allow_bif_node) {
                 for (int c = 0; c < n_eval; ++c) {
                     const int32_t uid = st.roll_uids[static_cast<size_t>(c0 + c)];
-                    if (st.slot_uid_eq[base_p + static_cast<size_t>(uid)] >= prim_best_v - V45_PICK_TIE_EPS) ++n_tied;
+                    if (st.slot_uid_eq[base_p + static_cast<size_t>(uid)] >= prim_best_v - dcfn_detail::PICK_TIE_EPS) ++n_tied;
                 }
             }
 
@@ -455,7 +452,7 @@ void DirectCubefulEngine::pick_and_outcomes_v45_node(
                     float best_v = -1e30f;
                     for (int c = 0; c < n_eval; ++c) {
                         const int32_t uid = st.roll_uids[static_cast<size_t>(c0 + c)];
-                        if (st.slot_uid_eq[base_p + static_cast<size_t>(uid)] < prim_best_v - V45_PICK_TIE_EPS) continue;
+                        if (st.slot_uid_eq[base_p + static_cast<size_t>(uid)] < prim_best_v - dcfn_detail::PICK_TIE_EPS) continue;
                         const float v = v6_slot_value_1ply(st, sl, uid);
                         if (v > best_v) { best_v = v; chosen_uid = uid; }
                     }
@@ -731,7 +728,7 @@ void DirectCubefulEngine::finish_v45_node(
         for (int i = 0; i < st.cci; ++i) {
             const int nd_i = 2 * i;
             const int dt_i = 2 * i + 1;
-            const float nd = sum_cf[nd_i];
+            float nd = sum_cf[nd_i];
             const CubeInfo& c_here = uninv_aci[nd_i];
             const bool has_bev = (uninv_aci[dt_i].cube_value > 0 && c_here.is_money() && c_here.max_cube_value > 0 && can_beaver(c_here));
             const int bev_i = has_bev ? next_bev++ : -1;
@@ -749,6 +746,8 @@ void DirectCubefulEngine::finish_v45_node(
             } else {
                 dp = dp_mwc(c_here.match.away1, c_here.match.away2, c_here.cube_value, c_here.match.is_crawford);
             }
+            // As in choose_double: waiting is never worth more than a free offer.
+            if (loss_ends_match(c_here)) nd = std::min(nd, dt);
             if (dt >= nd && dp >= nd) {
                 out_vals[i] = (dt > dp) ? dp : dt;
             } else {

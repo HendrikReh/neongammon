@@ -26,6 +26,9 @@ namespace bgbot {
 
 namespace dcfn_detail {
 
+// Values within this of the best play count as tied.
+constexpr float PICK_TIE_EPS = 1e-6f;
+
 // Best move first. The board breaks ties, so the order never depends on move
 // generation.
 struct BetterMove {
