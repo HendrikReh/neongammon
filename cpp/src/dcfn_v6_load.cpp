@@ -115,6 +115,7 @@ void UnifiedDcfnV6::load_from_stream(std::istream& in, const DcfnV6Header& h) {
     has_ctx_res2      = (h.flags & 16u) != 0;
     has_deep_bg_v63   = (h.flags & 32u) != 0;
     has_deep_cube_v63 = has_deep_bg_v63 && ((h.flags & 64u) != 0);
+    has_race_chances  = (h.flags & 128u) != 0;
     const bool is_int8_file = (h.flags & 8u) != 0;
     const bool is_fp16_file = (h.flags & 4u) != 0;
     if (!is_int8_file && !is_fp16_file) {

@@ -32,7 +32,8 @@ namespace bgbot {
 struct DcfnV6Header {
     uint32_t magic = 0x4E464344u; // "DCFN"
     uint32_t version = 6;
-    uint32_t flags = 11;          // bit0: has_outcomes78, bit1: has_cubeless6, bit2: fp16_trunks, bit3: int8_vnni_trunks
+    uint32_t flags = 11;          // bit0: has_outcomes78, bit1: has_cubeless6, bit2: fp16_trunks, bit3: int8_vnni_trunks,
+                                  // bit4: ctx_res2, bit5: deep_bg, bit6: deep_cube, bit7: race_chances
     uint32_t n_cont_specs = 12;   // Kc in {1, 8, 12, 16, 20, 32, 35}
     uint32_t n_race_specs = 2;    // Kr in {1, 2}
     uint32_t cont_S = 192;        // Contact shared stem ReGLU width (pre-gate = 2*cont_S)
@@ -70,7 +71,7 @@ static constexpr int MAX_L          = 4;
 static constexpr int MAX_G          = 48;
 static constexpr int MAX_G2         = 96;
 static constexpr int MAX_E          = 32;
-static constexpr int MAX_HEAD_OUT   = 144; // [p_u(G), p_v(G), e_base(E), z_cl6(6)+pad(10)] <= 144
+static constexpr int MAX_HEAD_OUT   = 144; // [p_u(G), p_v(G), e_base(E), z_cl6(6), z_race6(6), pad(4)] <= 144
 static constexpr int MAX_RH         = 64;
 static constexpr int CHUNK_V6       = 24;  // 4 full MR=6 tiles
 
@@ -196,6 +197,7 @@ struct UnifiedDcfnV6 {
     bool has_ctx_res2 = false;
     bool has_deep_bg_v63 = false;
     bool has_deep_cube_v63 = false;
+    bool has_race_chances = false; // race specialists report chances from columns 6..11 of the last 16
     bool use_vnni = false;
     int deep_S = 160;
     int deep_B = 96;

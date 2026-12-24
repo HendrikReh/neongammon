@@ -45,6 +45,9 @@ struct OutcomeLimits {
     float max_loss = 3.0f;
     int player_off = 0;
     int opponent_off = 0;
+    // Proved for this board, beyond the limits above. For reported chances only.
+    bool no_backgammon_win = false;
+    bool no_backgammon_loss = false;
 };
 
 inline OutcomeLimits outcome_limits(const Board& board, bool race) {

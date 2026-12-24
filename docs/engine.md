@@ -81,6 +81,11 @@ on the full cube and match context (cube value, ownership, Jacoby, beaver,
   `1, 2, 4, 8, 16, 32+`, final cube ownership (`centered`, `player`,
   `opponent`), pass vs. bearoff settlement, and single/gammon/backgammon
   multipliers, plus a dedicated cubeless probability head.
+- **Chances in races:** After contact ends, the win, gammon and backgammon
+  chances come from readouts of their own in the weights file. The engine
+  reports no backgammon chance when the last checkers always leave the winner's
+  home board in time. Equities, plays and cube decisions use neither.
+  [Race chances](model-history.md#race-chances-2026-12-24)
 - **No bearoff DB during evaluation:** Stage 13 evaluates bearoffs directly in
   the network without consulting `data/bearoff_1sided.db` (the bundled bearoff
   database remains available on demand for `BgBotAnalyzer.epc()` and Stage 11R).

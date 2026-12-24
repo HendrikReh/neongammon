@@ -288,6 +288,17 @@ static int classify_contact_regime20_from_meta(const Board& post_b,
     return k_pair_to_head13[p16];
 }
 
+// With no contact left, true when a side to be backgammoned always gets its
+// checkers out of the winner's home board first. Each checker's distance out
+// is split into twos and a one. Every roll does at least as much as 2-1, so
+// `turns` turns supply that many of each. The winner bears off at most four
+// checkers per roll.
+static bool always_escapes_backgammon(int twos, int ones, int winner_checkers, bool winner_rolls) {
+    const int turns = (winner_checkers + 3) / 4 - (winner_rolls ? 1 : 0);
+    if (ones > turns) return twos + ones - turns <= turns; // a two covers a one
+    return 2 * (twos - turns) <= turns - ones;             // two ones cover a two
+}
+
 static int classify_and_encode_v6(const Board& roller_b,
                                   const Board& post_b,
                                   bool& out_contact_free,
@@ -338,6 +349,21 @@ static int classify_and_encode_v6(const Board& roller_b,
     out112[6] = 0.005f * static_cast<float>(op + rp - 200);
 
     if (contact_free) {
+        // Equities keep the plain limits. Capping them here would only make
+        // different plays tie.
+        if (out_lim && (lim.max_win > 2.f || lim.max_loss > 2.f)) {
+            int their_twos = 0, their_ones = 0, our_twos = 0, our_ones = 0;
+            for (int steps = 1; steps <= 6; ++steps) {
+                const int theirs = std::max(-roller_b[7 - steps], 0);
+                const int ours = std::max(roller_b[18 + steps], 0);
+                their_twos += theirs * (steps / 2);
+                their_ones += theirs * (steps % 2);
+                our_twos += ours * (steps / 2);
+                our_ones += ours * (steps % 2);
+            }
+            out_lim->no_backgammon_win = always_escapes_backgammon(their_twos, their_ones, p_on, true);
+            out_lim->no_backgammon_loss = always_escapes_backgammon(our_twos, our_ones, o_on, false);
+        }
         if (out_front) *out_front = 0;
         if (out_raw_regime20) *out_raw_regime20 = -1;
         int pon_r = 0, oon_r = 0;

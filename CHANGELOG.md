@@ -21,6 +21,11 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ### Fixed
 
+- **Stage 13 reports correct gammon and backgammon chances in races:** once contact had ended, `probs` and
+  `cubeless_equity` were badly wrong, for example a gammon loss of 0.08 instead of 0.75. The weights file has new race
+  readouts from upstream (`d3aa639af`), and a backgammon that cannot happen is now reported as zero there and in the
+  settlement outcomes. Searches and rollouts that reach a race change too. Equities, plays and cube decisions are
+  bit-identical. The new `sl_s13_cubeful.dcfn` needs this version of `bgbot_cpp`; an older build ignores the readouts.
 - **Benchmark PR generators end a game on the winning move:** `scripts/generate_benchmark_pr.py` and
   `scripts/generate_cubeful_benchmark_pr.py` gave the loser one more turn, so some saved decisions came from finished
   games. The cubeful generator also stored the loser as the winner and never counted gammons or backgammons.

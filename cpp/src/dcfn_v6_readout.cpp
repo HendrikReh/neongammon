@@ -35,10 +35,12 @@ void UnifiedDcfnV6::ensure_spec_ctx(CompiledCtxV6& cctx, int spec_id, bool need_
 
 std::array<float, 5> UnifiedDcfnV6::readout_cubeless5_from_summary(const BoardSummaryV6& sum) const {
     if (!has_cubeless6) return {0.5f, 0.0f, 0.0f, 0.0f, 0.0f};
-    const float* logits = sum.head_buf + G2 + E;
+    // The settlement head still reads the first six columns, for races too.
+    const bool race = sum.spec_id >= n_cont_specs && sum.spec_id < n_specs;
+    const float* logits = sum.head_buf + G2 + E + (race && has_race_chances ? CL_CLASSES : 0);
     const bool m6[CL_CLASSES] = {
-        true, sum.limits.max_win >= 1.5f, sum.limits.max_win >= 2.5f,
-        true, sum.limits.max_loss >= 1.5f, sum.limits.max_loss >= 2.5f,
+        true, sum.limits.max_win >= 1.5f, sum.limits.max_win >= 2.5f && !sum.limits.no_backgammon_win,
+        true, sum.limits.max_loss >= 1.5f, sum.limits.max_loss >= 2.5f && !sum.limits.no_backgammon_loss,
     };
     float max_l = -1e30f;
     for (int c = 0; c < CL_CLASSES; ++c) {
@@ -493,8 +495,8 @@ float UnifiedDcfnV6::eval_summary_for_ctx(
             }
             cctx.has_mask_cache = true;
         }
-        const int lw_i = std::clamp(static_cast<int>(sum.limits.max_win), 1, 3);
-        const int ll_i = std::clamp(static_cast<int>(sum.limits.max_loss), 1, 3);
+        const int lw_i = std::clamp(static_cast<int>(sum.limits.max_win), 1, sum.limits.no_backgammon_win ? 2 : 3);
+        const int ll_i = std::clamp(static_cast<int>(sum.limits.max_loss), 1, sum.limits.no_backgammon_loss ? 2 : 3);
         const uint8_t* mask = cctx.mask78_cache[(lw_i - 1) * 3 + (ll_i - 1)];
         float max_l = -1e30f;
         for (int c = 0; c < OUT_CLASSES; ++c) {
