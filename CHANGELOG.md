@@ -82,6 +82,8 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   process instead of starting one per decision. Eight games against GNUbg 1-ply took 1.4 s instead of 11.9 s with four
   workers. Decisions are unchanged. If GNUbg does not answer in time, the policy now raises `RuntimeError` instead of
   `subprocess.TimeoutExpired`.
+- **clang-tidy checks the C++ code:** `scripts/clang_tidy.sh` runs the rules in `.clang-tidy`, and
+  `scripts/verify_local.sh` includes it where LLVM is installed. The needless copies it found are gone.
 - **C++ evaluation results are `[[nodiscard]]`:** functions that return probabilities, equities, moves or decisions now
   warn when a caller ignores the result. Building with Clang, as on macOS, makes this an error. The compiled engine is
   unchanged.

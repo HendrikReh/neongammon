@@ -343,7 +343,7 @@ void bind_rollout(py::module_& m) {
            py::arg("progress") = py::none());
 
     m.def("score_benchmarks_rollout", [](const ScenarioSet& ss,
-                                          std::shared_ptr<RolloutStrategy> strat,
+                                          const std::shared_ptr<RolloutStrategy>& strat,
                                           int n_threads) {
         require_non_null(strat, "strategy");
         py::gil_scoped_release release;
@@ -409,7 +409,7 @@ void bind_rollout(py::module_& m) {
 
     m.def("create_rollout", [factory = py::object(m.attr("create_rollout_from_base"))]
           (const std::string& strategy_type, const std::vector<std::string>& weight_paths,
-           const std::vector<int>& hidden_sizes, py::args args, py::kwargs kwargs) {
+           const std::vector<int>& hidden_sizes, const py::args& args, const py::kwargs& kwargs) {
         std::shared_ptr<Strategy> base;
         {
             py::gil_scoped_release release;

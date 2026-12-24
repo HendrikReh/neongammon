@@ -730,7 +730,7 @@ const std::vector<Board>* prefilter_roll_candidates(
         double eq = (gr != GameResult::NOT_OVER)
             ? 1e30
             : prefilter->evaluate(candidates[c], pre_move_race);
-        filter_scores.push_back({-eq, c});
+        filter_scores.emplace_back(-eq, c);
     }
     const int keep = std::min(pf_keep, n_cand);
     std::partial_sort(filter_scores.begin(), filter_scores.begin() + keep,

@@ -165,7 +165,8 @@ struct MoveDedup {
     }
 };
 
-thread_local MoveDedup g_move_dedup;
+// Allocates once per thread; running out of memory there may terminate.
+thread_local MoveDedup g_move_dedup;  // NOLINT(bugprone-throwing-static-initialization)
 
 struct RollState {
     Board board;

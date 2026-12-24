@@ -388,7 +388,8 @@ void BearoffDB::generate() {
         double max_frac = 0.0;
         for (int k = 0; k < MAX_ROLLS; ++k) {
             double val = frac_dist[k] * 65535.0;
-            quant[k] = static_cast<int32_t>(val + 0.5);
+            // Keeps the generated database identical.
+            quant[k] = static_cast<int32_t>(val + 0.5);  // NOLINT(bugprone-incorrect-roundings)
             quant_sum += quant[k];
             if (frac_dist[k] > max_frac) {
                 max_frac = frac_dist[k];

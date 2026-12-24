@@ -39,7 +39,7 @@ namespace {
 
 // Benchmark PR: parse decision dicts ('board', 'dice', 'candidates',
 // 'rollout_equities') from Python.
-std::vector<PRDecision> pr_decisions_from_py(py::list decisions_py) {
+std::vector<PRDecision> pr_decisions_from_py(const py::list& decisions_py) {
     std::vector<PRDecision> decisions;
     decisions.reserve(decisions_py.size());
     for (auto item : decisions_py) {
@@ -170,7 +170,7 @@ void bind_core(py::module_& m) {
 
     // --- NNStrategy ---
     py::class_<NNStrategy>(m, "NNStrategy")
-        .def(py::init([](std::shared_ptr<NeuralNetwork> nn) {
+        .def(py::init([](const std::shared_ptr<NeuralNetwork>& nn) {
             return NNStrategy(require_non_null(nn, "nn"));
         }), py::arg("nn"))
         .def(py::init<const std::string&, int, int>(),
@@ -294,7 +294,7 @@ void bind_core(py::module_& m) {
        "the plan-pair gate: 'waiting', 'bear_in', 'early_containment', "
        "'late_containment', or 'none' when no side qualifies as the holder.",
        py::arg("board"));
-    m.def("classify_game_plans_batch", [](CArray<int32_t> boards_np) {
+    m.def("classify_game_plans_batch", [](const CArray<int32_t>& boards_np) {
         auto info = boards_np.request();
         if (info.ndim != 2 || info.shape[1] != 26) {
             throw std::runtime_error("boards must be shape [N, 26]");
@@ -322,7 +322,7 @@ void bind_core(py::module_& m) {
         return result;
     });
     // Batch encoding: boards [N, 26] int32 -> inputs [N, n_inputs] float32
-    m.def("encode_boards_batch", [](CArray<int32_t> boards_np, int n_inputs) {
+    m.def("encode_boards_batch", [](const CArray<int32_t>& boards_np, int n_inputs) {
         if (n_inputs < 1 || n_inputs > EXTENDED_CONTACT_INPUTS) {
             throw std::invalid_argument(
                 "n_inputs must be between 1 and " + std::to_string(EXTENDED_CONTACT_INPUTS));
@@ -443,6 +443,7 @@ void bind_core(py::module_& m) {
         std::vector<Board> results;
         possible_boards(b, d1, d2, results);
         std::vector<std::vector<int>> out;
+        out.reserve(results.size());
         for (const auto& r : results) {
             out.emplace_back(r.begin(), r.end());
         }
@@ -454,6 +455,7 @@ void bind_core(py::module_& m) {
         std::vector<Board> results;
         possible_boards_unsorted(b, d1, d2, results);
         std::vector<std::vector<int>> out;
+        out.reserve(results.size());
         for (const auto& r : results) {
             out.emplace_back(r.begin(), r.end());
         }
@@ -593,7 +595,7 @@ void bind_core(py::module_& m) {
 
     // Benchmark scoring with MultiPlyStrategy
     m.def("score_benchmarks_multipy", [](const ScenarioSet& ss,
-                                          std::shared_ptr<MultiPlyStrategy> strat,
+                                          const std::shared_ptr<MultiPlyStrategy>& strat,
                                           int n_threads) {
         require_non_null(strat, "strategy");
         strat->clear_cache();
@@ -607,7 +609,7 @@ void bind_core(py::module_& m) {
     // ======================== Per-scenario benchmark scoring ========================
 
     m.def("score_benchmarks_per_scenario", [](const ScenarioSet& ss,
-                                              std::shared_ptr<Strategy> strategy,
+                                              const std::shared_ptr<Strategy>& strategy,
                                               int n_threads) {
         require_non_null(strategy, "strategy");
         const int n = static_cast<int>(ss.scenarios.size());
@@ -627,9 +629,9 @@ void bind_core(py::module_& m) {
     // Score any Strategy object (create_strategy / create_multipy, so every
     // registered model type) against benchmark PR data. For N-ply, pass the
     // N-ply strategy and a 1-ply base_strategy for the pre-filter.
-    m.def("score_benchmark_pr_strategy", [](py::list decisions_py,
-                                             std::shared_ptr<Strategy> strategy,
-                                             std::shared_ptr<Strategy> base_strategy,
+    m.def("score_benchmark_pr_strategy", [](const py::list& decisions_py,
+                                             const std::shared_ptr<Strategy>& strategy,
+                                             const std::shared_ptr<Strategy>& base_strategy,
                                              int filter_max_moves,
                                              float filter_threshold,
                                              int n_threads) {
@@ -733,7 +735,7 @@ void bind_core(py::module_& m) {
        py::keep_alive<1, 2>());
 
     // --- Pair classification batch ---
-    m.def("classify_game_plan_pairs_batch", [](CArray<int32_t> boards_np) {
+    m.def("classify_game_plan_pairs_batch", [](const CArray<int32_t>& boards_np) {
         auto info = boards_np.request();
         if (info.ndim != 2 || info.shape[1] != 26)
             throw std::runtime_error("boards must be shape [N, 26]");

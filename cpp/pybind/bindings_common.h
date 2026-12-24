@@ -30,7 +30,8 @@ const std::shared_ptr<T>& require_non_null(const std::shared_ptr<T>& ptr, const 
     if (!ptr) {
         throw std::invalid_argument(std::string(name) + " must not be None");
     }
-    return ptr;
+    // Callers pass a bound argument, which outlives the result.
+    return ptr;  // NOLINT(bugprone-return-const-ref-from-parameter)
 }
 
 void bind_core(py::module_& module);

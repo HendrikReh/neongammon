@@ -199,7 +199,7 @@ public:
     // Rollout a single post-move position.
     RolloutResult rollout_position(
         const Board& board,
-        RolloutProgressCallback progress = nullptr) const;
+        const RolloutProgressCallback& progress = nullptr) const;
 
     // Result of a cubeful cube decision rollout.
     struct [[nodiscard]] CubefulRolloutResult {
@@ -256,7 +256,7 @@ public:
     CubefulRolloutResult cubeful_cube_decision(
         const Board& pre_roll_board,
         const CubeInfo& cube,
-        RolloutProgressCallback progress = nullptr) const;
+        const RolloutProgressCallback& progress = nullptr) const;
 
     // Target-standard-error variant of cubeful_cube_decision. Treats n_trials
     // as a batch size and runs repeated batches with different seeds (sharing
@@ -267,7 +267,7 @@ public:
     CubefulRolloutResult cubeful_cube_decision_batched(
         const Board& pre_roll_board,
         const CubeInfo& cube,
-        RolloutProgressCallback progress = nullptr) const;
+        const RolloutProgressCallback& progress = nullptr) const;
 
     // Result of a cubeful position rollout (single-branch, for checker play).
     struct [[nodiscard]] CubefulPositionResult {
@@ -297,7 +297,7 @@ public:
     CubefulPositionResult cubeful_rollout_position(
         const Board& post_move_board,
         const CubeInfo& cube,
-        RolloutProgressCallback progress = nullptr) const;
+        const RolloutProgressCallback& progress = nullptr) const;
 
     // ---- Recorded rollouts (Rollout Simulator / Stage 13 path recording) ----
     static constexpr uint8_t RECORD_PLY_EXACT = 255;
@@ -375,7 +375,7 @@ public:
     // Set a cheap filter strategy (e.g. PubEval) for pre-filtering candidates
     // in cubeful N-ply recursion during trials. Reduces expensive NN evaluations
     // by narrowing candidates before full-model evaluation.
-    void set_move_filter(std::shared_ptr<Strategy> filter);  // defined in rollout.cpp
+    void set_move_filter(const std::shared_ptr<Strategy>& filter);  // defined in rollout.cpp
 
     // Clear thread-local N-ply caches. Call between independent positions
     // when reusing the same strategy to prevent state accumulation.
@@ -544,7 +544,7 @@ private:
     CubefulRolloutResult cubeful_cube_decision_impl(
         const Board& pre_roll_board,
         const CubeInfo& cube,
-        RolloutProgressCallback progress,
+        const RolloutProgressCallback& progress,
         int max_batches,
         double target_se) const;
 
@@ -670,7 +670,7 @@ private:
     // Run N trials in parallel for a position, return mean + std error.
     RolloutResult run_trials_parallel(
         const Board& board,
-        RolloutProgressCallback progress = nullptr) const;
+        const RolloutProgressCallback& progress = nullptr) const;
 
     // GNUbg-style hierarchical permutation array for quasi-random dice.
     // 6 levels × 128 turns × 36 permutations.

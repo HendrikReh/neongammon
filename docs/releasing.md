@@ -46,6 +46,14 @@ uvx pyright@1.1.396
 
 Pyright runs on Node.js and downloads itself from npm on its first run.
 
+The C++ rules are in `.clang-tidy`: likely bugs, needless copies and a few outdated constructs. They need Homebrew's LLVM (`brew install llvm`) and a Python environment with `cmake`, `ninja` and `pybind11`:
+
+```bash
+scripts/clang_tidy.sh
+```
+
+`verify_local.sh` runs the same script, and says so if it skips it because LLVM is not installed. Suppress a finding only where the code is right, with `// NOLINT(<check>)` and the reason. A new LLVM version can bring new checks: fix what they find, or add them to the list of left-out checks in `.clang-tidy`.
+
 ## Verify and publish the handbook
 
 Run these commands from the repository root with Python 3.11 or newer:

@@ -51,7 +51,7 @@ int main(int argc, char* argv[]) {
     // --- Auto-calibrate iteration count ---
     int iterations = 0;
     if (argc > 1) {
-        iterations = std::atoi(argv[1]);
+        iterations = std::stoi(argv[1]);
     }
     if (iterations <= 0) {
         // Run for 0.1s to estimate per-iteration cost

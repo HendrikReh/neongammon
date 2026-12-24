@@ -47,9 +47,10 @@ struct RolloutMoments {
         if (n <= 1 || (complete && depth == 1)) return 0.0;
         const double inv_n = 1.0 / n;
         if (complete && n >= 72) {
+            const int blocks = n / 36;
             double variance_sum = 0.0;
             for (int r = 0; r < 21; ++r) {
-                const double count = (n / 36) * dcfn_detail::ROLLS_21[r].weight;
+                const double count = blocks * dcfn_detail::ROLLS_21[r].weight;
                 const double ss = first_sq[r] - first_sum[r] * first_sum[r] / count;
                 variance_sum += std::max(0.0, ss) * count / (count - 1);
             }

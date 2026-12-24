@@ -79,7 +79,8 @@ static uint8_t build_back_escapes_entry(int back, unsigned mask) {
                 if (is_blocked(back - d1)) continue;
                 if (is_blocked(back - 2 * d1)) continue;
 
-                if (back - 2 * d1 <= 15) {
+                // One branch per number of steps.
+                if (back - 2 * d1 <= 15) {  // NOLINT(bugprone-branch-clone)
                     n_escapes += 1;
                 } else if (back - 3 * d1 <= 15 && back - 3 * d1 > 0 && !is_blocked(back - 3 * d1)) {
                     n_escapes += 1;

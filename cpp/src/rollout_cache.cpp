@@ -62,7 +62,7 @@ void RolloutStrategy::set_bearoff_db(const BearoffDB* db) {
     if (cube_inner_rollout_) cube_inner_rollout_->set_bearoff_db(db);
 }
 
-void RolloutStrategy::set_move_filter(std::shared_ptr<Strategy> filter) {
+void RolloutStrategy::set_move_filter(const std::shared_ptr<Strategy>& filter) {
     std::lock_guard<std::recursive_mutex> lock(rollout_mutex_);
     move_filter_ = filter;
     if (checker_strat_) checker_strat_->set_move_prefilter(filter);
@@ -341,7 +341,7 @@ std::array<float, NUM_OUTPUTS> RolloutStrategy::best_move_probs_for_candidates(
     ranked.clear();
     for (size_t i = 0; i < candidates.size(); ++i) {
         if (eq_buf[i] >= best_1ply - VR_FILTER_THRESHOLD) {
-            ranked.push_back({eq_buf[i], static_cast<int>(i)});
+            ranked.emplace_back(eq_buf[i], static_cast<int>(i));
         }
     }
 

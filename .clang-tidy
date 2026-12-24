@@ -1,0 +1,34 @@
+# Run with scripts/clang_tidy.sh. Every check left on must be clean; suppress a
+# finding only where the code is right, with NOLINT(<check>) and the reason.
+#
+# Left out:
+#   narrowing, widening and signed-char checks, swappable parameters, signed
+#     shifts: hundreds of findings on intended board, index and float arithmetic
+#   random-generator-seed: fixed seeds make runs repeatable
+#   std-exception-baseclass: tests throw other types to check that they pass through
+#   enum-size: a smaller enum gains nothing here
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-misplaced-widening-cast,
+  -bugprone-narrowing-conversions,
+  -bugprone-random-generator-seed,
+  -bugprone-signed-bitwise,
+  -bugprone-signed-char-misuse,
+  -bugprone-std-exception-baseclass,
+  performance-*,
+  -performance-enum-size,
+  modernize-concat-nested-namespaces,
+  modernize-make-shared,
+  modernize-make-unique,
+  modernize-use-emplace,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/cpp/(include|src|pybind)/'
+CheckOptions:
+  # An exception that leaves main ends the program, as intended.
+  bugprone-exception-escape.CheckMain: false

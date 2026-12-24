@@ -157,7 +157,7 @@ markers = [
 ]
 
 # ---------------------------------------------------------------------------
-# Lint and type checks. scripts/verify_local.sh runs both; see docs/releasing.md.
+# Python lint and type checks. scripts/verify_local.sh runs both; see docs/releasing.md.
 # ---------------------------------------------------------------------------
 [tool.ruff]
 target-version = "py310"

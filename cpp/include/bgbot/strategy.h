@@ -169,6 +169,8 @@ public:
     // -1 to let each node pick its own net. Only region-specialist nets pin
     // a tree; see RoutedStrategy::set_root_pinned for why.
     virtual int root_pin_for(const Board& /*root*/) const { return -1; }
+    // By value: the overrides keep the list.
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     virtual void set_root_pinned(std::vector<int>) {
         throw std::runtime_error("wrapped strategy has no root routing");
     }
@@ -198,6 +200,8 @@ public:
     // cheap move prefilter. Base evaluators without these controls ignore them.
     virtual void clear_cache() const {}
     virtual void set_bearoff_db(const BearoffDB*) {}
+    // By value: the override keeps the filter.
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     virtual void set_move_prefilter(std::shared_ptr<Strategy>) {}
     [[nodiscard]] virtual int rollout_cubeless_move(const std::vector<Board>& candidates,
                                                     const Board& pre_move_board) const {
