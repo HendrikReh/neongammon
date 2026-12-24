@@ -266,6 +266,46 @@ void test_neural_network_inputs_above_256() {
     }
 }
 
+// Every forward path must match the plain loops of forward_with_gradients, also
+// for hidden sizes that leave a remainder after the vector steps (1, 7, 12,
+// 250) and for sizes beyond the stack buffers (600 hidden, 300 inputs).
+void test_forward_paths_agree() {
+    for (const int nh : {1, 7, 12, 250, 400, 600}) {
+        for (const int ni : {196, 300}) {
+            const std::string net = std::to_string(nh) + "x" + std::to_string(ni) + ": ";
+            NeuralNetwork nn(nh, ni, 0.1f, 7);
+            constexpr int kBatch = 6;
+            std::vector<float> inputs(static_cast<size_t>(kBatch) * ni, 0.0f);
+            for (int b = 0; b < kBatch; ++b) {
+                for (int i = 0; i < ni; i += 4) inputs[b * ni + i] = 0.5f + 0.01f * static_cast<float>(i % 7);
+                // Rows after the first change b inputs and clear one.
+                for (int k = 0; k < b; ++k) inputs[b * ni + 11 * k + 1] = 0.25f * static_cast<float>(b);
+                if (b > 0) inputs[b * ni + 8] = 0.0f;
+            }
+            const auto near = [&](const std::array<float, NN_OUTPUTS>& got, int row, const char* path) {
+                const auto want = nn.forward_with_gradients(&inputs[row * ni]);
+                for (int o = 0; o < NN_OUTPUTS; ++o) {
+                    require(std::abs(got[o] - want[o]) < 2e-6f, net + path + " differs from the plain loops");
+                }
+            };
+
+            std::vector<float> base(nh), saved(ni);
+            near(nn.forward(inputs.data()), 0, "forward");
+            near(nn.forward_save_base(inputs.data(), base.data(), saved.data()), 0, "forward_save_base");
+            for (int b = 0; b < kBatch; ++b) {
+                near(nn.forward_from_base(&inputs[b * ni], base.data(), saved.data()), b, "forward_from_base");
+            }
+            for (const int count : {1, 3, kBatch}) {
+                std::array<std::array<float, NN_OUTPUTS>, kBatch> outs{};
+                nn.forward_batch(inputs.data(), outs.data(), count);
+                for (int b = 0; b < count; ++b) near(outs[b], b, "forward_batch");
+                nn.forward_group(inputs.data(), count, outs.data());
+                for (int b = 0; b < count; ++b) near(outs[b], b, "forward_group");
+            }
+        }
+    }
+}
+
 void test_budget_forwarding_and_cache_raii() {
     const Board board = make_starting_board();
     std::vector<Board> endpoints;
@@ -1214,6 +1254,7 @@ int main(int argc, char** argv) {
     }
     test_routed_strategy_small_manifest_and_pin_bounds();
     test_neural_network_inputs_above_256();
+    test_forward_paths_agree();
     test_budget_forwarding_and_cache_raii();
     test_two_ply_details_weighted_average(bearoff_path);
     test_cube_nply_multi_bounds();
@@ -1224,6 +1265,6 @@ int main(int argc, char** argv) {
     test_p2_wave_152_153_154_155();
     test_cubeful_outcome_groups();
 
-    std::cout << "test_native_core: all 15 test groups passed\n";
+    std::cout << "test_native_core: all 16 test groups passed\n";
     return 0;
 }

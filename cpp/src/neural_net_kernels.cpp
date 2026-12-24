@@ -20,6 +20,8 @@
 #elif defined(__aarch64__) || defined(__arm64__)
   #include <arm_neon.h>
   #define BGBOT_USE_NEON 1
+#else
+  #error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
 #endif
 
 // Apple arm64 builds route batched evaluation through Accelerate's BLAS
@@ -46,7 +48,6 @@ static inline float exact_sigmoid(float x) {
 // Based on Cephes polynomial approximation of exp().
 // Computes sigmoid(x) = 1/(1+exp(-x)) for 8 floats simultaneously.
 // Max error vs std::exp: ~1-2 ULP (better than the LUT approach).
-// Used for the hidden layer sigmoid in the column-major forward pass.
 #if defined(BGBOT_USE_AVX2)
 static inline __m256 exp256_ps(__m256 x) {
     // Cephes exp polynomial constants
@@ -104,6 +105,12 @@ static inline __m256 sigmoid256_ps(__m256 x) {
     __m256 exp_neg_x = exp256_ps(neg_x);
     return _mm256_div_ps(one, _mm256_add_ps(one, exp_neg_x));
 }
+
+static inline void sigmoid_inplace(float* v, size_t n) {
+    size_t i = 0;
+    for (; i + 7 < n; i += 8) _mm256_storeu_ps(v + i, sigmoid256_ps(_mm256_loadu_ps(v + i)));
+    for (; i < n; ++i) v[i] = exact_sigmoid(v[i]);
+}
 #endif
 
 // ======================== NEON Vectorized Sigmoid ========================
@@ -137,7 +144,7 @@ static inline float32x4_t exp_neon_ps(float32x4_t x) {
     return vmulq_f32(y, vreinterpretq_f32_s32(n));
 }
 
-static inline void sigmoid_inplace_neon(float* v, size_t n) {
+static inline void sigmoid_inplace(float* v, size_t n) {
     const float32x4_t one = vdupq_n_f32(1.0f);
     size_t i = 0;
     for (; i + 3 < n; i += 4) {
@@ -148,8 +155,135 @@ static inline void sigmoid_inplace_neon(float* v, size_t n) {
 }
 #endif
 
-#if defined(BGBOT_USE_NEON)
-static inline std::array<float, NN_OUTPUTS> output_layer_neon(
+// ======================== Shared kernel steps ========================
+
+// The vector operations the steps below need, by the same names on both
+// architectures.
+#if defined(BGBOT_USE_AVX2)
+using Vec = __m256;
+static constexpr int VEC_WIDTH = 8;
+static inline Vec vec_load(const float* p) { return _mm256_loadu_ps(p); }
+static inline void vec_store(float* p, Vec v) { _mm256_storeu_ps(p, v); }
+static inline Vec vec_set(float x) { return _mm256_set1_ps(x); }
+static inline Vec vec_add_product(Vec sum, Vec a, Vec b) { return _mm256_fmadd_ps(a, b, sum); }
+static inline float vec_sum(Vec v) {
+    __m128 s = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+    s = _mm_hadd_ps(s, s);
+    s = _mm_hadd_ps(s, s);
+    return _mm_cvtss_f32(s);
+}
+#else
+using Vec = float32x4_t;
+static constexpr int VEC_WIDTH = 4;
+static inline Vec vec_load(const float* p) { return vld1q_f32(p); }
+static inline void vec_store(float* p, Vec v) { vst1q_f32(p, v); }
+static inline Vec vec_set(float x) { return vdupq_n_f32(x); }
+static inline Vec vec_add_product(Vec sum, Vec a, Vec b) { return vfmaq_f32(sum, a, b); }
+static inline float vec_sum(Vec v) { return vaddvq_f32(v); }
+#endif
+
+// Storage for n values: on the stack up to N, else on the heap. The values
+// start uninitialized. N covers every shipped architecture.
+template <typename T, int N>
+class SmallBuffer {
+public:
+    explicit SmallBuffer(int n) {
+        if (n > N) {
+            heap_.resize(n);
+            data_ = heap_.data();
+        }
+    }
+    SmallBuffer(const SmallBuffer&) = delete;
+    SmallBuffer& operator=(const SmallBuffer&) = delete;
+    T* data() { return data_; }
+
+private:
+    T stack_[N];
+    std::vector<T> heap_;
+    T* data_ = stack_;
+};
+using HiddenBuffer = SmallBuffer<float, 512>;
+
+// Adds values[k] times column indices[k] of the transposed hidden weights to
+// the hidden sums, in order.
+static inline void add_columns(float* hiddens, int nh, const float* weights_T,
+                               const int* indices, const float* values, int n)
+{
+    int k = 0;
+    // Four columns per pass, so the sums are loaded and stored once for four
+    // inputs. Two vectors at a time is measurably faster than one.
+    for (; k + 3 < n; k += 4) {
+        const float* w0 = weights_T + indices[k] * nh;
+        const float* w1 = weights_T + indices[k + 1] * nh;
+        const float* w2 = weights_T + indices[k + 2] * nh;
+        const float* w3 = weights_T + indices[k + 3] * nh;
+        const Vec v0 = vec_set(values[k]);
+        const Vec v1 = vec_set(values[k + 1]);
+        const Vec v2 = vec_set(values[k + 2]);
+        const Vec v3 = vec_set(values[k + 3]);
+        const auto updated = [=](int h) {
+            Vec sum = vec_load(hiddens + h);
+            sum = vec_add_product(sum, v0, vec_load(w0 + h));
+            sum = vec_add_product(sum, v1, vec_load(w1 + h));
+            sum = vec_add_product(sum, v2, vec_load(w2 + h));
+            return vec_add_product(sum, v3, vec_load(w3 + h));
+        };
+        int h = 0;
+        for (; h + 2 * VEC_WIDTH <= nh; h += 2 * VEC_WIDTH) {
+            const Vec first = updated(h);
+            const Vec second = updated(h + VEC_WIDTH);
+            vec_store(hiddens + h, first);
+            vec_store(hiddens + h + VEC_WIDTH, second);
+        }
+        for (; h + VEC_WIDTH <= nh; h += VEC_WIDTH) vec_store(hiddens + h, updated(h));
+        for (; h < nh; ++h) {
+            hiddens[h] += values[k] * w0[h];
+            hiddens[h] += values[k + 1] * w1[h];
+            hiddens[h] += values[k + 2] * w2[h];
+            hiddens[h] += values[k + 3] * w3[h];
+        }
+    }
+    for (; k < n; ++k) {
+        const float* w = weights_T + indices[k] * nh;
+        const Vec v = vec_set(values[k]);
+        const auto updated = [=](int h) {
+            return vec_add_product(vec_load(hiddens + h), v, vec_load(w + h));
+        };
+        int h = 0;
+        for (; h + 2 * VEC_WIDTH <= nh; h += 2 * VEC_WIDTH) {
+            const Vec first = updated(h);
+            const Vec second = updated(h + VEC_WIDTH);
+            vec_store(hiddens + h, first);
+            vec_store(hiddens + h + VEC_WIDTH, second);
+        }
+        for (; h + VEC_WIDTH <= nh; h += VEC_WIDTH) vec_store(hiddens + h, updated(h));
+        for (; h < nh; ++h) hiddens[h] += values[k] * w[h];
+    }
+}
+
+// Hidden sums of an input vector: the biases plus the columns of its non-zero
+// inputs (about a quarter of them). Never inlined: GCC's inlined copy in
+// forward() ran 30-50% slower.
+[[gnu::noinline]] static void compute_hidden_sums(float* hiddens, const float* biases, int nh,
+                                                  const float* weights_T, const float* inputs,
+                                                  int ni)
+{
+    std::memcpy(hiddens, biases, static_cast<size_t>(nh) * sizeof(float));
+    SmallBuffer<int, 256> index_buffer(ni);
+    SmallBuffer<float, 256> value_buffer(ni);
+    int* indices = index_buffer.data();
+    float* values = value_buffer.data();
+    int n = 0;
+    // Without a branch, because which inputs are zero is hard to predict.
+    for (int i = 0; i < ni; ++i) {
+        indices[n] = i;
+        values[n] = inputs[i];
+        n += inputs[i] != 0.0f;
+    }
+    add_columns(hiddens, nh, weights_T, indices, values, n);
+}
+
+static inline std::array<float, NN_OUTPUTS> output_layer(
     const float* hiddens, const float* output_weights, int nh)
 {
     const int hid_stride = nh + 1;
@@ -159,25 +293,25 @@ static inline std::array<float, NN_OUTPUTS> output_layer_neon(
     const float* w3 = &output_weights[3 * hid_stride];
     const float* w4 = &output_weights[4 * hid_stride];
 
-    float32x4_t s0 = vdupq_n_f32(0.0f);
-    float32x4_t s1 = vdupq_n_f32(0.0f);
-    float32x4_t s2 = vdupq_n_f32(0.0f);
-    float32x4_t s3 = vdupq_n_f32(0.0f);
-    float32x4_t s4 = vdupq_n_f32(0.0f);
+    Vec s0 = vec_set(0.0f);
+    Vec s1 = s0;
+    Vec s2 = s0;
+    Vec s3 = s0;
+    Vec s4 = s0;
     int h = 0;
-    for (; h + 3 < nh; h += 4) {
-        float32x4_t z = vld1q_f32(&hiddens[h]);
-        s0 = vfmaq_f32(s0, vld1q_f32(&w0[h]), z);
-        s1 = vfmaq_f32(s1, vld1q_f32(&w1[h]), z);
-        s2 = vfmaq_f32(s2, vld1q_f32(&w2[h]), z);
-        s3 = vfmaq_f32(s3, vld1q_f32(&w3[h]), z);
-        s4 = vfmaq_f32(s4, vld1q_f32(&w4[h]), z);
+    for (; h + VEC_WIDTH <= nh; h += VEC_WIDTH) {
+        const Vec z = vec_load(hiddens + h);
+        s0 = vec_add_product(s0, vec_load(w0 + h), z);
+        s1 = vec_add_product(s1, vec_load(w1 + h), z);
+        s2 = vec_add_product(s2, vec_load(w2 + h), z);
+        s3 = vec_add_product(s3, vec_load(w3 + h), z);
+        s4 = vec_add_product(s4, vec_load(w4 + h), z);
     }
-    float o0 = w0[nh] + vaddvq_f32(s0);
-    float o1 = w1[nh] + vaddvq_f32(s1);
-    float o2 = w2[nh] + vaddvq_f32(s2);
-    float o3 = w3[nh] + vaddvq_f32(s3);
-    float o4 = w4[nh] + vaddvq_f32(s4);
+    float o0 = w0[nh] + vec_sum(s0);
+    float o1 = w1[nh] + vec_sum(s1);
+    float o2 = w2[nh] + vec_sum(s2);
+    float o3 = w3[nh] + vec_sum(s3);
+    float o4 = w4[nh] + vec_sum(s4);
     for (; h < nh; ++h) {
         const float z = hiddens[h];
         o0 += w0[h] * z;
@@ -189,7 +323,14 @@ static inline std::array<float, NN_OUTPUTS> output_layer_neon(
     return {exact_sigmoid(o0), exact_sigmoid(o1), exact_sigmoid(o2),
             exact_sigmoid(o3), exact_sigmoid(o4)};
 }
-#endif
+
+// Turns hidden sums into hidden values in place and evaluates the output layer.
+static inline std::array<float, NN_OUTPUTS> finish_forward(
+    float* hiddens, const float* output_weights, int nh)
+{
+    sigmoid_inplace(hiddens, static_cast<size_t>(nh));
+    return output_layer(hiddens, output_weights, nh);
+}
 
 // ======================== NeuralNetwork ========================
 
@@ -219,248 +360,11 @@ NeuralNetwork::NeuralNetwork(int n_hidden, int n_inputs, float eps, uint32_t see
 // ======================== Forward pass (const) ========================
 
 std::array<float, NN_OUTPUTS> NeuralNetwork::forward(const float* inputs) const {
-    const int nh = n_hidden_;
-    const int ni = n_inputs_;
-    const int hid_stride = nh + 1;
-
     ensure_transposed_weights();
-
-    // Stack buffer for hidden layer (512 covers all current architectures: max 400)
-    float hiddens_stack[512];
-    std::vector<float> hiddens_heap;
-    float* hiddens;
-    if (nh <= 512) {
-        hiddens = hiddens_stack;
-    } else {
-        hiddens_heap.resize(nh);
-        hiddens = hiddens_heap.data();
-    }
-
-    // Initialize hidden layer with biases (contiguous memcpy, cache-friendly)
-    std::memcpy(hiddens, hidden_biases_.data(), nh * sizeof(float));
-
-    // Collect non-zero inputs into compact arrays to avoid branch mispredictions
-    // and enable multi-input processing (fewer passes over hiddens array).
-    int nz_idx_stack[256];  // stack fast path covers all standard encoders (<= 244 inputs)
-    float nz_val_stack[256];
-    std::vector<int> nz_idx_heap;
-    std::vector<float> nz_val_heap;
-    int* nz_idx = nz_idx_stack;
-    float* nz_val = nz_val_stack;
-    if (ni > 256) {
-        nz_idx_heap.resize(ni);
-        nz_val_heap.resize(ni);
-        nz_idx = nz_idx_heap.data();
-        nz_val = nz_val_heap.data();
-    }
-    int n_nz = 0;
-    for (int i = 0; i < ni; ++i) {
-        if (inputs[i] != 0.0f) {
-            nz_idx[n_nz] = i;
-            nz_val[n_nz] = inputs[i];
-            n_nz++;
-        }
-    }
-
-    // Process groups of non-zero inputs together to reduce hiddens array passes.
-    // Each group does multiple FMAs per hiddens element per pass.
-    int d = 0;
-#if defined(BGBOT_USE_AVX2)
-    // Process 4 inputs at a time (4 FMAs per hiddens load/store)
-    for (; d + 3 < n_nz; d += 4) {
-        const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-        const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-        const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
-        const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
-        __m256 vv0 = _mm256_set1_ps(nz_val[d]);
-        __m256 vv1 = _mm256_set1_ps(nz_val[d + 1]);
-        __m256 vv2 = _mm256_set1_ps(nz_val[d + 2]);
-        __m256 vv3 = _mm256_set1_ps(nz_val[d + 3]);
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-            acc = _mm256_fmadd_ps(vv0, _mm256_loadu_ps(&col0[h]), acc);
-            acc = _mm256_fmadd_ps(vv1, _mm256_loadu_ps(&col1[h]), acc);
-            acc = _mm256_fmadd_ps(vv2, _mm256_loadu_ps(&col2[h]), acc);
-            acc = _mm256_fmadd_ps(vv3, _mm256_loadu_ps(&col3[h]), acc);
-            _mm256_storeu_ps(&hiddens[h], acc);
-        }
-        for (; h < nh; ++h) {
-            hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
-                        + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
-        }
-    }
-    // Process remaining pairs
-    for (; d + 1 < n_nz; d += 2) {
-        const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-        const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-        __m256 vv0 = _mm256_set1_ps(nz_val[d]);
-        __m256 vv1 = _mm256_set1_ps(nz_val[d + 1]);
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-            acc = _mm256_fmadd_ps(vv0, _mm256_loadu_ps(&col0[h]), acc);
-            acc = _mm256_fmadd_ps(vv1, _mm256_loadu_ps(&col1[h]), acc);
-            _mm256_storeu_ps(&hiddens[h], acc);
-        }
-        for (; h < nh; ++h) {
-            hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h];
-        }
-    }
-#elif defined(BGBOT_USE_NEON)
-    // Process 4 inputs at a time (4 FMAs per hiddens load/store)
-    for (; d + 3 < n_nz; d += 4) {
-        const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-        const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-        const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
-        const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
-        float32x4_t vv0 = vdupq_n_f32(nz_val[d]);
-        float32x4_t vv1 = vdupq_n_f32(nz_val[d + 1]);
-        float32x4_t vv2 = vdupq_n_f32(nz_val[d + 2]);
-        float32x4_t vv3 = vdupq_n_f32(nz_val[d + 3]);
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            float32x4_t acc0 = vld1q_f32(&hiddens[h]);
-            float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
-            acc0 = vfmaq_f32(acc0, vv0, vld1q_f32(&col0[h]));
-            acc1 = vfmaq_f32(acc1, vv0, vld1q_f32(&col0[h + 4]));
-            acc0 = vfmaq_f32(acc0, vv1, vld1q_f32(&col1[h]));
-            acc1 = vfmaq_f32(acc1, vv1, vld1q_f32(&col1[h + 4]));
-            acc0 = vfmaq_f32(acc0, vv2, vld1q_f32(&col2[h]));
-            acc1 = vfmaq_f32(acc1, vv2, vld1q_f32(&col2[h + 4]));
-            acc0 = vfmaq_f32(acc0, vv3, vld1q_f32(&col3[h]));
-            acc1 = vfmaq_f32(acc1, vv3, vld1q_f32(&col3[h + 4]));
-            vst1q_f32(&hiddens[h], acc0);
-            vst1q_f32(&hiddens[h + 4], acc1);
-        }
-        for (; h + 3 < nh; h += 4) {
-            float32x4_t acc = vld1q_f32(&hiddens[h]);
-            acc = vfmaq_f32(acc, vv0, vld1q_f32(&col0[h]));
-            acc = vfmaq_f32(acc, vv1, vld1q_f32(&col1[h]));
-            acc = vfmaq_f32(acc, vv2, vld1q_f32(&col2[h]));
-            acc = vfmaq_f32(acc, vv3, vld1q_f32(&col3[h]));
-            vst1q_f32(&hiddens[h], acc);
-        }
-        for (; h < nh; ++h) {
-            hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
-                        + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
-        }
-    }
-#endif
-    for (; d < n_nz; ++d) {
-        const float vi = nz_val[d];
-        const float* col = &hidden_weights_T_[nz_idx[d] * nh];
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        __m256 vvi = _mm256_set1_ps(vi);
-        for (; h + 7 < nh; h += 8) {
-            __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-            acc = _mm256_fmadd_ps(vvi, _mm256_loadu_ps(&col[h]), acc);
-            _mm256_storeu_ps(&hiddens[h], acc);
-        }
-#elif defined(BGBOT_USE_NEON)
-        float32x4_t vvi = vdupq_n_f32(vi);
-        for (; h + 7 < nh; h += 8) {
-            float32x4_t acc0 = vld1q_f32(&hiddens[h]);
-            float32x4_t wt0  = vld1q_f32(&col[h]);
-            acc0 = vfmaq_f32(acc0, vvi, wt0);
-            vst1q_f32(&hiddens[h], acc0);
-            float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
-            float32x4_t wt1  = vld1q_f32(&col[h + 4]);
-            acc1 = vfmaq_f32(acc1, vvi, wt1);
-            vst1q_f32(&hiddens[h + 4], acc1);
-        }
-#endif
-        for (; h < nh; ++h) {
-            hiddens[h] += vi * col[h];
-        }
-    }
-
-    // Apply sigmoid to hidden layer
-    {
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        for (; h + 7 < nh; h += 8) {
-            __m256 v = _mm256_loadu_ps(&hiddens[h]);
-            _mm256_storeu_ps(&hiddens[h], sigmoid256_ps(v));
-        }
-#elif defined(BGBOT_USE_NEON)
-        sigmoid_inplace_neon(hiddens, static_cast<size_t>(nh));
-        h = nh;
-#endif
-        for (; h < nh; ++h) {
-            hiddens[h] = exact_sigmoid(hiddens[h]);
-        }
-    }
-
-    // Output layer: 5 dot products with SIMD
-#if defined(BGBOT_USE_NEON)
-    (void)hid_stride;
-    return output_layer_neon(hiddens, output_weights_.data(), nh);
-#else
-    std::array<float, NN_OUTPUTS> outputs;
-    const float* w0 = &output_weights_[0 * hid_stride];
-    const float* w1 = &output_weights_[1 * hid_stride];
-    const float* w2 = &output_weights_[2 * hid_stride];
-    const float* w3 = &output_weights_[3 * hid_stride];
-    const float* w4 = &output_weights_[4 * hid_stride];
-
-    float o0 = w0[nh];
-    float o1 = w1[nh];
-    float o2 = w2[nh];
-    float o3 = w3[nh];
-    float o4 = w4[nh];
-#if defined(BGBOT_USE_AVX2)
-    {
-        __m256 s0 = _mm256_setzero_ps();
-        __m256 s1 = _mm256_setzero_ps();
-        __m256 s2 = _mm256_setzero_ps();
-        __m256 s3 = _mm256_setzero_ps();
-        __m256 s4 = _mm256_setzero_ps();
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 z = _mm256_loadu_ps(&hiddens[h]);
-            s0 = _mm256_fmadd_ps(_mm256_loadu_ps(&w0[h]), z, s0);
-            s1 = _mm256_fmadd_ps(_mm256_loadu_ps(&w1[h]), z, s1);
-            s2 = _mm256_fmadd_ps(_mm256_loadu_ps(&w2[h]), z, s2);
-            s3 = _mm256_fmadd_ps(_mm256_loadu_ps(&w3[h]), z, s3);
-            s4 = _mm256_fmadd_ps(_mm256_loadu_ps(&w4[h]), z, s4);
-        }
-        // Horizontal reduce each accumulator
-        auto hsum = [](__m256 v) -> float {
-            __m128 hi = _mm256_extractf128_ps(v, 1);
-            __m128 lo = _mm256_castps256_ps128(v);
-            __m128 s = _mm_add_ps(lo, hi);
-            s = _mm_hadd_ps(s, s);
-            s = _mm_hadd_ps(s, s);
-            return _mm_cvtss_f32(s);
-        };
-        o0 += hsum(s0);
-        o1 += hsum(s1);
-        o2 += hsum(s2);
-        o3 += hsum(s3);
-        o4 += hsum(s4);
-        for (; h < nh; ++h) {
-            const float z = hiddens[h];
-            o0 += w0[h] * z;
-            o1 += w1[h] * z;
-            o2 += w2[h] * z;
-            o3 += w3[h] * z;
-            o4 += w4[h] * z;
-        }
-    }
-#else
-#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
-#endif
-
-    outputs[0] = exact_sigmoid(o0);
-    outputs[1] = exact_sigmoid(o1);
-    outputs[2] = exact_sigmoid(o2);
-    outputs[3] = exact_sigmoid(o3);
-    outputs[4] = exact_sigmoid(o4);
-
-    return outputs;
-#endif
+    HiddenBuffer hiddens(n_hidden_);
+    compute_hidden_sums(hiddens.data(), hidden_biases_.data(), n_hidden_,
+                        hidden_weights_T_.data(), inputs, n_inputs_);
+    return finish_forward(hiddens.data(), output_weights_.data(), n_hidden_);
 }
 
 // ======================== Batch forward (const) ========================
@@ -470,246 +374,14 @@ void NeuralNetwork::forward_batch(
     std::array<float, NN_OUTPUTS>* outputs_array,
     int count) const
 {
-    if (count <= 0) return;
 #if defined(BGBOT_USE_ACCELERATE)
     if (count >= 4) {
         forward_group(inputs_array, count, outputs_array);
         return;
     }
 #endif
-    const int nh = n_hidden_;
-    const int ni = n_inputs_;
-    const int hid_stride = nh + 1;
-
-    ensure_transposed_weights();
-
-    float hiddens_stack[512];
-    std::vector<float> hiddens_heap;
-    float* hiddens;
-    if (nh <= 512) {
-        hiddens = hiddens_stack;
-    } else {
-        hiddens_heap.resize(nh);
-        hiddens = hiddens_heap.data();
-    }
-
-    int nz_idx_stack[256];
-    float nz_val_stack[256];
-    std::vector<int> nz_idx_heap;
-    std::vector<float> nz_val_heap;
-    int* nz_idx = nz_idx_stack;
-    float* nz_val = nz_val_stack;
-    if (ni > 256) {
-        nz_idx_heap.resize(ni);
-        nz_val_heap.resize(ni);
-        nz_idx = nz_idx_heap.data();
-        nz_val = nz_val_heap.data();
-    }
-
     for (int b = 0; b < count; ++b) {
-        const float* inputs = inputs_array + b * ni;
-
-        std::memcpy(hiddens, hidden_biases_.data(), nh * sizeof(float));
-
-        // Collect non-zero inputs
-        int n_nz = 0;
-        for (int i = 0; i < ni; ++i) {
-            if (inputs[i] != 0.0f) {
-                nz_idx[n_nz] = i;
-                nz_val[n_nz] = inputs[i];
-                n_nz++;
-            }
-        }
-
-        int d = 0;
-#if defined(BGBOT_USE_AVX2)
-        for (; d + 3 < n_nz; d += 4) {
-            const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-            const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-            const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
-            const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
-            __m256 vv0 = _mm256_set1_ps(nz_val[d]);
-            __m256 vv1 = _mm256_set1_ps(nz_val[d + 1]);
-            __m256 vv2 = _mm256_set1_ps(nz_val[d + 2]);
-            __m256 vv3 = _mm256_set1_ps(nz_val[d + 3]);
-            int h = 0;
-            for (; h + 7 < nh; h += 8) {
-                __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-                acc = _mm256_fmadd_ps(vv0, _mm256_loadu_ps(&col0[h]), acc);
-                acc = _mm256_fmadd_ps(vv1, _mm256_loadu_ps(&col1[h]), acc);
-                acc = _mm256_fmadd_ps(vv2, _mm256_loadu_ps(&col2[h]), acc);
-                acc = _mm256_fmadd_ps(vv3, _mm256_loadu_ps(&col3[h]), acc);
-                _mm256_storeu_ps(&hiddens[h], acc);
-            }
-            for (; h < nh; ++h) {
-                hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
-                            + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
-            }
-        }
-        for (; d + 1 < n_nz; d += 2) {
-            const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-            const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-            __m256 vv0 = _mm256_set1_ps(nz_val[d]);
-            __m256 vv1 = _mm256_set1_ps(nz_val[d + 1]);
-            int h = 0;
-            for (; h + 7 < nh; h += 8) {
-                __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-                acc = _mm256_fmadd_ps(vv0, _mm256_loadu_ps(&col0[h]), acc);
-                acc = _mm256_fmadd_ps(vv1, _mm256_loadu_ps(&col1[h]), acc);
-                _mm256_storeu_ps(&hiddens[h], acc);
-            }
-            for (; h < nh; ++h) {
-                hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h];
-            }
-        }
-#elif defined(BGBOT_USE_NEON)
-        for (; d + 3 < n_nz; d += 4) {
-            const float* col0 = &hidden_weights_T_[nz_idx[d] * nh];
-            const float* col1 = &hidden_weights_T_[nz_idx[d + 1] * nh];
-            const float* col2 = &hidden_weights_T_[nz_idx[d + 2] * nh];
-            const float* col3 = &hidden_weights_T_[nz_idx[d + 3] * nh];
-            float32x4_t vv0 = vdupq_n_f32(nz_val[d]);
-            float32x4_t vv1 = vdupq_n_f32(nz_val[d + 1]);
-            float32x4_t vv2 = vdupq_n_f32(nz_val[d + 2]);
-            float32x4_t vv3 = vdupq_n_f32(nz_val[d + 3]);
-            int h = 0;
-            for (; h + 7 < nh; h += 8) {
-                float32x4_t acc0 = vld1q_f32(&hiddens[h]);
-                float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
-                acc0 = vfmaq_f32(acc0, vv0, vld1q_f32(&col0[h]));
-                acc1 = vfmaq_f32(acc1, vv0, vld1q_f32(&col0[h + 4]));
-                acc0 = vfmaq_f32(acc0, vv1, vld1q_f32(&col1[h]));
-                acc1 = vfmaq_f32(acc1, vv1, vld1q_f32(&col1[h + 4]));
-                acc0 = vfmaq_f32(acc0, vv2, vld1q_f32(&col2[h]));
-                acc1 = vfmaq_f32(acc1, vv2, vld1q_f32(&col2[h + 4]));
-                acc0 = vfmaq_f32(acc0, vv3, vld1q_f32(&col3[h]));
-                acc1 = vfmaq_f32(acc1, vv3, vld1q_f32(&col3[h + 4]));
-                vst1q_f32(&hiddens[h], acc0);
-                vst1q_f32(&hiddens[h + 4], acc1);
-            }
-            for (; h + 3 < nh; h += 4) {
-                float32x4_t acc = vld1q_f32(&hiddens[h]);
-                acc = vfmaq_f32(acc, vv0, vld1q_f32(&col0[h]));
-                acc = vfmaq_f32(acc, vv1, vld1q_f32(&col1[h]));
-                acc = vfmaq_f32(acc, vv2, vld1q_f32(&col2[h]));
-                acc = vfmaq_f32(acc, vv3, vld1q_f32(&col3[h]));
-                vst1q_f32(&hiddens[h], acc);
-            }
-            for (; h < nh; ++h) {
-                hiddens[h] += nz_val[d] * col0[h] + nz_val[d + 1] * col1[h]
-                            + nz_val[d + 2] * col2[h] + nz_val[d + 3] * col3[h];
-            }
-        }
-#endif
-        for (; d < n_nz; ++d) {
-            const float vi = nz_val[d];
-            const float* col = &hidden_weights_T_[nz_idx[d] * nh];
-            int h = 0;
-#if defined(BGBOT_USE_AVX2)
-            __m256 vvi = _mm256_set1_ps(vi);
-            for (; h + 7 < nh; h += 8) {
-                __m256 acc = _mm256_loadu_ps(&hiddens[h]);
-                acc = _mm256_fmadd_ps(vvi, _mm256_loadu_ps(&col[h]), acc);
-                _mm256_storeu_ps(&hiddens[h], acc);
-            }
-#elif defined(BGBOT_USE_NEON)
-            float32x4_t vvi = vdupq_n_f32(vi);
-            for (; h + 7 < nh; h += 8) {
-                float32x4_t acc0 = vld1q_f32(&hiddens[h]);
-                float32x4_t wt0  = vld1q_f32(&col[h]);
-                acc0 = vfmaq_f32(acc0, vvi, wt0);
-                vst1q_f32(&hiddens[h], acc0);
-                float32x4_t acc1 = vld1q_f32(&hiddens[h + 4]);
-                float32x4_t wt1  = vld1q_f32(&col[h + 4]);
-                acc1 = vfmaq_f32(acc1, vvi, wt1);
-                vst1q_f32(&hiddens[h + 4], acc1);
-            }
-#endif
-            for (; h < nh; ++h) {
-                hiddens[h] += vi * col[h];
-            }
-        }
-        // Apply sigmoid to hidden layer
-        {
-            int h = 0;
-#if defined(BGBOT_USE_AVX2)
-            for (; h + 7 < nh; h += 8) {
-                __m256 v = _mm256_loadu_ps(&hiddens[h]);
-                _mm256_storeu_ps(&hiddens[h], sigmoid256_ps(v));
-            }
-#elif defined(BGBOT_USE_NEON)
-            sigmoid_inplace_neon(hiddens, static_cast<size_t>(nh));
-            h = nh;
-#endif
-            for (; h < nh; ++h) {
-                hiddens[h] = exact_sigmoid(hiddens[h]);
-            }
-        }
-
-        // Output layer with SIMD
-#if defined(BGBOT_USE_NEON)
-        (void)hid_stride;
-        outputs_array[b] = output_layer_neon(hiddens, output_weights_.data(), nh);
-#else
-        auto& outputs = outputs_array[b];
-        const float* w0 = &output_weights_[0 * hid_stride];
-        const float* w1 = &output_weights_[1 * hid_stride];
-        const float* w2 = &output_weights_[2 * hid_stride];
-        const float* w3 = &output_weights_[3 * hid_stride];
-        const float* w4 = &output_weights_[4 * hid_stride];
-
-        float o0 = w0[nh];
-        float o1 = w1[nh];
-        float o2 = w2[nh];
-        float o3 = w3[nh];
-        float o4 = w4[nh];
-#if defined(BGBOT_USE_AVX2)
-        {
-            __m256 s0 = _mm256_setzero_ps();
-            __m256 s1 = _mm256_setzero_ps();
-            __m256 s2 = _mm256_setzero_ps();
-            __m256 s3 = _mm256_setzero_ps();
-            __m256 s4 = _mm256_setzero_ps();
-            int h = 0;
-            for (; h + 7 < nh; h += 8) {
-                __m256 z = _mm256_loadu_ps(&hiddens[h]);
-                s0 = _mm256_fmadd_ps(_mm256_loadu_ps(&w0[h]), z, s0);
-                s1 = _mm256_fmadd_ps(_mm256_loadu_ps(&w1[h]), z, s1);
-                s2 = _mm256_fmadd_ps(_mm256_loadu_ps(&w2[h]), z, s2);
-                s3 = _mm256_fmadd_ps(_mm256_loadu_ps(&w3[h]), z, s3);
-                s4 = _mm256_fmadd_ps(_mm256_loadu_ps(&w4[h]), z, s4);
-            }
-            auto hsum = [](__m256 v) -> float {
-                __m128 hi = _mm256_extractf128_ps(v, 1);
-                __m128 lo = _mm256_castps256_ps128(v);
-                __m128 s = _mm_add_ps(lo, hi);
-                s = _mm_hadd_ps(s, s);
-                s = _mm_hadd_ps(s, s);
-                return _mm_cvtss_f32(s);
-            };
-            o0 += hsum(s0);
-            o1 += hsum(s1);
-            o2 += hsum(s2);
-            o3 += hsum(s3);
-            o4 += hsum(s4);
-            for (; h < nh; ++h) {
-                const float z = hiddens[h];
-                o0 += w0[h] * z;
-                o1 += w1[h] * z;
-                o2 += w2[h] * z;
-                o3 += w3[h] * z;
-                o4 += w4[h] * z;
-            }
-        }
-#else
-#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
-#endif
-        outputs[0] = exact_sigmoid(o0);
-        outputs[1] = exact_sigmoid(o1);
-        outputs[2] = exact_sigmoid(o2);
-        outputs[3] = exact_sigmoid(o3);
-        outputs[4] = exact_sigmoid(o4);
-#endif
+        outputs_array[b] = forward(inputs_array + static_cast<size_t>(b) * n_inputs_);
     }
 }
 
@@ -718,133 +390,17 @@ void NeuralNetwork::forward_batch(
 void NeuralNetwork::save_hidden_base(const float* inputs, float* saved_base, float* saved_inputs) const {
     ensure_transposed_weights();
     std::memcpy(saved_inputs, inputs, n_inputs_ * sizeof(float));
-    std::memcpy(saved_base, hidden_biases_.data(), n_hidden_ * sizeof(float));
-    // Accumulate in input order. The saved pre-sigmoid sums also serve as
-    // the unmodified input to the output pass when a prediction is needed.
-    for (int i = 0; i < n_inputs_; ++i) {
-        const float value = inputs[i];
-        if (value == 0.0f) continue;
-        const float* weights = hidden_weights_T_.data() + i * n_hidden_;
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        const __m256 v = _mm256_set1_ps(value);
-        for (; h + 7 < n_hidden_; h += 8) {
-            const __m256 product = _mm256_mul_ps(v, _mm256_loadu_ps(weights + h));
-            const __m256 sum = _mm256_add_ps(_mm256_loadu_ps(saved_base + h), product);
-            _mm256_storeu_ps(saved_base + h, sum);
-        }
-#elif defined(BGBOT_USE_NEON)
-        const float32x4_t v = vdupq_n_f32(value);
-        for (; h + 7 < n_hidden_; h += 8) {
-            vst1q_f32(saved_base + h, vfmaq_f32(vld1q_f32(saved_base + h), v, vld1q_f32(weights + h)));
-            vst1q_f32(saved_base + h + 4, vfmaq_f32(vld1q_f32(saved_base + h + 4), v, vld1q_f32(weights + h + 4)));
-        }
-        for (; h + 3 < n_hidden_; h += 4) {
-            vst1q_f32(saved_base + h, vfmaq_f32(vld1q_f32(saved_base + h), v, vld1q_f32(weights + h)));
-        }
-#endif
-        for (; h < n_hidden_; ++h) saved_base[h] += value * weights[h];
-    }
+    compute_hidden_sums(saved_base, hidden_biases_.data(), n_hidden_,
+                        hidden_weights_T_.data(), inputs, n_inputs_);
 }
 
 std::array<float, NN_OUTPUTS> NeuralNetwork::forward_save_base(
     const float* inputs, float* saved_base, float* saved_inputs) const
 {
     save_hidden_base(inputs, saved_base, saved_inputs);
-    const int nh = n_hidden_;
-    const int hid_stride = nh + 1;
-
-    float hiddens_stack[512];
-    std::vector<float> hiddens_heap;
-    float* hiddens = hiddens_stack;
-    if (nh > 512) {
-        hiddens_heap.resize(nh);
-        hiddens = hiddens_heap.data();
-    }
-
-    // Apply sigmoid to hidden layer
-    {
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        for (; h + 7 < nh; h += 8) {
-            __m256 v = _mm256_loadu_ps(&saved_base[h]);
-            _mm256_storeu_ps(&hiddens[h], sigmoid256_ps(v));
-        }
-#elif defined(BGBOT_USE_NEON)
-        std::memcpy(hiddens, saved_base, static_cast<size_t>(nh) * sizeof(float));
-        sigmoid_inplace_neon(hiddens, static_cast<size_t>(nh));
-        h = nh;
-#endif
-        for (; h < nh; ++h) {
-            hiddens[h] = exact_sigmoid(saved_base[h]);
-        }
-    }
-
-    // Output layer with SIMD
-#if defined(BGBOT_USE_NEON)
-    (void)hid_stride;
-    return output_layer_neon(hiddens, output_weights_.data(), nh);
-#else
-    std::array<float, NN_OUTPUTS> outputs;
-    const float* w0 = &output_weights_[0 * hid_stride];
-    const float* w1 = &output_weights_[1 * hid_stride];
-    const float* w2 = &output_weights_[2 * hid_stride];
-    const float* w3 = &output_weights_[3 * hid_stride];
-    const float* w4 = &output_weights_[4 * hid_stride];
-
-    float o0 = w0[nh];
-    float o1 = w1[nh];
-    float o2 = w2[nh];
-    float o3 = w3[nh];
-    float o4 = w4[nh];
-#if defined(BGBOT_USE_AVX2)
-    {
-        __m256 s0 = _mm256_setzero_ps();
-        __m256 s1 = _mm256_setzero_ps();
-        __m256 s2 = _mm256_setzero_ps();
-        __m256 s3 = _mm256_setzero_ps();
-        __m256 s4 = _mm256_setzero_ps();
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 z = _mm256_loadu_ps(&hiddens[h]);
-            s0 = _mm256_fmadd_ps(_mm256_loadu_ps(&w0[h]), z, s0);
-            s1 = _mm256_fmadd_ps(_mm256_loadu_ps(&w1[h]), z, s1);
-            s2 = _mm256_fmadd_ps(_mm256_loadu_ps(&w2[h]), z, s2);
-            s3 = _mm256_fmadd_ps(_mm256_loadu_ps(&w3[h]), z, s3);
-            s4 = _mm256_fmadd_ps(_mm256_loadu_ps(&w4[h]), z, s4);
-        }
-        auto hsum = [](__m256 v) -> float {
-            __m128 hi = _mm256_extractf128_ps(v, 1);
-            __m128 lo = _mm256_castps256_ps128(v);
-            __m128 s = _mm_add_ps(lo, hi);
-            s = _mm_hadd_ps(s, s);
-            s = _mm_hadd_ps(s, s);
-            return _mm_cvtss_f32(s);
-        };
-        o0 += hsum(s0);
-        o1 += hsum(s1);
-        o2 += hsum(s2);
-        o3 += hsum(s3);
-        o4 += hsum(s4);
-        for (; h < nh; ++h) {
-            const float z = hiddens[h];
-            o0 += w0[h] * z;
-            o1 += w1[h] * z;
-            o2 += w2[h] * z;
-            o3 += w3[h] * z;
-            o4 += w4[h] * z;
-        }
-    }
-#else
-#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
-#endif
-    outputs[0] = exact_sigmoid(o0);
-    outputs[1] = exact_sigmoid(o1);
-    outputs[2] = exact_sigmoid(o2);
-    outputs[3] = exact_sigmoid(o3);
-    outputs[4] = exact_sigmoid(o4);
-    return outputs;
-#endif
+    HiddenBuffer hiddens(n_hidden_);
+    std::memcpy(hiddens.data(), saved_base, static_cast<size_t>(n_hidden_) * sizeof(float));
+    return finish_forward(hiddens.data(), output_weights_.data(), n_hidden_);
 }
 
 std::array<float, NN_OUTPUTS> NeuralNetwork::forward_from_base(
@@ -907,225 +463,11 @@ std::array<float, NN_OUTPUTS> NeuralNetwork::forward_with_deltas(
     const float* saved_base, const int* delta_indices, const float* delta_vals, int n_deltas) const
 {
     ensure_transposed_weights();
-
-    const int nh = n_hidden_;
-    const int hid_stride = nh + 1;
-
-    // Copy saved pre-sigmoid hidden sums, then apply input deltas
-    float hiddens_stack[512];
-    std::vector<float> hiddens_heap;
-    float* hiddens;
-    if (nh <= 512) {
-        hiddens = hiddens_stack;
-    } else {
-        hiddens_heap.resize(nh);
-        hiddens = hiddens_heap.data();
-    }
-
-    std::memcpy(hiddens, saved_base, nh * sizeof(float));
-
-    const float* weights = hidden_weights_T_.data();
-    int d = 0;
-#if defined(BGBOT_USE_AVX2)
-    // Modal only (Linux x86-64): retain one hidden tile in registers across four deltas.
-    for (; d + 3 < n_deltas; d += 4) {
-        const float* w0 = weights + delta_indices[d] * nh;
-        const float* w1 = weights + delta_indices[d + 1] * nh;
-        const float* w2 = weights + delta_indices[d + 2] * nh;
-        const float* w3 = weights + delta_indices[d + 3] * nh;
-        const __m256 v0 = _mm256_set1_ps(delta_vals[d]);
-        const __m256 v1 = _mm256_set1_ps(delta_vals[d + 1]);
-        const __m256 v2 = _mm256_set1_ps(delta_vals[d + 2]);
-        const __m256 v3 = _mm256_set1_ps(delta_vals[d + 3]);
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 z = _mm256_loadu_ps(hiddens + h);
-            z = _mm256_fmadd_ps(v0, _mm256_loadu_ps(w0 + h), z);
-            z = _mm256_fmadd_ps(v1, _mm256_loadu_ps(w1 + h), z);
-            z = _mm256_fmadd_ps(v2, _mm256_loadu_ps(w2 + h), z);
-            z = _mm256_fmadd_ps(v3, _mm256_loadu_ps(w3 + h), z);
-            _mm256_storeu_ps(hiddens + h, z);
-        }
-        for (; h < nh; ++h) {
-            hiddens[h] += delta_vals[d] * w0[h];
-            hiddens[h] += delta_vals[d + 1] * w1[h];
-            hiddens[h] += delta_vals[d + 2] * w2[h];
-            hiddens[h] += delta_vals[d + 3] * w3[h];
-        }
-    }
-#elif defined(BGBOT_USE_NEON)
-    // Apple Silicon: keep hidden tile in NEON registers across four successive deltas.
-    for (; d + 3 < n_deltas; d += 4) {
-        const float* w0 = weights + delta_indices[d] * nh;
-        const float* w1 = weights + delta_indices[d + 1] * nh;
-        const float* w2 = weights + delta_indices[d + 2] * nh;
-        const float* w3 = weights + delta_indices[d + 3] * nh;
-        const float32x4_t v0 = vdupq_n_f32(delta_vals[d]);
-        const float32x4_t v1 = vdupq_n_f32(delta_vals[d + 1]);
-        const float32x4_t v2 = vdupq_n_f32(delta_vals[d + 2]);
-        const float32x4_t v3 = vdupq_n_f32(delta_vals[d + 3]);
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            float32x4_t z0 = vld1q_f32(hiddens + h);
-            float32x4_t z1 = vld1q_f32(hiddens + h + 4);
-            z0 = vfmaq_f32(z0, v0, vld1q_f32(w0 + h));
-            z1 = vfmaq_f32(z1, v0, vld1q_f32(w0 + h + 4));
-            z0 = vfmaq_f32(z0, v1, vld1q_f32(w1 + h));
-            z1 = vfmaq_f32(z1, v1, vld1q_f32(w1 + h + 4));
-            z0 = vfmaq_f32(z0, v2, vld1q_f32(w2 + h));
-            z1 = vfmaq_f32(z1, v2, vld1q_f32(w2 + h + 4));
-            z0 = vfmaq_f32(z0, v3, vld1q_f32(w3 + h));
-            z1 = vfmaq_f32(z1, v3, vld1q_f32(w3 + h + 4));
-            vst1q_f32(hiddens + h, z0);
-            vst1q_f32(hiddens + h + 4, z1);
-        }
-        for (; h + 3 < nh; h += 4) {
-            float32x4_t z = vld1q_f32(hiddens + h);
-            z = vfmaq_f32(z, v0, vld1q_f32(w0 + h));
-            z = vfmaq_f32(z, v1, vld1q_f32(w1 + h));
-            z = vfmaq_f32(z, v2, vld1q_f32(w2 + h));
-            z = vfmaq_f32(z, v3, vld1q_f32(w3 + h));
-            vst1q_f32(hiddens + h, z);
-        }
-        for (; h < nh; ++h) {
-            hiddens[h] += delta_vals[d] * w0[h];
-            hiddens[h] += delta_vals[d + 1] * w1[h];
-            hiddens[h] += delta_vals[d + 2] * w2[h];
-            hiddens[h] += delta_vals[d + 3] * w3[h];
-        }
-    }
-#endif
-    for (; d < n_deltas; ++d) {
-        const int col = delta_indices[d];
-        const float dv = delta_vals[d];
-        const float* col_weights = weights + col * nh;
-
-        // Apply: hiddens[h] += dv * col_weights[h] using SIMD FMA
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        __m256 vdv = _mm256_set1_ps(dv);
-        for (; h + 15 < nh; h += 16) {
-            __m256 vh0 = _mm256_loadu_ps(&hiddens[h]);
-            __m256 vc0 = _mm256_loadu_ps(&col_weights[h]);
-            vh0 = _mm256_fmadd_ps(vdv, vc0, vh0);
-            _mm256_storeu_ps(&hiddens[h], vh0);
-            __m256 vh1 = _mm256_loadu_ps(&hiddens[h + 8]);
-            __m256 vc1 = _mm256_loadu_ps(&col_weights[h + 8]);
-            vh1 = _mm256_fmadd_ps(vdv, vc1, vh1);
-            _mm256_storeu_ps(&hiddens[h + 8], vh1);
-        }
-        for (; h + 7 < nh; h += 8) {
-            __m256 vh = _mm256_loadu_ps(&hiddens[h]);
-            __m256 vc = _mm256_loadu_ps(&col_weights[h]);
-            vh = _mm256_fmadd_ps(vdv, vc, vh);
-            _mm256_storeu_ps(&hiddens[h], vh);
-        }
-#elif defined(BGBOT_USE_NEON)
-        float32x4_t vdv = vdupq_n_f32(dv);
-        for (; h + 7 < nh; h += 8) {
-            float32x4_t vh0 = vld1q_f32(&hiddens[h]);
-            float32x4_t vc0 = vld1q_f32(&col_weights[h]);
-            vh0 = vfmaq_f32(vh0, vdv, vc0);
-            vst1q_f32(&hiddens[h], vh0);
-            float32x4_t vh1 = vld1q_f32(&hiddens[h + 4]);
-            float32x4_t vc1 = vld1q_f32(&col_weights[h + 4]);
-            vh1 = vfmaq_f32(vh1, vdv, vc1);
-            vst1q_f32(&hiddens[h + 4], vh1);
-        }
-        for (; h + 3 < nh; h += 4) {
-            float32x4_t vh = vld1q_f32(&hiddens[h]);
-            float32x4_t vc = vld1q_f32(&col_weights[h]);
-            vh = vfmaq_f32(vh, vdv, vc);
-            vst1q_f32(&hiddens[h], vh);
-        }
-#endif
-        for (; h < nh; ++h) {
-            hiddens[h] += dv * col_weights[h];
-        }
-    }
-
-    // Apply sigmoid to updated hidden sums
-    {
-        int h = 0;
-#if defined(BGBOT_USE_AVX2)
-        for (; h + 7 < nh; h += 8) {
-            __m256 v = _mm256_loadu_ps(&hiddens[h]);
-            _mm256_storeu_ps(&hiddens[h], sigmoid256_ps(v));
-        }
-#elif defined(BGBOT_USE_NEON)
-        sigmoid_inplace_neon(hiddens, static_cast<size_t>(nh));
-        h = nh;
-#endif
-        for (; h < nh; ++h) {
-            hiddens[h] = exact_sigmoid(hiddens[h]);
-        }
-    }
-
-    // Output layer with SIMD
-#if defined(BGBOT_USE_NEON)
-    (void)hid_stride;
-    return output_layer_neon(hiddens, output_weights_.data(), nh);
-#else
-    std::array<float, NN_OUTPUTS> outputs;
-    const float* w0 = &output_weights_[0 * hid_stride];
-    const float* w1 = &output_weights_[1 * hid_stride];
-    const float* w2 = &output_weights_[2 * hid_stride];
-    const float* w3 = &output_weights_[3 * hid_stride];
-    const float* w4 = &output_weights_[4 * hid_stride];
-
-    float o0 = w0[nh];
-    float o1 = w1[nh];
-    float o2 = w2[nh];
-    float o3 = w3[nh];
-    float o4 = w4[nh];
-#if defined(BGBOT_USE_AVX2)
-    {
-        __m256 s0 = _mm256_setzero_ps();
-        __m256 s1 = _mm256_setzero_ps();
-        __m256 s2 = _mm256_setzero_ps();
-        __m256 s3 = _mm256_setzero_ps();
-        __m256 s4 = _mm256_setzero_ps();
-        int h = 0;
-        for (; h + 7 < nh; h += 8) {
-            __m256 z = _mm256_loadu_ps(&hiddens[h]);
-            s0 = _mm256_fmadd_ps(_mm256_loadu_ps(&w0[h]), z, s0);
-            s1 = _mm256_fmadd_ps(_mm256_loadu_ps(&w1[h]), z, s1);
-            s2 = _mm256_fmadd_ps(_mm256_loadu_ps(&w2[h]), z, s2);
-            s3 = _mm256_fmadd_ps(_mm256_loadu_ps(&w3[h]), z, s3);
-            s4 = _mm256_fmadd_ps(_mm256_loadu_ps(&w4[h]), z, s4);
-        }
-        auto hsum = [](__m256 v) -> float {
-            __m128 hi = _mm256_extractf128_ps(v, 1);
-            __m128 lo = _mm256_castps256_ps128(v);
-            __m128 s = _mm_add_ps(lo, hi);
-            s = _mm_hadd_ps(s, s);
-            s = _mm_hadd_ps(s, s);
-            return _mm_cvtss_f32(s);
-        };
-        o0 += hsum(s0);
-        o1 += hsum(s1);
-        o2 += hsum(s2);
-        o3 += hsum(s3);
-        o4 += hsum(s4);
-        for (; h < nh; ++h) {
-            const float z = hiddens[h];
-            o0 += w0[h] * z;
-            o1 += w1[h] * z;
-            o2 += w2[h] * z;
-            o3 += w3[h] * z;
-            o4 += w4[h] * z;
-        }
-    }
-#else
-#error "Unsupported architecture: requires ARM64 NEON or x86-64 AVX2"
-#endif
-    outputs[0] = exact_sigmoid(o0);
-    outputs[1] = exact_sigmoid(o1);
-    outputs[2] = exact_sigmoid(o2);
-    outputs[3] = exact_sigmoid(o3);
-    outputs[4] = exact_sigmoid(o4);
-    return outputs;
-#endif
+    HiddenBuffer hiddens(n_hidden_);
+    std::memcpy(hiddens.data(), saved_base, static_cast<size_t>(n_hidden_) * sizeof(float));
+    add_columns(hiddens.data(), n_hidden_, hidden_weights_T_.data(),
+                delta_indices, delta_vals, n_deltas);
+    return finish_forward(hiddens.data(), output_weights_.data(), n_hidden_);
 }
 
 // ======================== Group evaluation ========================
@@ -1176,13 +518,13 @@ void NeuralNetwork::forward_group(const float* inputs, int count,
                 1.0f, inputs, ni,
                 hidden_weights_T_.data(), nh,
                 1.0f, hidden.data(), nh);
-    sigmoid_inplace_neon(hidden.data(), hidden.size());
+    sigmoid_inplace(hidden.data(), hidden.size());
 
     // Output layer (N = 5): direct NEON dot products avoid a second cblas_sgemm
     // SME/AMX dispatch for a 5-column matrix and match single-board forward().
     for (int b = 0; b < count; ++b) {
-        outputs[b] = output_layer_neon(&hidden[static_cast<size_t>(b) * nh],
-                                       output_weights_.data(), nh);
+        outputs[b] = output_layer(&hidden[static_cast<size_t>(b) * nh],
+                                  output_weights_.data(), nh);
     }
 }
 
@@ -1321,15 +663,8 @@ void NeuralNetwork::td_update(
     }
 
     // Step 1: Compute bp_error using PRE-update output weights
-    float bp_error_stack[256];
-    std::vector<float> bp_error_heap;
-    float* bp_error;
-    if (nh <= 256) {
-        bp_error = bp_error_stack;
-    } else {
-        bp_error_heap.resize(nh);
-        bp_error = bp_error_heap.data();
-    }
+    HiddenBuffer bp_error_buffer(nh);
+    float* bp_error = bp_error_buffer.data();
 
     const int hid_stride = nh + 1;
     for (int h = 0; h < nh; ++h) {
