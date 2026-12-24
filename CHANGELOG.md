@@ -78,6 +78,10 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   on Stage 13. For 1,024 positions `batch_evaluate` now adds about 4 ms to the engine's own time instead of 13 ms, and
   `batch_post_move_evaluate` 4 ms instead of 52 ms. For 512 positions `batch_checker_play` adds 6 ms instead of 19 ms.
   Move probabilities and outcome tables are now computed when first read. Results are bit-identical.
+- **Head-to-head games against GNUbg run about eight times faster at low levels:** `GnuBgPolicy` keeps one GNUbg
+  process instead of starting one per decision. Eight games against GNUbg 1-ply took 1.4 s instead of 11.9 s with four
+  workers. Decisions are unchanged. If GNUbg does not answer in time, the policy now raises `RuntimeError` instead of
+  `subprocess.TimeoutExpired`.
 
 ### Removed
 
