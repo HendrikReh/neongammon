@@ -838,11 +838,11 @@ intermediate filter prunes moves that turn out to be the 3-ply best.
 | LARGE | 16 | 0.32 |
 | HUGE | 20 | 0.44 |
 
-### Parallelization of Final Evaluation
+### Parallelization of Candidate Evaluation
 
 After the filter chain narrows candidates, the remaining survivors are evaluated at
-full N-ply depth. If `parallel_evaluate` is enabled and `n_plies > 2`, survivors are
-distributed across threads:
+full N-ply depth. If `parallel_evaluate` is enabled, survivors are distributed across
+threads in this step and in the 3-ply filter step of a 4-ply search:
 
 ```
 n_threads = min(parallel_thread_count(n_plies), n_survivors)

@@ -16,7 +16,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from types import SimpleNamespace
+import weakref
 
 from . import settings
 from ._primitives import (
@@ -116,6 +118,7 @@ class GnuBgPolicy:
         self.native_plies = GNUBG_PLIES_BY_LEVEL[eval_level]
         self.executable = resolve_gnubg_cli(executable)
         self.timeout = timeout
+        self._session = None
 
     def _hint(self, board, cube_value, cube_owner, dice=(0, 0), *, away1=0, away2=0,
               is_crawford=False, jacoby=True, beaver=False, max_cube_value=0):
@@ -128,8 +131,9 @@ class GnuBgPolicy:
             'set player 0 human', 'set player 1 human', 'set seed 2',
             'set automatic roll off', 'set automatic move off', 'set automatic bearoff off',
             'set automatic doubles 0', 'set output rawboard on',
+            # A new session copies the rules, and a running one ignores "set jacoby on".
+            'set cube use on', 'set beavers 0', f'set jacoby {"on" if jacoby and not one_point else "off"}',
             'new match 1' if one_point else 'new session',
-            'set beavers 0', f'set jacoby {"on" if jacoby and not one_point else "off"}',
             'set evaluation sameasanalysis off',
         ]
         for kind in ('chequerplay', 'cubedecision'):
@@ -148,7 +152,9 @@ class GnuBgPolicy:
         if dice != (0, 0):
             command.append(f'set dice {dice[0]} {dice[1]}')
         command.extend(('show board', 'hint 1' if dice != (0, 0) else 'hint'))
-        output = _run_gnubg('\n'.join(command) + '\n', timeout=self.timeout, gnubg_path=self.executable)
+        if self._session is None or self._session.process.poll() is not None:
+            self._session = _GnuBgSession(self.executable, self.timeout)
+        output = self._session.run('\n'.join(command), self.timeout)
         echo = next((line for line in reversed(output.splitlines()) if line.startswith('board:')), None)
         if echo is None:
             raise ValueError(f"GNUbg did not return a board for the requested position:\n{output}")
@@ -220,6 +226,58 @@ def _run_gnubg(cmd, timeout=60, gnubg_path=None):
                 f"stderr: {result.stderr}\nstdout: {result.stdout}\n"
                 f"command:\n{cmd}")
         return result.stdout
+
+
+def _stop(process):
+    process.kill()
+    process.communicate()
+
+
+class _GnuBgSession:
+    """One GNUbg process that answers many command scripts, so only the first one pays for the start.
+
+    Its evaluation cache is cleared before each script, so an answer does not depend on earlier ones.
+    A script must set every option it relies on: options stay set for the next script.
+    """
+
+    _END = 'neongammon_end'
+
+    def __init__(self, executable, timeout):
+        self._lock = threading.Lock()
+        # GNUbg needs its home folder only while it starts.
+        with tempfile.TemporaryDirectory(prefix='neongammon_gnubg_') as home:
+            self.process = subprocess.Popen(
+                [executable, '-q', '-t', '--no-rc'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, env={**os.environ, 'HOME': home})
+            weakref.finalize(self, _stop, self.process)
+            self.run('', timeout)
+
+    def run(self, cmd, timeout):
+        """Return the output of ``cmd``. A failure ends the process."""
+        stdin, stdout = self.process.stdin, self.process.stdout
+        assert stdin is not None and stdout is not None
+        lines = []
+        with self._lock:
+            timer = threading.Timer(timeout, self.process.kill)
+            timer.start()
+            try:
+                # GNUbg answers the unknown help topic with a line that names it.
+                stdin.write(f'clear cache\n{cmd}\nhelp {self._END}\n')
+                stdin.flush()
+                for line in stdout:
+                    if self._END in line:
+                        return ''.join(lines)
+                    lines.append(line)
+            except BrokenPipeError:
+                pass
+            except BaseException:
+                self.process.kill()
+                raise
+            finally:
+                timer.cancel()
+            self.process.wait()
+        raise RuntimeError(f"gnubg stopped or did not answer within {timeout} seconds:\n"
+                           f"{''.join(lines)}\ncommand:\n{cmd}")
 
 
 def _board_simple_str(checkers):

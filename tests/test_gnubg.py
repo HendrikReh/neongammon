@@ -11,6 +11,7 @@ import pytest
 
 from neongammon.gnubg import (
     GnuBgAnalyzer,
+    GnuBgPolicy,
     _board_simple_str,
     _flip_board,
     _flip_cube_owner,
@@ -860,6 +861,49 @@ class TestGnuBgAnalyzerLive(unittest.TestCase):
                     f"Best move eq mismatch: gnubg={g_cp.moves[0].equity:+.4f}, "
                     f"bgbot={b_cp.moves[0].equity:+.4f}",
                 )
+
+
+@pytest.mark.gnubg
+@pytest.mark.skipif(not _GNUBG_FOUND, reason=_NO_GNUBG)
+def test_policy_answers_do_not_depend_on_earlier_decisions():
+    start = [0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0]
+    race = [0, 2, 3, 3, 3, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, -4, -4, -4, 0, 0, 0]
+    contact = [0, 0, 0, 0, 1, 3, 2, -2, 2, 2, 0, 0, -3, 3, 0, 0, 0, -4, 0, -5, 2, 0, -1, 0, 0, 0]
+    calls = [(contact, 1, "centered", (4, 4), {}), (contact, 1, "centered", (0, 0), {}),
+             (start, 2, "player", (3, 1), {}), (start, 1, "centered", (6, 4), {"away1": 1, "away2": 1, "is_crawford": True}),
+             (race, 2, "player", (0, 0), {"max_cube_value": 2}), (race, 1, "centered", (0, 0), {}),
+             (start, 1, "centered", (3, 1), {"jacoby": False}), (start, 1, "centered", (3, 1), {}),
+             (start, 2, "player", (3, 1), {})]
+
+    def answer(policy, board, value, owner, dice, rules):
+        output = policy._hint(board, value, owner, dice, **rules)
+        return output[output.rindex("board:"):]
+
+    policy = GnuBgPolicy("3ply")
+    policy.native_plies = 1  # Results cached at another level would change the 3-ply answers.
+    for call in calls[:2]:
+        answer(policy, *call)
+    policy.native_plies = 2
+    shared, processes = [], set()
+    for board, value, owner, dice, rules in calls:
+        shared.append(answer(policy, board, value, owner, dice, rules))
+        processes.add(policy._session.process.pid)
+    alone = [answer(GnuBgPolicy("3ply"), *call) for call in calls]
+    assert shared == alone
+    assert len(processes) == 1
+
+    policy._session.process.kill()
+    policy._session.process.wait()
+    assert answer(policy, *calls[0]) == alone[0]
+
+
+@pytest.mark.parametrize("body", ["exit 3", "exec sleep 30"])
+def test_policy_reports_a_gnubg_that_does_not_answer(tmp_path, body):
+    executable = tmp_path / "gnubg"
+    executable.write_text(f"#!/bin/sh\n{body}\n")
+    executable.chmod(0o755)
+    with pytest.raises(RuntimeError, match="stopped or did not answer"):
+        GnuBgPolicy("1ply", executable, timeout=0.5).cube_action([0, 2] + [0] * 22 + [-2, 0])
 
 
 class TestRunGnubgHomeIsolation(unittest.TestCase):

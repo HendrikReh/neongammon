@@ -340,11 +340,7 @@ int MultiPlyStrategy::parallel_thread_count(int plies) const {
     } else if (n_threads < 1) {
         n_threads = 1;
     }
-    // Never request more workers than the shared pool has threads: a
-    // parallel_for caller blocks waiting for its queued chunks, so
-    // oversubscribed nested dispatch (4-ply trees nest a second level of
-    // blocking parallel_for) can otherwise fill the pool with waiting
-    // chunks and deadlock.
+    // The shared pool has one thread per core, so more workers cannot help.
     n_threads = std::min(n_threads, hw);
 
     if (plies > 1) {
@@ -444,6 +440,16 @@ int MultiPlyStrategy::best_move_index_impl(
     std::iota(survivors.begin(), survivors.end(), 0);
 
     std::vector<double> equities(n);
+    auto score_survivors = [&](int plies) {
+        const int n_surv = static_cast<int>(survivors.size());
+        const int n_threads = parallel_evaluate_ && plies > 2
+            ? std::min(parallel_thread_count(plies), n_surv) : 1;
+        get_multipy_executor().parallel_for(n_surv, n_threads, [&](int i) {
+            const int idx = survivors[i];
+            equities[idx] = compute_equity(cubeless_tree_probs(
+                candidates[idx], pre_move_board, plies, 1, /*deep_prefilter=*/true));
+        });
+    };
 
     for (const auto& step : filter_chain_) {
         if (static_cast<int>(survivors.size()) <= 1) break;
@@ -454,13 +460,7 @@ int MultiPlyStrategy::best_move_index_impl(
             base_->batch_evaluate_candidates_equity(
                 candidates, pre_move_board, equities.data());
         } else {
-            // N-ply evaluation for each survivor
-            for (int idx : survivors) {
-                auto probs = cubeless_tree_probs(
-                    candidates[idx], pre_move_board, step.ply, 1,
-                    /*deep_prefilter=*/true);
-                equities[idx] = compute_equity(probs);
-            }
+            score_survivors(step.ply);
         }
 
         // Sort survivors by equity (descending)
@@ -483,46 +483,11 @@ int MultiPlyStrategy::best_move_index_impl(
     if (survivors.size() == 1) return survivors[0];
 
     // Final evaluation: score all remaining survivors at full N-ply depth.
-    double best_nply = -1e30;
+    score_survivors(n_plies_);
     int best_idx = survivors[0];
-
-    bool use_parallel = parallel_evaluate_ && n_plies_ > 2;
-    if (use_parallel) {
-        int n_threads = std::min<int>(parallel_thread_count(n_plies_),
-                                      static_cast<int>(survivors.size()));
-        if (n_threads > 1) {
-            std::vector<double> survivor_eq(survivors.size(), -1e30);
-            get_multipy_executor().parallel_for(
-                static_cast<int>(survivors.size()), n_threads,
-                [&](int local_i) {
-                    int idx = survivors[local_i];
-                    auto probs = cubeless_tree_probs(
-                        candidates[idx], pre_move_board, n_plies_, 1,
-                        /*deep_prefilter=*/true);
-                    survivor_eq[local_i] = compute_equity(probs);
-                });
-
-            for (int i = 0; i < static_cast<int>(survivors.size()); ++i) {
-                if (survivor_eq[i] > best_nply) {
-                    best_nply = survivor_eq[i];
-                    best_idx = survivors[i];
-                }
-            }
-
-            return best_idx;
-        }
-    }
-
     for (int idx : survivors) {
-        auto probs = cubeless_tree_probs(candidates[idx], pre_move_board,
-                                         n_plies_, 1, /*deep_prefilter=*/true);
-        double eq = compute_equity(probs);
-        if (eq > best_nply) {
-            best_nply = eq;
-            best_idx = idx;
-        }
+        if (equities[idx] > equities[best_idx]) best_idx = idx;
     }
-
     return best_idx;
 }
 
