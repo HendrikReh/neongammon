@@ -54,8 +54,6 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
         0, 2, 5, 9, 14, 20,
         1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18, 19
     };
-    static constexpr int MOVE_PF_THRESH_2P = 16;
-    static constexpr int MOVE_PF_KEEP_2P   = 15;
 
     struct alignas(64) FastEpMemoSlot2P {
         std::atomic<uint64_t> seq{0};
@@ -185,11 +183,11 @@ void DirectCubefulEngine::eval_cube_2ply_multi_roots_v6(
             const int n_raw = static_cast<int>(loc_raw.size());
             if (n_raw == 0) continue;
 
-            Board pf_buf[MOVE_PF_KEEP_2P];
+            Board pf_buf[dcfn_detail::PUBEVAL_KEEP];
             const Board* eval_ptr = loc_raw.data();
             int nc = n_raw;
-            if (!rb.race && rb.regime20 < 13 && n_raw > MOVE_PF_THRESH_2P) {
-                nc = MOVE_PF_KEEP_2P;
+            if (!rb.race && rb.regime20 < 13 && n_raw > dcfn_detail::PUBEVAL_MAX_PLAYS) {
+                nc = dcfn_detail::PUBEVAL_KEEP;
                 dcfn_detail::pubeval_shortlist(eval_ptr, n_raw, nc, /*race=*/false, pf_buf);
                 eval_ptr = pf_buf;
             }

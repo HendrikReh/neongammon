@@ -667,6 +667,13 @@ NN evaluation (terminal candidates always survive):
   filter (their candidate evaluations hit the bearoff DB / cheap race NN, so
   PubEval scoring would cost more than it saves).
 
+Stage 13 uses one limit for the replies inside its searches and rollouts: a
+contact roll with more than 16 plays keeps the 15 best by PubEval, and the
+network scores those. The candidate moves at the root and backgames are not
+filtered. Before 2026-12-23 the inner nodes of its 3-ply and 4-ply search kept 4.
+PubEval is far weaker than the network and often dropped the best reply.
+[Measured effect](model-benchmarks.md#stage-13-search-and-rollout-fixes-2026-12-23)
+
 ### Move Selection Constants
 
 ```

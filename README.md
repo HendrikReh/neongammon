@@ -111,7 +111,7 @@ NeonGammon uses the **XG convention**. A raw network evaluation counts as
 | `2ply`, `3ply`, `4ply` | Searches future rolls and replies. Start with `2ply` for interactive analysis. |
 | `truncated1` | Plays 72 trials to a depth of five half-moves using 1-ply play. |
 | `truncated2` | Plays 360 trials to seven half-moves with a 2-ply first move. |
-| `truncated3` | Plays 360 trials to seven half-moves using 3-ply early, then 2-ply. |
+| `truncated3` | Plays 360 trials using 3-ply early, then 2-ply, and averages their values after 7 and 21 half-moves (`stage11r` stops at 7). |
 | `rollout` | Plays full games, with 1,296 trials by default and an optional target standard error. |
 
 [Search and move filters](docs/multi-ply.md) · [Rollout settings](docs/rollout.md) · [Python examples](docs/api.md#rollout-python-examples)

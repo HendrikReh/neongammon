@@ -83,9 +83,10 @@ _RE_EVAL_TRUNC_DEPTH: int | None = None
 # The Stage 13 presets as custom rollout settings, so one of them can be overridden.
 _NAMED_TRUNC_PARAMS = {
     "truncated2": dict(n_trials=360, truncation_depth=7, decision_ply=2,
-                       late_ply=1, late_threshold=1, cube=TrialEvalConfig(ply=2)),
-    "truncated3": dict(n_trials=360, truncation_depth=7, decision_ply=3,
-                       late_ply=2, late_threshold=2),
+                       late_ply=1, late_threshold=1, cube=TrialEvalConfig(ply=2),
+                       filter_max_moves=6, filter_threshold=0.10),
+    "truncated3": dict(n_trials=360, truncation_depth=(7, 21), decision_ply=3,
+                       late_ply=2, late_threshold=2, filter_max_moves=6, filter_threshold=0.10),
 }
 
 _DEFAULT_THRESHOLD_BREAKDOWN: tuple[float, ...] = (

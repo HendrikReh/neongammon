@@ -254,10 +254,10 @@ DirectCubeDecision DirectCubefulEngine::analyze_cube_nply(
 }
 
 DirectCubeDecision DirectCubefulEngine::analyze_cube_rollout(
-    const Board& b, const CubeInfo& ci, int level, int trials, uint32_t seed, int threads, int depth,
+    const Board& b, const CubeInfo& ci, int level, int trials, uint32_t seed, int threads, TrialStops stops,
     int decision, int late, int threshold, int leaf, int cube, int cube_late, RolloutHooks* hooks,
     double target_se, int max_batches) const {
-    return evaluate_cube_rollout(b, ci, level, trials, seed, threads, depth, decision, late,
+    return evaluate_cube_rollout(b, ci, level, trials, seed, threads, stops, decision, late,
                                  threshold, leaf, cube, cube_late, hooks, target_se, max_batches);
 }
 

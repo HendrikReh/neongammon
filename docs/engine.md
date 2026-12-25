@@ -42,7 +42,7 @@ directly. [PureTD policy](simulation.md#puretd-checker-policy)
 `DifficultyPolicy` configures an explicit opponent preset. Beginner, Casual,
 and Intermediate sample cubeful Stage 13 1-ply checker alternatives within
 a preset equity-loss limit and sometimes vary close Cube decisions. Full
-Strength uses 3-ply checker play and 2-ply cube decisions by default.
+Strength uses 3-ply checker play and cube decisions by default.
 [Opponent difficulty](simulation.md#opponent-difficulty) · [Stage 13 calibration](model-benchmarks.md#stage-13-five-point-difficultypolicy-calibration-m4-pro-2026-12-19)
 
 ### NeonDojo five-point PR benchmark
@@ -152,14 +152,15 @@ and variance reduction, and can report standard errors for the estimates.
 | --- | ---: | --- | --- |
 | `truncated1` (1T) | 72 | 5 half-moves | 1-ply |
 | `truncated2` (2T) | 360 | 7 half-moves | 2-ply for the first decision, then 1-ply. Cube and truncation evaluation use 2-ply. |
-| `truncated3` (3T) | 360 | 7 half-moves | 3-ply early, then 2-ply |
+| `truncated3` (3T) | 360 | 7 half-moves; Stage 13 averages 7 and 21 | 3-ply early, then 2-ply |
 | `rollout` (R) | 1,296 | Full by default | 1-ply by default. Depth, trial count and checker/Cube trial policies are configurable. |
 
 Default game simulation uses the policies in the first table. Rollout analysis
 is an explicit choice. With default weights, the trial policies use Stage 13
 (`stage13`, or whichever model is configured) with the configured depths. Checker rollouts filter the move list before
 spending trials. 1T filters at 1-ply. 2T, 3T and full rollouts by default
-apply a wider 1-ply prefilter followed by a tighter 2-ply filter. When more
+apply a wider 1-ply prefilter followed by a tighter 2-ply filter. Stage 13 filters
+at 3-ply there instead ([limits](rollout.md#stage-13)). When more
 than one legal candidate reaches the final filter, the analyzer aims to roll
 at least two. Cubeful analysis can also promote promising moves that were
 initially filtered out. Cube rollouts evaluate the decision branches from the

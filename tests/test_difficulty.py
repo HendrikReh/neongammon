@@ -16,10 +16,11 @@ def test_weights_favor_better_moves_and_exclude_large_errors():
 
 def test_full_strength_depths():
     policy = ng.DifficultyPolicy(ng.Difficulty.FULL_STRENGTH)
-    analyzer = ng.BgBotAnalyzer(eval_level="2ply", parallel_threads=1)
+    analyzer = ng.BgBotAnalyzer(eval_level="3ply", parallel_threads=1)
     context = {"away1": 5, "away2": 5}
-    best = ng.BgBotAnalyzer(eval_level="3ply", parallel_threads=1).checker_play(ng.STARTING_BOARD, 4, 3, **context).moves[0]
+    best = analyzer.checker_play(ng.STARTING_BOARD, 4, 3, **context).moves[0]
 
+    assert policy.cube_analyzer is policy.checker_analyzer
     assert policy.select_checker_move(ng.STARTING_BOARD, 4, 3, **context) == best.board
     assert policy.cube_decision(ng.STARTING_BOARD, **context) == analyzer.cube_decision(
         ng.STARTING_BOARD, **context
@@ -33,10 +34,10 @@ def test_full_strength_preserves_explicit_analyzer_cube_depth():
     assert policy.cube_analyzer is explicit
     assert policy.cube_analyzer._eval_level == "4ply"
 
-    # Passing checker_analyzer alone still defaults cube_analyzer to 2ply.
+    # Passing checker_analyzer alone still defaults cube_analyzer to 3ply.
     checker_only = ng.DifficultyPolicy("full_strength", checker_analyzer=explicit)
     assert checker_only.checker_analyzer is explicit
-    assert checker_only.cube_analyzer._eval_level == "2ply"
+    assert checker_only.cube_analyzer._eval_level == "3ply"
 
 
 def test_seeded_beginner_replays_through_match_simulator():

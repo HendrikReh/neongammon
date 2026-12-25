@@ -82,6 +82,9 @@ faster than full rollout because games are cut short, but less accurate because
 the truncation evaluation introduces NN bias.
 
 - `truncation_depth > 0` (e.g., 5 or 7 half-moves)
+- `truncation_depth=(7, 21)` (Stage 13 only) values each trial after both 7 and
+  21 half-moves and averages the two. Longer trials correct positions that the
+  network misjudges, but are noisier. 3T uses this pair.
 - Typical configuration: 72-360 trials
 - The truncation evaluation can use 1-ply, N-ply, or even a nested truncated
   rollout
@@ -864,6 +867,30 @@ inherits from `ultra_late_threshold`; for full rollouts where
 game, set `cubeful_late_threshold` lower (e.g. 12) to bound cube-aware
 work to the early game.
 
+### Stage 13
+
+Stage 13 has its own rollout driver (`cpp/src/direct_cubeful_rollout.cpp`). No
+double and double/take get the same dice, but each branch plays its own board:
+the play that is best with the cube in the middle can be wrong once the opponent
+owns it. The branches share evaluations while their boards agree. When they
+part, each picks its plays for its own cube state and corrects its luck with its
+own mean over the 21 rolls. The sampled dice depend on the trial and the
+half-move only, so one branch ending early leaves the dice of the other
+unchanged.
+
+For checker play, a shallower search first picks the moves worth rolling out:
+
+| Level | Screen | Moves rolled out |
+|---|---|---|
+| 1T | 1-ply | up to 5 within 0.08 of the best |
+| 2T, 3T | 3-ply | up to 6 within 0.10 |
+| `eval_level="rollout"` | 3-ply | `filter_max_moves` within `filter_threshold`, by default 5 within 0.08 |
+
+A move the screen drops is rolled out only if its screened equity still puts it
+among the first two after the rollouts. Otherwise it keeps that equity, however
+good the move is. The 2-ply screen used before dropped some of the best plays.
+[Measured effect](model-benchmarks.md#stage-13-search-and-rollout-fixes-2026-12-23)
+
 ### Strategy Construction
 
 Strategies are built from `TrialEvalConfig` at `RolloutStrategy` construction:
@@ -1504,8 +1531,8 @@ contamination.
 Step 2 has two modes, selected by the Python-side `prefilter_threshold`
 parameter on `BgBotAnalyzer` / `_RolloutAnalyzer`. This is a Python-layer
 option only — the C++ `RolloutConfig` is unaware of it. It applies to Stage 11R;
-Stage 13 screens candidates with a fixed 2-ply filter and raises `ValueError` for an
-explicit value.
+Stage 13 screens candidates with a [3-ply search](#stage-13) and raises `ValueError`
+for an explicit value.
 
 **Single-stage (`prefilter_threshold = 0`)** — the legacy filter, used by
 1T and by user-configured truncated rollouts (`eval_level="rollout"` with
@@ -1605,7 +1632,7 @@ default `parallel_threads=0`, both stages use the budget resolved from
 |-------|----------|-------------|-------------|----------|----------------|------------|-----------|
 | 1T (XG Roller) | 72 | 5 | 1 | -1 | 20 | 2 | 0 (off) |
 | 2T (XG Roller+) | 360 | 7 | 2 | 1 | 1 | 9999 | 0.15 |
-| 3T (XG Roller++) | 360 | 7 | 3 | 2 | 2 | 9999 | 0.15 |
+| 3T (XG Roller++) | 360 | 7, with Stage 13 (7, 21) | 3 | 2 | 2 | 9999 | 0.15 |
 | R (Full Rollout) | 1,296 | 0 | 1 | -1 | 20 | 9999 | 0.15 |
 
 (2T also pins cube at 2-ply early **and** late and uses a 2-ply truncation eval

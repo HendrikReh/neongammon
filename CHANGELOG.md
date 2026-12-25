@@ -26,6 +26,23 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
   readouts from upstream (`d3aa639af`), and a backgammon that cannot happen is now reported as zero there and in the
   settlement outcomes. Searches and rollouts that reach a race change too. Equities, plays and cube decisions are
   bit-identical. The new `sl_s13_cubeful.dcfn` needs this version of `bgbot_cpp`; an older build ignores the readouts.
+- **Stage 13 at 3-ply and 4-ply finds more of the best replies:** inside the search, a roll with more than five plays
+  kept only the four best by PubEval, a weak evaluator. It now keeps 15 of more than 16, as at 2-ply. 3-ply gains
+  about 0.13 PR in money and in match play. 3-ply and 4-ply need about twice the CPU time.
+- **Stage 13 rollouts play no double and double/take on separate boards:** both used the plays that are best without a
+  double, which made doubling look better than it is. Both still get the same dice. The equity after double/take
+  changes by 0.01 to 0.02 on average. No double at 1T and 2T stays the same, except by up to 0.004 where a match-score
+  rule or a cube cap ties it to double/take.
+- **Stage 13 rollouts choose their candidate moves at 3-ply:** 2T, 3T and `eval_level="rollout"` picked them at 2-ply and
+  sometimes left out the best play. 2T and 3T now roll out up to 6 moves within 0.10, not 5 within 0.08. 1T is unchanged.
+  2T checker play with 3T cubes scored 0.11 PR in money games and 0.18 in five-point matches, before the next change.
+  [How it was measured](docs/model-benchmarks.md#stage-13-search-and-rollout-fixes-2026-12-23)
+- **Stage 13's 3T values each trial twice:** after 7 half-moves, where it used to end, and after 21. It averages the
+  two. On 389 unclear cube decisions from five-point matches the loss falls by more than half. With the 3-ply change
+  above, 3T needs about four times the CPU time it did. Custom rollouts accept a pair too: `truncation_depth=(7, 21)`.
+  [Strongest setting so far](docs/simulation.md#strongest-measured-setting)
+- **`DifficultyPolicy` Full Strength decides the cube at 3-ply:** it used 2-ply. On 65 five-point matches the cube PR
+  fell from 1.78 to 0.62, as scored by Stage 11 rollouts. Pass `cube_analyzer=` for another level.
 - **Benchmark PR generators end a game on the winning move:** `scripts/generate_benchmark_pr.py` and
   `scripts/generate_cubeful_benchmark_pr.py` gave the loser one more turn, so some saved decisions came from finished
   games. The cubeful generator also stored the loser as the winner and never counted gammons or backgammons.

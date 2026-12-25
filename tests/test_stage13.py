@@ -840,10 +840,14 @@ def test_aggregate_xg_pr_overrides_start_from_the_preset(level, monkeypatch):
     preset = BgBotAnalyzer(eval_level=level).cube_action(CONTACT)
     monkeypatch.setattr(agg, "_re_eval_analyzer", None)
     monkeypatch.setattr(agg, "_RE_EVAL_LEVEL", level)
-    monkeypatch.setattr(agg, "_RE_EVAL_TRUNC_DEPTH", 7)  # the presets' own depth
+    monkeypatch.setattr(agg, "_RE_EVAL_TRUNC_DEPTH", (7, 21) if level == "truncated3" else 7)  # the presets' own
     custom = agg._get_re_eval_analyzer()
     assert custom._eval_level == "rollout"
     assert _cube_values(custom.cube_action(CONTACT)) == pytest.approx(_cube_values(preset), abs=1e-6)
+    # Both roll out as many candidate moves: the preset's six within 0.10.
+    direct = BgBotAnalyzer(eval_level=level)._direct_analyzer
+    limits = ("_filter_max_moves", "_filter_threshold")
+    assert [getattr(custom._direct_analyzer, n) for n in limits] == [getattr(direct, n) for n in limits]
 
 
 def test_aggregate_xg_pr_rolls_out_a_move_the_filter_dropped(monkeypatch):
@@ -1300,3 +1304,65 @@ def test_unknown_levels_raise_value_error(level):
             WeightConfig.from_model("stage11r"), eval_level)):
         with pytest.raises(ValueError, match="Unsupported eval_level"):
             make(eval_level=level)
+
+
+@pytest.mark.parametrize("board, dice, cube_value, cube_owner, best", [
+    ([0, 0, 0, 1, 4, -2, 4, 2, 2, 2, 0, -1, 0, 0, 0, 0, 0, -1, 0, -3, -2, -2, -3, -1, 0, 0], (3, 4), 2, "opponent",
+     [0, 1, 1, 1, 3, -2, 3, 2, 2, 2, 0, -1, 0, 0, 0, 0, 0, -1, 0, -3, -2, -2, -3, -1, 0, 0]),
+    ([0, 1, 1, 1, 4, -2, 3, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2, -3, -2, -2, -2, -2, 0, 0], (2, 4), 2, "opponent",
+     [0, 1, 2, 1, 4, -2, 3, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2, -3, -2, -2, -2, -2, 0, 0]),
+    ([1, 3, 4, 2, 2, 2, 0, 0, 0, 0, 0, 0, -1, 0, 0, -1, -1, 0, 0, -3, -2, 0, -3, -3, 0, 0], (3, 1), 4, "opponent",
+     [1, 3, 5, 0, 2, 2, 0, 0, 0, 0, 0, 0, -1, 0, 0, -1, -1, 0, 0, -3, -2, 0, -3, -3, 0, 0]),
+    ([0, -1, 0, 2, 2, 3, 3, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, -3, -2, -3, -2, 2, -2, -2, 0, 0], (1, 4), 1, "centered",
+     [0, -1, 0, 2, 3, 3, 3, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, -3, -2, -3, -2, 2, -2, -2, 0, 0]),
+])
+def test_three_ply_search_keeps_the_good_replies(board, dice, cube_value, cube_owner, best):
+    # Both benchmark referees put these moves first. With only 4 replies kept
+    # per roll, 3-ply chose moves that lose 0.023 to 0.032.
+    moves = BgBotAnalyzer(eval_level="3ply", parallel_threads=1).checker_play(
+        board, *dice, cube_value=cube_value, cube_owner=cube_owner).moves
+    assert moves[0].board == best
+
+
+def test_three_ply_truncated_rollout_averages_a_short_and_a_long_trial():
+    settings = dict(eval_level="rollout", n_trials=360, decision_ply=3, late_ply=2, late_threshold=2,
+                    truncation_ply=3, parallel_threads=4)
+    # Full rollouts put double/take at 0.68 and no double at 0.84. Trials of 7 half-moves alone double.
+    board = [0, -2, 2, -3, 2, 3, 3, 2, 0, 0, 2, 1, 0, 0, 0, 0, 0, -1, 0, -1, -3, -2, -2, -1, 0, 0]
+
+    def run(**kw):
+        return BgBotAnalyzer(**kw).cube_action(board, away1=3, away2=4)
+
+    preset, short, long = run(eval_level="truncated3", parallel_threads=4), run(**settings, truncation_depth=7), run(
+        **settings, truncation_depth=21)
+    assert short.should_double and not preset.should_double
+    for field in ("equity_nd", "equity_dt", "cubeless_equity"):
+        mean = (getattr(short, field) + getattr(long, field)) / 2
+        assert getattr(preset, field) == pytest.approx(mean, abs=1e-4)
+    assert _cube_values(run(**settings, truncation_depth=(7, 21))) == _cube_values(preset)
+
+
+@pytest.mark.parametrize("stops", [(21, 7), (1, 7), (0, 7), (7, 7), (7,), (7, 14, 21)])
+def test_two_truncation_depths_must_rise(stops):
+    with pytest.raises(ValueError, match="truncation_depth"):
+        BgBotAnalyzer(eval_level="rollout", truncation_depth=stops)
+
+
+def test_two_truncation_depths_need_stage13():
+    with pytest.raises(TypeError, match="stage13"):
+        BgBotAnalyzer(weights=WeightConfig.from_model("stage11r"), eval_level="rollout", truncation_depth=(7, 21))
+
+
+@pytest.mark.parametrize("board, dice, context, best", [
+    ([2, 0, 2, 2, 2, 2, 2, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, -2, -2, -3, -2, -2, -2, 1, 0, 0], (6, 1),
+     dict(cube_value=2, cube_owner="player", away1=5, away2=5),
+     [2, 1, 1, 2, 2, 2, 2, 2, 0, 1, 0, 0, 0, 0, 0, 0, 1, -2, -2, -3, -2, -2, -2, 1, 0, 0]),
+    ([1, 0, 0, 1, 3, 2, 2, -2, 2, 0, 0, 0, -4, 2, 2, 0, 0, 1, 0, -3, -1, 0, 0, -2, -2, 0], (4, 1),
+     dict(away1=2, away2=5),
+     [1, 0, 0, 2, 2, 2, 2, -2, 2, 1, 0, 0, -4, 1, 2, 0, 0, 1, 0, -3, -1, 0, 0, -2, -2, 0]),
+])
+def test_truncated_rollouts_screen_moves_at_three_plies(board, dice, context, best):
+    # A 2-ply screen put these moves 0.12 and 0.15 behind and never rolled them
+    # out. Both benchmark referees prefer them, by at least 0.06 and 0.02.
+    moves = BgBotAnalyzer(eval_level="truncated2").checker_play(board, *dice, **context).moves
+    assert next(m.eval_level for m in moves if m.board == best) == "Rollout"

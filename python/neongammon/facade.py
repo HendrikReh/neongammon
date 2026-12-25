@@ -423,7 +423,7 @@ def _check_direct_options(
     if options["prefilter_threshold"] is not None:
         raise ValueError(
             "prefilter_threshold is not supported by direct_cubeful models (stage13), "
-            "which screen rollout candidates with a fixed 2-ply filter; use "
+            "which screen rollout candidates with a fixed 3-ply filter; use "
             "filter_max_moves and filter_threshold with eval_level='rollout'"
         )
     # Stage 13 trials pick every move by cubeful equity at the configured
@@ -517,7 +517,9 @@ class BgBotAnalyzer:
             ``filter_max_moves`` cap (default 0.08).
         parallel_threads: Thread count (0 = auto-detect).
         n_trials: Rollout trial count.
-        truncation_depth: Rollout truncation (0 = play to completion).
+        truncation_depth: Half-moves after which a rollout trial ends (0 = play to
+            completion). With Stage 13, ``(7, 21)`` values each trial after both
+            and averages the two.
         decision_ply: Ply depth for move selection during rollout trials.
         truncation_ply: Ply depth for evaluation at the truncation point
             (-1 = same as ``decision_ply``). Only used by ``eval_level='rollout'``;
@@ -547,7 +549,7 @@ class BgBotAnalyzer:
             single-stage 1-ply TINY) for truncated1 and user-configured
             truncated rollouts. Pass an explicit value to override.
             Stage 11R only: Stage 13 screens candidates with its own fixed
-            2-ply filter and raises ``ValueError`` for an explicit value.
+            3-ply filter and raises ``ValueError`` for an explicit value.
         target_se: Adaptive stopping for ``eval_level='rollout'``. When > 0,
             batches of ``n_trials`` are added until the standard error reaches
             this value (default 0.0: one batch). On Stage 13 both the reported
@@ -566,7 +568,7 @@ class BgBotAnalyzer:
         filter_threshold: float = _UNSET,
         parallel_threads: int = 0,
         n_trials: int = _UNSET,
-        truncation_depth: int = _UNSET,
+        truncation_depth: int | tuple[int, int] = _UNSET,
         decision_ply: int = _UNSET,
         truncation_ply: int = _UNSET,
         late_ply: int = _UNSET,
@@ -632,6 +634,10 @@ class BgBotAnalyzer:
             raise TypeError(
                 "cube_late is only supported for direct_cubeful (stage13) rollouts"
             )
+        if isinstance(options["truncation_depth"], (tuple, list)):
+            raise TypeError(
+                "two truncation depths are only supported for direct_cubeful (stage13) rollouts"
+            )
         self._prefilter_threshold = _stage11r_prefilter_threshold(eval_level, options)
         # Pick trial moves by cubeful equity against the trial's cube state
         # instead of cubeless equity (see docs/rollout.md).
@@ -649,6 +655,8 @@ class BgBotAnalyzer:
         plies = _direct_rollout_plies(self._eval_level, **{name: options[name] for name in (
             "decision_ply", "late_ply", "truncation_ply", "checker", "checker_late", "cube", "cube_late")})
         is_ply_mode = self._eval_level in _FIXED_DEPTH_LEVELS
+        if self._eval_level in _ROLLOUT_PRESET_LEVELS:
+            options = {**options, "filter_max_moves": None, "filter_threshold": None}
         self._direct_analyzer = DirectCubefulAnalyzer(
             weights=self._weights,
             eval_level=self._eval_level,

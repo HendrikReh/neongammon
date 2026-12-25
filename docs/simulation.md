@@ -94,7 +94,7 @@ increasing strength are `beginner`, `casual`, `intermediate`, and
 policy per player and match to replay its choices with the same seed.
 `policy.reseed(seed)` restarts its random stream. Pass `analyzer=` and
 `cube_analyzer=` to supply the checker and cube evaluators. Full Strength
-defaults to 3-ply checker play and 2-ply cube play on one shared model.
+defaults to 3-ply checker play and cube decisions with one shared analyzer.
 The public `Policy` protocol types the direct move and cube decision methods.
 
 ```python
@@ -116,11 +116,42 @@ and `should_take` are the policy choices. The equities and optimal action
 describe the underlying analyzer's recommendation. Use `BgBotAnalyzer` for
 reviewing the player's decisions. Starting in v6.0, the four presets are
 re-calibrated for **Stage 13** (`Beginner` 25.80 PR, `Casual` 15.90 PR,
-`Intermediate` 7.57 PR, `Full Strength` 0.26 PR in five-point matches against
-Stage 13 3-ply). See the
+`Intermediate` 7.57 PR in five-point matches, scored by Stage 13 3-ply).
+`Full Strength` plays at 3-ply itself, so its 0.26 PR there only shows how it
+differs from its own search. Rollouts put 3-ply at
+[about 0.3 to 0.4 PR](model-benchmarks.md#stage-13-search-and-rollout-fixes-2026-12-23). See the
 [Stage 13 five-point difficulty calibration](model-benchmarks.md#stage-13-five-point-difficultypolicy-calibration-m4-pro-2026-12-19)
 and historical [Stage 11 profiles](model-benchmarks.md#five-point-difficulty-profiles)
 for measured PR and match conditions.
+
+### Strongest measured setting
+
+Full Strength plays at 3-ply. Rollouts are stronger and take longer. The strongest
+setting measured so far rolls out checker plays 1,296 times, values each trial after 7
+and after 21 half-moves, and decides the cube with 3T:
+
+```python
+from bgbot_cpp import TrialEvalConfig
+from neongammon import BatchModels, BgBotAnalyzer, Difficulty, DifficultyPolicy
+
+models = BatchModels()
+strongest = DifficultyPolicy(
+    Difficulty.FULL_STRENGTH,
+    checker_analyzer=BgBotAnalyzer(
+        eval_level="rollout", models=models, parallel_threads=10, n_trials=1296,
+        truncation_depth=(7, 21), truncation_ply=2,
+        decision_ply=2, late_ply=1, late_threshold=1, cube=TrialEvalConfig(ply=2),
+        filter_max_moves=10, filter_threshold=0.06,
+    ),
+    cube_analyzer=BgBotAnalyzer(eval_level="truncated3", models=models, parallel_threads=10),
+)
+```
+
+It takes about 28 core-seconds per decision on average. On old five-point matches it loses about
+half as much on close checker plays as 2T, which suggests a PR near 0.1. A test on fresh
+matches has not been graded yet. `eval_level="truncated2"` for checker plays is several
+times faster and scored 0.11 PR in money games and 0.18 in five-point matches.
+[Results and limits](model-benchmarks.md#more-trials-and-a-second-stop-2026-12-25)
 
 ## Luck-adjusted head-to-head (`neongammon.h2h`)
 

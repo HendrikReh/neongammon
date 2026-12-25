@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Mark Higgins
 //
-// Rollouts: one fused walk per trial for no double and double/take.
+// Rollouts: no double and double/take on the same dice, each on its own board.
 #include "direct_cubeful_internal.h"
 
 #include <algorithm>
@@ -62,21 +62,6 @@ struct RolloutMoments {
     }
 };
 
-struct Move1Entry {
-    std::atomic<uint8_t> state{0}; // 0=empty, 1=filling, 2=ready
-    Board b1{};
-    GameResult over1 = GameResult::NOT_OVER;
-    bool settled_pass[2]{false, false};
-    double pass_raw_sp[2]{0.0, 0.0};
-    CubefulOutcomes pass_out[2]{};
-    std::array<float, 5> pass_cl{};
-    CubeInfo ci_after[2]{};
-    double mean_unit[2]{0.0, 0.0};
-    float roll_eq[2][21]{};
-    Board chosen_pb[21]{};
-    uint8_t has_mv[21]{};
-};
-
 float gap_se_in_equity(double se, const CubeInfo& ci) {
     if (ci.is_money()) return static_cast<float>(se);
     // Both trial values are MWC. The affine offset cancels in DT - ND.
@@ -89,13 +74,28 @@ float gap_se_in_equity(double se, const CubeInfo& ci) {
 } // namespace
 
 struct DirectCubefulEngine::RolloutWalk {
+    // One branch after its first play and the opponent's cube action.
+    struct Opening {
+        Board board{};  // The opponent is on roll.
+        GameResult over = GameResult::NOT_OVER;
+        bool passed = false;  // The opponent doubled and the roller passed.
+        CubeInfo ci{};
+        double reply_mean = 0.0;
+    };
+    // What all trials with the same first roll share. The first trial fills it.
+    struct FirstRoll {
+        std::atomic<uint8_t> state{0};  // 0=empty, 1=filling, 2=ready
+        Opening branch[2];
+        RollFan replies[2];
+        std::array<float, 5> pass_cl{};
+    };
+
     int trials = 0;
     RolloutMoments branch[2], take_gap, beaver_gap;
     double out78[2][dcfn_detail::OUT_CLASSES]{};
     double cl5[5]{};
-    Board first_moves[21]{};
-    uint8_t first_has_mv[21]{};
-    Move1Entry m1_cache[21]{};
+    std::unique_ptr<RollFan[]> first_plays = std::make_unique<RollFan[]>(2);
+    std::unique_ptr<FirstRoll[]> first_rolls = std::make_unique<FirstRoll[]>(21);
     // Capped beaver only: its own walk and the per-trial values to pair.
     std::unique_ptr<RolloutWalk> beaver;
     std::vector<double> nd_trials, beaver_trials;
@@ -103,7 +103,7 @@ struct DirectCubefulEngine::RolloutWalk {
 
 DirectCubeDecision DirectCubefulEngine::evaluate_cube_rollout(
     const Board& roller_board, const CubeInfo& roller_ci, int level_code, int n_trials_override,
-    uint32_t seed, int n_inner_threads, int trunc_depth_override, int dec_ply_override,
+    uint32_t seed, int n_inner_threads, TrialStops stops, int dec_ply_override,
     int late_ply_override, int late_thresh_override, int leaf_ply_override, int cube_ply_override,
     int cube_late_ply_override, RolloutHooks* hooks, double target_se, int max_batches) const {
     const int award = dcfn_detail::exact_board_award(roller_board);
@@ -114,8 +114,10 @@ DirectCubeDecision DirectCubefulEngine::evaluate_cube_rollout(
         hooks->add_total(rollout_trial_units(roller_board, roller_ci, level_code, n_trials_override));
         hooks->report_start();
     }
-    int trunc_depth = (level_code == 0) ? 200 : ((level_code >= 2) ? 7 : 5);
-    if (trunc_depth_override >= 0) trunc_depth = (trunc_depth_override == 0) ? 200 : trunc_depth_override;
+    // Longer trials correct positions that the network misjudges, but are
+    // noisier. 3T averages a short and a long one, which share their dice.
+    if (stops.last < 0) stops = level_code == 0 ? 200 : level_code >= 3 ? TrialStops(21, 7) : level_code == 2 ? 7 : 5;
+    if (stops.last == 0) stops.last = 200;
 
     int dec_ply = (level_code >= 3) ? 3 : ((level_code == 2) ? 2 : 1);
     if (dec_ply_override > 0) dec_ply = dec_ply_override;
@@ -138,7 +140,7 @@ DirectCubeDecision DirectCubefulEngine::evaluate_cube_rollout(
     const int batch_limit = target_se > 0.0 ? std::max(1, max_batches) : 1;
     for (int batch = 1;; ++batch) {
         const auto cd = rollout_cube_fused_v6(
-            roller_board, roller_ci, n_trials, trunc_depth,
+            roller_board, roller_ci, n_trials, stops,
             dec_ply, late_ply, late_thresh, leaf_ply, cube_ply, cube_late_ply,
             seed, n_inner_threads, hooks, &walk);
         // One trial has no error estimate, so it never meets the target.
@@ -166,10 +168,12 @@ int DirectCubefulEngine::rollout_trial_units(
 std::vector<DirectMoveEval> DirectCubefulEngine::evaluate_checker_rollout(
     const Board& mover_board, int die1, int die2, const CubeInfo& mover_ci, int level_code,
     int n_trials_override, uint32_t seed, int filter_max_moves, float filter_threshold, int n_inner_threads,
-    int trunc_depth_override, int dec_ply_override, int late_ply_override, int late_thresh_override,
+    TrialStops stops, int dec_ply_override, int late_ply_override, int late_thresh_override,
     int leaf_ply_override, int cube_ply_override, int cube_late_ply_override,
     const std::vector<Board>* force_boards, RolloutHooks* hooks, double target_se, int max_batches) const {
-    const int screen_ply = (level_code >= 2 || level_code == 0) ? 2 : 1;
+    // 1T is meant to be quick. Next to any longer rollout a 3-ply screen costs
+    // little, and it misses the best play far less often than a 2-ply one.
+    const int screen_ply = level_code == 1 ? 1 : 3;
     auto moves = evaluate_checker_nply(mover_board, die1, die2, mover_ci, screen_ply, 8, 0.16f, true, nullptr, n_inner_threads);
     if (moves.size() <= 1) return moves;
 
@@ -225,7 +229,7 @@ std::vector<DirectMoveEval> DirectCubefulEngine::evaluate_checker_rollout(
         }
         const auto cd = evaluate_cube_rollout(
             opp_b, opp_ci, level_code, n_trials_override, seed, n_inner_threads,
-            trunc_depth_override, dec_ply_override, late_ply_override, late_thresh_override, leaf_ply_override,
+            stops, dec_ply_override, late_ply_override, late_thresh_override, leaf_ply_override,
             cube_ply_override, cube_late_ply_override, hooks, target_se, max_batches);
         moves[idx].equity = -cd.optimal_equity;
         moves[idx].outcomes = dcfn_detail::flip_outcomes(cd.outcomes_optimal);
@@ -262,9 +266,10 @@ std::vector<DirectMoveEval> DirectCubefulEngine::evaluate_checker_rollout(
 }
 
 DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
-    const Board& start_board, const CubeInfo& roller_ci, int n_trials, int trunc_depth, int dec_ply,
-    int late_ply, int late_thresh, int leaf_ply, int cube_ply, int cube_late_ply, uint32_t seed,
-    int n_inner_threads, RolloutHooks* hooks, RolloutWalk* walk, double* fixed_trials) const {
+    const Board& start_board, const CubeInfo& roller_ci, int n_trials, TrialStops stops, int dec_ply,
+    int late_ply, int late_thresh, int leaf_ply, int cube_ply, int cube_late_ply,
+    uint32_t seed, int n_inner_threads, RolloutHooks* hooks, RolloutWalk* walk, double* fixed_trials) const {
+    const int trunc_depth = stops.last;
     const bool is_money = roller_ci.is_money();
     const bool legal_root = can_double(roller_ci);
     // A capped beaver is a separate walk with the same seed. Only this
@@ -312,102 +317,68 @@ DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
         return sp_turn ? mean_unit : (1.0 - mean_unit);
     };
 
-    // Step-0 + Step-1 Move1Cache[21]: on-demand lock-free CAS inside the SINGLE trial dispatch!
-    // Eliminates the idle barrier between Step-1 prefill and trials (matches Stage 12!).
-
-    auto& first_moves = walk->first_moves;
-    auto& first_has_mv = walk->first_has_mv;
-    auto& m1_cache = walk->m1_cache;
-
-    // Step 0 when dec_ply <= 1: one tiny fused 21-roll pass (~0.25ms!)
+    using FirstRoll = RolloutWalk::FirstRoll;
     if (dec_ply <= 1 && first_trial == 0) {
-        float s0_eq[1][21]{};
-        float s0_mean[1]{};
-        eval_v6_21rolls_multi_ctx(start_board, &init_ci[0], 1, /*sel_ctx=*/0, s0_eq, s0_mean,
-                                  first_moves, nullptr, nullptr, first_has_mv);
+        eval_v6_21rolls_multi_ctx(start_board, init_ci, n_branches, walk->first_plays.get(), nullptr);
     }
 
-    auto ensure_move1_entry = [&](int r0) -> const Move1Entry& {
-        auto& e = m1_cache[r0];
+    auto fill_first_roll = [&](int r0, FirstRoll& e) {
+        const auto& roll = dcfn_detail::ROLLS_21[r0];
+        bool live[2]{};
+        for (int b = 0; b < n_branches; ++b) {
+            auto& o = e.branch[b];
+            Board post = start_board;  // Kept on a dance.
+            if (dec_ply <= 1) post = walk->first_plays[b].best[r0];
+            else pick_best_move_rollout(start_board, roll.d1, roll.d2, init_ci[b], dec_ply, post);
+            o.board = flip(post);
+            o.over = check_game_over(o.board);
+            o.ci = flip_cube_perspective(init_ci[b]);
+            live[b] = o.over == GameResult::NOT_OVER && trunc_depth > 1;
+        }
+        const int n = live[0] && live[1] && e.branch[0].board == e.branch[1].board ? 2 : 1;
+
+        const int first_cube_ply = (1 < late_thresh) ? cube_ply : cube_late_ply;
+        for (int b0 = 0; b0 < n_branches; b0 += n) {
+            const CubeInfo cis[2] = {e.branch[b0].ci, e.branch[1].ci};
+            const bool active[2] = {live[b0] && can_double(cis[0]), n == 2 && can_double(cis[1])};
+            if (!active[0] && !active[1]) continue;
+            DirectCubeDecision cds[2]{};
+            dcfn_v6::BoardSummaryV6 sum{};
+            eval_multi_branch_cube_v6(e.branch[b0].board, cis, active, n, first_cube_ply, /*is_leaf=*/false, cds, &sum);
+            for (int k = 0; k < n; ++k) {
+                const int b = b0 + k;
+                if (!active[k] || !cds[k].should_double) continue;
+                if (cds[k].should_take) {
+                    e.branch[b].ci = dcfn_detail::taken_cube(cis[k], cds[k].is_beaver ? 4 : 2);
+                    continue;
+                }
+                e.branch[b].passed = true;
+                live[b] = false;
+                if (want_cl && b == 0) {
+                    e.pass_cl = dcfn_detail::flip_cubeless_probs(v6_.readout_cubeless5_from_summary(sum));
+                }
+            }
+        }
+
+        if (n == 2 && live[0] && live[1]) {
+            const CubeInfo cis[2] = {e.branch[0].ci, e.branch[1].ci};
+            eval_v6_21rolls_multi_ctx(e.branch[0].board, cis, 2, e.replies, nullptr);
+        } else {
+            for (int b = 0; b < n_branches; ++b) {
+                if (live[b]) eval_v6_21rolls_multi_ctx(e.branch[b].board, &e.branch[b].ci, 1, &e.replies[b], nullptr);
+            }
+        }
+        for (int b = 0; b < n_branches; ++b) {
+            if (live[b]) e.branch[b].reply_mean = e.replies[b].mean(e.branch[b].ci);
+        }
+    };
+
+    auto ensure_first_roll = [&](int r0) -> const FirstRoll& {
+        auto& e = walk->first_rolls[r0];
         if (e.state.load(std::memory_order_acquire) == 2) return e;
         uint8_t expected = 0;
         if (e.state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
-            if (dec_ply > 1) {
-                const auto& rl = dcfn_detail::ROLLS_21[r0];
-                Board pb{};
-                first_has_mv[r0] = pick_best_move_rollout(start_board, rl.d1, rl.d2, init_ci[0], dec_ply, pb) ? 1u : 0u;
-                first_moves[r0] = pb;
-            }
-            e.b1 = first_has_mv[r0] ? flip(first_moves[r0]) : flip(start_board);
-            e.over1 = check_game_over(e.b1);
-            if (e.over1 == GameResult::NOT_OVER && trunc_depth > 1) {
-                CubeInfo m1_ci[2];
-                bool m1_act[2] = {false, false};
-                for (int b = 0; b < n_branches; ++b) {
-                    m1_ci[b] = flip_cube_perspective(init_ci[b]);
-                    m1_act[b] = true;
-                }
-
-                bool any_can_dbl = false;
-                for (int b = 0; b < n_branches; ++b) {
-                    if (can_double(m1_ci[b])) any_can_dbl = true;
-                }
-                if (any_can_dbl) {
-                    DirectCubeDecision cds1[2]{};
-                    dcfn_v6::BoardSummaryV6 sum1{};
-                    // Step 1's cube check (the opponent's first turn), at the step's cube depth.
-                    const int m1_cube_ply = (1 < late_thresh) ? cube_ply : cube_late_ply;
-                    eval_multi_branch_cube_v6(e.b1, m1_ci, m1_act, n_branches, m1_cube_ply, /*is_leaf=*/false, cds1, &sum1);
-                    for (int b = 0; b < n_branches; ++b) {
-                        if (!can_double(m1_ci[b]) || !cds1[b].should_double) continue;
-                        if (!cds1[b].should_take) {
-                            e.settled_pass[b] = true;
-                            e.pass_raw_sp[b] = sp_val_from_eq(b, 1.0f, m1_ci[b], /*sp_turn=*/false);
-                            const int dk = dcfn_detail::tier_from_cubes(basis_cv[b], m1_ci[b].cube_value);
-                            if (dk == 0) e.pass_out[b].p[4] = 1.0f;
-                            else         e.pass_out[b].p[8 + (dk - 1) * 14 + 7] = 1.0f;
-                            m1_act[b] = false;
-                        } else {
-                            m1_ci[b] = dcfn_detail::taken_cube(m1_ci[b], (cds1[b].is_beaver ? 4 : 2));
-                        }
-                    }
-                    if (want_cl && (e.settled_pass[0] || (n_branches == 2 && e.settled_pass[1]))) {
-                        const auto opp_cl = v6_.readout_cubeless5_from_summary(sum1);
-                        e.pass_cl = dcfn_detail::flip_cubeless_probs(opp_cl);
-                    }
-                }
-                for (int b = 0; b < n_branches; ++b) e.ci_after[b] = m1_ci[b];
-
-                CubeInfo vr_cis[2];
-                int vr_map[2];
-                int n_vr = 0;
-                for (int b = 0; b < n_branches; ++b) {
-                    if (m1_act[b]) {
-                        vr_map[n_vr] = b;
-                        vr_cis[n_vr++] = m1_ci[b];
-                    }
-                }
-                if (n_vr > 0) {
-                    float r_eq[2][21]{};
-                    float r_mean[2]{};
-                    eval_v6_21rolls_multi_ctx(e.b1, vr_cis, n_vr, /*sel_ctx=*/0, r_eq, r_mean,
-                                              e.chosen_pb, nullptr, nullptr, e.has_mv);
-                    for (int k = 0; k < n_vr; ++k) {
-                        const int b = vr_map[k];
-                        double mu = 0.0;
-                        for (int r = 0; r < 21; ++r) {
-                            e.roll_eq[b][r] = r_eq[k][r];
-                            const double wr = static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0;
-                            const double ur = is_money
-                                ? static_cast<double>(r_eq[k][r])
-                                : static_cast<double>(eq2mwc(r_eq[k][r], m1_ci[b].match.away1, m1_ci[b].match.away2,
-                                                             m1_ci[b].cube_value, m1_ci[b].match.is_crawford));
-                            mu += wr * ur;
-                        }
-                        e.mean_unit[b] = mu;
-                    }
-                }
-            }
+            fill_first_roll(r0, e);
             e.state.store(2, std::memory_order_release);
             return e;
         }
@@ -429,32 +400,43 @@ DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
         std::shuffle(tail.begin(), tail.end(), tail_rng);
     }
 
-    // Lock-free Step-2 fused VR cache (eliminates duplicate Step-2 evaluations across trials!)
-    struct FusedVrSlot {
+    // Trials often reach the same board on the third roll. The key covers one
+    // cube state, so a branch never reads plays ranked for the other's cube.
+    struct FanSlot {
         std::atomic<uint64_t> seq{0};
         uint64_t key = 0;
-        int8_t cur_b8[26]{};
-        uint8_t n_vr = 0;
-        double mean_unit[2]{};
-        float roll_eq[2][21]{};
-        float gap01[21]{};
-        uint8_t has_mv[21]{};
-        int8_t top0_pb8[21][26]{};
-        int8_t top1_pb8[21][26]{};
+        Board board{};
+        double mean = 0.0;
+        RollFan fan{};
     };
-    static constexpr size_t FUSED_VR_SZ = 1024;
-    static std::vector<FusedVrSlot> g_fused_vr(FUSED_VR_SZ);
+    static constexpr size_t FAN_CACHE_SIZE = 1024;
+    static std::vector<FanSlot> fan_cache(FAN_CACHE_SIZE);
 
-    auto hash_fused_vr = [&](const Board& b, const CubeInfo* cis, int n_vr) -> uint64_t {
-        uint64_t h = cur_gen * 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(n_vr);
-        for (int k = 0; k < n_vr; ++k) {
-            h ^= dcfn_detail::context_key(engine_id_, cis[k]) + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
-        }
-        for (int i = 0; i < 26; ++i) {
-            h ^= static_cast<uint64_t>(b[i] + 32);
-            h *= 0x100000001B3ULL;
-        }
-        return h ? h : 1ULL;
+    auto fan_key = [&](const Board& b, const CubeInfo& ci) -> uint64_t {
+        return dcfn_detail::context_key(engine_id_, ci) ^ (cur_gen * 0x9E3779B97F4A7C15ULL) ^
+               dcfn_detail::hash_board26_fast(b);
+    };
+    auto read_fan = [&](const Board& b, const CubeInfo& ci, int r, RollFan::Pick& out) {
+        const uint64_t key = fan_key(b, ci);
+        auto& slot = fan_cache[static_cast<size_t>(key) & (FAN_CACHE_SIZE - 1u)];
+        const uint64_t claim = dcfn_detail::claim_read(slot.seq);
+        if (!claim) return false;
+        const bool hit = slot.key == key && slot.board == b;
+        if (hit) out = slot.fan.pick(r, slot.mean);
+        slot.seq.store(claim, std::memory_order_release);
+        return hit;
+    };
+    auto store_fan = [&](const Board& b, const CubeInfo& ci, const RollFan& fan, double mean) {
+        const uint64_t key = fan_key(b, ci);
+        auto& slot = fan_cache[static_cast<size_t>(key) & (FAN_CACHE_SIZE - 1u)];
+        uint64_t seq = slot.seq.load(std::memory_order_relaxed);
+        if ((seq & 1ULL) || !slot.seq.compare_exchange_strong(
+                seq, seq + 1ULL, std::memory_order_acq_rel, std::memory_order_relaxed)) return;
+        slot.key = key;
+        slot.board = b;
+        slot.mean = mean;
+        slot.fan = fan;
+        slot.seq.store(seq + 2ULL, std::memory_order_release);
     };
 
     const int nt = std::max(1, std::min({eff_threads, n_trials, 16}));
@@ -473,12 +455,8 @@ DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
         const int wid = worker_slot_gen.fetch_add(1, std::memory_order_relaxed);
         auto& acc = w_acc[static_cast<size_t>(wid)];
 
-        float vr_eq_loc[2][21];
-        float vr_mean_eq_loc[2];
-        Board vr_top0_loc[21];
-        Board vr_top1_loc[21];
-        float vr_gap_loc[21];
-        uint8_t vr_has_loc[21];
+        RollFan fresh[2];
+        Cube2PVrReuse cube_fans;
 
         for (int tr0 = next_tr.fetch_add(chunk_sz, std::memory_order_relaxed);
              tr0 < end_trial;
@@ -492,365 +470,231 @@ DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
                 const int i36_0 = batch_tr < complete ? batch_tr % 36 : tail[batch_tr - complete];
                 const int r0 = dice.first(i36_0);
                 const int r1 = dice.second(i36_0, tr);
-                const auto& e1 = ensure_move1_entry(r0);
+                const auto& e1 = ensure_first_roll(r0);
 
-                CubeInfo cur_ci[2] = {init_ci[0], init_ci[1]};
-                bool settled[2] = {false, (n_branches < 2)};
-                double luck_sp[2] = {0.0, 0.0};
-                double raw_sp[2] = {0.0, 0.0};
-                CubefulOutcomes trial_out[2]{};
-                std::array<float, 5> trial_cl{};
-                bool has_trial_cl = false;
+                struct Branch {
+                    Board board{};
+                    CubeInfo ci{};
+                    bool live = false;
+                    double raw = 0.0, luck = 0.0;
+                    CubefulOutcomes out{};
+                };
+                Branch br[2];
+                std::array<float, 5> trial_cl{};  // Of the no-double branch.
 
-                // --- Step 0: O(1) lookup from parallel-prefilled first_moves[r0] ---
-                Board cur_b = e1.b1;
-                bool sp_turn = false;
-                if (e1.over1 != GameResult::NOT_OVER) {
-                    const int aw = static_cast<int>(e1.over1);
-                    for (int b = 0; b < n_branches; ++b) {
-                        const CubeInfo nci = flip_cube_perspective(init_ci[b]);
-                        raw_sp[b] = sp_val_from_eq(b, dcfn_detail::award_equity_norm(aw, nci), nci, false);
-                        auto next_o = dcfn_detail::terminal_award_outcomes(aw, nci);
-                        trial_out[b] = dcfn_detail::flip_outcomes(next_o);
-                        settled[b] = true;
-                    }
-                    if (want_cl) {
-                        trial_cl = dcfn_detail::flip_cubeless_probs(dcfn_detail::terminal_cubeless_probs(aw));
-                        has_trial_cl = true;
-                    }
-                } else if (trunc_depth > 1) {
-                    // --- Step 1: O(1) lookup from Move1Cache[r0] (ZERO NN calls, ZERO movegen!) ---
-                    for (int b = 0; b < n_branches; ++b) {
-                        if (e1.settled_pass[b]) {
-                            settled[b] = true;
-                            raw_sp[b] = e1.pass_raw_sp[b];
-                            trial_out[b] = e1.pass_out[b];
-                            if (want_cl && b == 0) {
-                                trial_cl = e1.pass_cl;
-                                has_trial_cl = true;
-                            }
-                        } else {
-                            cur_ci[b] = e1.ci_after[b];
-                            const double mean_sp = sp_val_from_mean_unit(b, e1.mean_unit[b], cur_ci[b], false);
-                            const double act_sp = sp_val_from_eq(b, e1.roll_eq[b][r1], cur_ci[b], false);
-                            luck_sp[b] += (act_sp - mean_sp);
-                        }
-                    }
+                // `sp`: the start player is the one the value belongs to.
+                auto settle = [&](int b, float eq, const CubefulOutcomes& out, bool sp) {
+                    auto& x = br[b];
+                    x.raw = sp_val_from_eq(b, eq, x.ci, sp);
+                    x.out = dcfn_detail::shift_outcomes_by_tiers(
+                        sp ? out : dcfn_detail::flip_outcomes(out),
+                        dcfn_detail::tier_from_cubes(basis_cv[b], x.ci.cube_value), init_ci[b]);
+                    x.live = false;
+                };
+                auto set_cubeless = [&](const std::array<float, 5>& p, bool sp) {
+                    trial_cl = sp ? p : dcfn_detail::flip_cubeless_probs(p);
+                };
+                // The board and cube are already those of the next roller.
+                auto finish_game = [&](int b, GameResult over, bool sp) {
+                    const int award = static_cast<int>(over);
+                    settle(b, dcfn_detail::award_equity_norm(award, br[b].ci),
+                           dcfn_detail::terminal_award_outcomes(award, br[b].ci), sp);
+                    if (want_cl && b == 0) set_cubeless(dcfn_detail::terminal_cubeless_probs(award), sp);
+                };
+                auto drop = [&](int b, bool sp) {
+                    CubefulOutcomes cash{};
+                    cash.p[0] = 1.0f;
+                    settle(b, 1.0f, cash, sp);
+                };
+                auto play = [&](int b, const Board& post, bool sp) {
+                    br[b].board = flip(post);
+                    br[b].ci = flip_cube_perspective(br[b].ci);
+                    const GameResult over = check_game_over(br[b].board);
+                    if (over != GameResult::NOT_OVER) finish_game(b, over, !sp);
+                };
+                auto add_luck = [&](int b, float actual, double mean, bool sp) {
+                    br[b].luck += sp_val_from_eq(b, actual, br[b].ci, sp)
+                                - sp_val_from_mean_unit(b, mean, br[b].ci, sp);
+                };
+                auto same_board = [&]() { return br[0].live && br[1].live && br[0].board == br[1].board; };
+                auto same_state = [&]() { return same_board() && dcfn_detail::same_cube_slot_ci(br[0].ci, br[1].ci); };
 
-                    if (!settled[0] || !settled[1]) {
-                        const Board next_b2 = e1.has_mv[r1] ? flip(e1.chosen_pb[r1]) : flip(cur_b);
-                        const GameResult over2 = check_game_over(next_b2);
-                        if (over2 != GameResult::NOT_OVER) {
-                            const int aw = static_cast<int>(over2);
-                            for (int b = 0; b < n_branches; ++b) {
-                                if (settled[b]) continue;
-                                const CubeInfo nci = flip_cube_perspective(cur_ci[b]);
-                                raw_sp[b] = sp_val_from_eq(b, dcfn_detail::award_equity_norm(aw, nci), nci, true);
-                                auto next_o = dcfn_detail::terminal_award_outcomes(aw, nci);
-                                const int dk = dcfn_detail::tier_from_cubes(basis_cv[b], cur_ci[b].cube_value);
-                                trial_out[b] = dcfn_detail::shift_outcomes_by_tiers(next_o, dk, init_ci[b]);
-                                settled[b] = true;
-                            }
-                            if (want_cl && !has_trial_cl) {
-                                trial_cl = dcfn_detail::terminal_cubeless_probs(aw);
-                                has_trial_cl = true;
-                            }
-                        } else {
-                            cur_b = next_b2;
-                            for (int b = 0; b < n_branches; ++b) {
-                                if (!settled[b]) cur_ci[b] = flip_cube_perspective(cur_ci[b]);
-                            }
-                            sp_turn = true;
-                        }
-                    }
-
-                    // --- Steps 2..trunc_depth-1 ---
-                    for (int step = 2; step < trunc_depth && (!settled[0] || !settled[1]); ++step) {
-                        // Phase 1: Fused multi-branch cube check (shared summary + tight -0.025 escalation + 2P VR reuse!)
-                        bool act_dbl[2] = {false, false};
-                        bool alive_now[2] = {!settled[0], (n_branches == 2 && !settled[1])};
-                        bool any_dbl = false;
-                        for (int b = 0; b < n_branches; ++b) {
-                            if (!settled[b] && can_double(cur_ci[b])) {
-                                act_dbl[b] = true;
-                                any_dbl = true;
-                            }
-                        }
-                        Cube2PVrReuse vr2p{};
-                        int post_q_slot[2] = {-1, -1};
-                        bool any_beav = false;
-                        if (any_dbl) {
-                            DirectCubeDecision cds[2]{};
-                            dcfn_v6::BoardSummaryV6 sum_c{};
-                            const int step_cube_ply = (step < late_thresh) ? cube_ply : cube_late_ply;
-                            eval_multi_branch_cube_v6(
-                                cur_b, cur_ci, act_dbl, n_branches, step_cube_ply, /*is_leaf=*/false,
-                                cds, &sum_c, alive_now, (step_cube_ply == 2) ? &vr2p : nullptr);
-                            for (int b = 0; b < n_branches; ++b) {
-                                if (settled[b]) continue;
-                                if (!act_dbl[b] || !cds[b].should_double) {
-                                    post_q_slot[b] = vr2p.nd_slot[b];
-                                    continue;
-                                }
-                                if (!cds[b].should_take) {
-                                    raw_sp[b] = sp_val_from_eq(b, 1.0f, cur_ci[b], sp_turn);
-                                    const int dk = dcfn_detail::tier_from_cubes(basis_cv[b], cur_ci[b].cube_value);
-                                    if (dk == 0) trial_out[b].p[sp_turn ? 0 : 4] = 1.0f;
-                                    else         trial_out[b].p[8 + (dk - 1) * 14 + (sp_turn ? 0 : 7)] = 1.0f;
-                                    if (want_cl && b == 0 && !has_trial_cl) {
-                                        const auto cl_c = v6_.readout_cubeless5_from_summary(sum_c);
-                                        trial_cl = sp_turn ? cl_c : dcfn_detail::flip_cubeless_probs(cl_c);
-                                        has_trial_cl = true;
-                                    }
-                                    settled[b] = true;
-                                } else {
-                                    if (cds[b].is_beaver) any_beav = true;
-                                    cur_ci[b] = dcfn_detail::taken_cube(cur_ci[b], (cds[b].is_beaver ? 4 : 2));
-                                    post_q_slot[b] = cds[b].is_beaver ? -1 : vr2p.tk_slot[b];
-                                }
-                            }
-                            if (settled[0] && settled[1]) break;
-                        }
-
-                        const int d1 = static_cast<int>(rng() % 6) + 1;
-                        const int d2 = static_cast<int>(rng() % 6) + 1;
-                        const int r_actual = dcfn_detail::DICE_PAIR_TO_R21[d1][d2];
-
-                        // Phase 2 & 3: Fused multi-branch 21-roll VR + Top-2 move handoff!
-                        CubeInfo vr_cis[2];
-                        int vr_map[2];
-                        int n_vr = 0;
-                        for (int b = 0; b < n_branches; ++b) {
-                            if (!settled[b]) {
-                                vr_map[n_vr] = b;
-                                vr_cis[n_vr++] = cur_ci[b];
-                            }
-                        }
-
-                        double mean_u[2]{0.0, 0.0};
-                        float act_eq[2]{0.0f, 0.0f};
-                        Board top0_r{}, top1_r{};
-                        float gap01_r = 1e9f;
-                        uint8_t hm_r = 0;
-                        bool vr_hit = false;
-
-                        // Free VR reuse when Phase 1 already ran 2P eval_v6_21rolls_multi_ctx on this exact board!
-                        if (vr2p.valid && !any_beav && post_q_slot[vr_map[0]] == vr2p.sel_q) {
-                            bool all_have_slot = true;
-                            for (int k = 0; k < n_vr; ++k) {
-                                if (post_q_slot[vr_map[k]] < 0) { all_have_slot = false; break; }
-                            }
-                            if (all_have_slot) {
-                                for (int k = 0; k < n_vr; ++k) {
-                                    const int qs = post_q_slot[vr_map[k]];
-                                    double mu = 0.0;
-                                    for (int r = 0; r < 21; ++r) {
-                                        const double wr = static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0;
-                                        const double ur = is_money
-                                            ? static_cast<double>(vr2p.roll_eq[qs][r])
-                                            : static_cast<double>(eq2mwc(vr2p.roll_eq[qs][r], vr_cis[k].match.away1, vr_cis[k].match.away2,
-                                                                         vr_cis[k].cube_value, vr_cis[k].match.is_crawford));
-                                        mu += wr * ur;
-                                    }
-                                    mean_u[k] = mu;
-                                    act_eq[k] = vr2p.roll_eq[qs][r_actual];
-                                }
-                                top0_r = vr2p.top0_pb[r_actual];
-                                top1_r = vr2p.top1_pb[r_actual];
-                                gap01_r = vr2p.gap01[r_actual];
-                                hm_r = vr2p.has_mv[r_actual];
-                                vr_hit = true;
-                            }
-                        }
-
-                        const bool use_vr_cache = (!vr_hit && step == 2 && end_trial >= 288);
-                        uint64_t vk = 0;
-                        FusedVrSlot* vslot = nullptr;
-                        if (use_vr_cache) {
-                            vk = hash_fused_vr(cur_b, vr_cis, n_vr);
-                            vslot = &g_fused_vr[static_cast<size_t>(vk) & (FUSED_VR_SZ - 1u)];
-                            const uint64_t s1 = dcfn_detail::claim_read(vslot->seq);
-                            if (s1) {
-                                const uint64_t kr = vslot->key;
-                                const uint8_t nvr_r = vslot->n_vr;
-                                double mu_r[2] = {vslot->mean_unit[0], vslot->mean_unit[1]};
-                                float eq_r[2] = {vslot->roll_eq[0][r_actual], vslot->roll_eq[1][r_actual]};
-                                const float gp_r = vslot->gap01[r_actual];
-                                const uint8_t h_r = vslot->has_mv[r_actual];
-                                int8_t cb_r[26], p0_r[26], p1_r[26];
-                                std::memcpy(cb_r, vslot->cur_b8, 26);
-                                std::memcpy(p0_r, vslot->top0_pb8[r_actual], 26);
-                                std::memcpy(p1_r, vslot->top1_pb8[r_actual], 26);
-                                vslot->seq.store(s1, std::memory_order_release);
-                                if (kr == vk && nvr_r == static_cast<uint8_t>(n_vr)) {
-                                    bool same_b = true;
-                                    for (int q = 0; q < 26; ++q) {
-                                        if (cb_r[q] != static_cast<int8_t>(cur_b[q])) { same_b = false; break; }
-                                    }
-                                    if (same_b) {
-                                        for (int k = 0; k < n_vr; ++k) {
-                                            mean_u[k] = mu_r[k];
-                                            act_eq[k] = eq_r[k];
-                                        }
-                                        gap01_r = gp_r;
-                                        hm_r = h_r;
-                                        if (h_r) {
-                                            for (int q = 0; q < 26; ++q) {
-                                                top0_r[q] = static_cast<int>(p0_r[q]);
-                                                top1_r[q] = static_cast<int>(p1_r[q]);
-                                            }
-                                        }
-                                        vr_hit = true;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (!vr_hit) {
-                            eval_v6_21rolls_multi_ctx(
-                                cur_b, vr_cis, n_vr, /*sel_ctx=*/0,
-                                vr_eq_loc, vr_mean_eq_loc,
-                                vr_top0_loc, vr_top1_loc, vr_gap_loc, vr_has_loc);
-                            for (int k = 0; k < n_vr; ++k) {
-                                double mu = 0.0;
-                                for (int r = 0; r < 21; ++r) {
-                                    const double wr = static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0;
-                                    const double ur = is_money
-                                        ? static_cast<double>(vr_eq_loc[k][r])
-                                        : static_cast<double>(eq2mwc(vr_eq_loc[k][r], vr_cis[k].match.away1, vr_cis[k].match.away2,
-                                                                     vr_cis[k].cube_value, vr_cis[k].match.is_crawford));
-                                    mu += wr * ur;
-                                }
-                                mean_u[k] = mu;
-                                act_eq[k] = vr_eq_loc[k][r_actual];
-                            }
-                            top0_r = vr_top0_loc[r_actual];
-                            top1_r = vr_top1_loc[r_actual];
-                            gap01_r = vr_gap_loc[r_actual];
-                            hm_r = vr_has_loc[r_actual];
-
-                            if (use_vr_cache && vslot) {
-                                uint64_t cur_s = vslot->seq.load(std::memory_order_relaxed);
-                                if ((cur_s & 1ULL) == 0ULL &&
-                                    vslot->seq.compare_exchange_strong(cur_s, cur_s + 1ULL, std::memory_order_acq_rel, std::memory_order_relaxed))
-                                {
-                                    vslot->key = vk;
-                                    vslot->n_vr = static_cast<uint8_t>(n_vr);
-                                    for (int q = 0; q < 26; ++q) vslot->cur_b8[q] = static_cast<int8_t>(cur_b[q]);
-                                    for (int k = 0; k < n_vr; ++k) {
-                                        vslot->mean_unit[k] = mean_u[k];
-                                        std::memcpy(vslot->roll_eq[k], vr_eq_loc[k], 21 * sizeof(float));
-                                    }
-                                    std::memcpy(vslot->gap01, vr_gap_loc, 21 * sizeof(float));
-                                    std::memcpy(vslot->has_mv, vr_has_loc, 21);
-                                    for (int r = 0; r < 21; ++r) {
-                                        if (vr_has_loc[r]) {
-                                            for (int q = 0; q < 26; ++q) {
-                                                vslot->top0_pb8[r][q] = static_cast<int8_t>(vr_top0_loc[r][q]);
-                                                vslot->top1_pb8[r][q] = static_cast<int8_t>(vr_top1_loc[r][q]);
-                                            }
-                                        }
-                                    }
-                                    vslot->seq.store(cur_s + 2ULL, std::memory_order_release);
-                                }
-                            }
-                        }
-
-                        for (int k = 0; k < n_vr; ++k) {
-                            const int b = vr_map[k];
-                            const double mean_sp = sp_val_from_mean_unit(b, mean_u[k], cur_ci[b], sp_turn);
-                            const double act_sp = sp_val_from_eq(b, act_eq[k], cur_ci[b], sp_turn);
-                            luck_sp[b] += (act_sp - mean_sp);
-                        }
-
-                        // Phase 4: Zero-redundancy move pick from VR top-2!
-                        // In pure 6-pt bearoff (both sides in home board, zero contact), cap move ply at 2P
-                        // (~0.02 PR pure-race NN, ~10x faster than 3P on late bearoff half-moves!).
-                    const int cur_ply = dcfn_detail::rollout_move_ply(cur_b, step < late_thresh ? dec_ply : late_ply);
-                        Board chosen_post = top0_r;
-                        if (hm_r && cur_ply > 1 && gap01_r <= 0.03f) {
-                            chosen_post = pick_best_move_from_top2(top0_r, top1_r, gap01_r, vr_cis[0], cur_ply);
-                        }
-
-                        const Board next_b = hm_r ? flip(chosen_post) : flip(cur_b);
-                        const GameResult over = check_game_over(next_b);
-                        if (over != GameResult::NOT_OVER) {
-                            const int aw = static_cast<int>(over);
-                            for (int b = 0; b < n_branches; ++b) {
-                                if (settled[b]) continue;
-                                const CubeInfo nci = flip_cube_perspective(cur_ci[b]);
-                                raw_sp[b] = sp_val_from_eq(b, dcfn_detail::award_equity_norm(aw, nci), nci, !sp_turn);
-                                auto next_o = dcfn_detail::terminal_award_outcomes(aw, nci);
-                                auto sp_o = (!sp_turn) ? next_o : dcfn_detail::flip_outcomes(next_o);
-                                const int dk = dcfn_detail::tier_from_cubes(basis_cv[b], cur_ci[b].cube_value);
-                                trial_out[b] = dcfn_detail::shift_outcomes_by_tiers(sp_o, dk, init_ci[b]);
-                                settled[b] = true;
-                            }
-                            if (want_cl && !has_trial_cl) {
-                                const auto next_cl = dcfn_detail::terminal_cubeless_probs(aw);
-                                trial_cl = (!sp_turn) ? next_cl : dcfn_detail::flip_cubeless_probs(next_cl);
-                                has_trial_cl = true;
-                            }
-                            break;
-                        }
-                        cur_b = next_b;
-                        for (int b = 0; b < n_branches; ++b) {
-                            if (!settled[b]) cur_ci[b] = flip_cube_perspective(cur_ci[b]);
-                        }
-                        sp_turn = !sp_turn;
-                    }
-                } else {
-                    // trunc_depth == 1: flip cube perspective to Step-1 board before leaf eval
-                    for (int b = 0; b < n_branches; ++b) cur_ci[b] = flip_cube_perspective(init_ci[b]);
-                }
-
-                // --- Fused Leaf Truncation (shared summary & shared 2P/3P tree for surviving branches!) ---
-                if (!settled[0] || !settled[1]) {
-                    bool leaf_act[2] = {!settled[0], (n_branches == 2 && !settled[1])};
-                    DirectCubeDecision cds_leaf[2]{};
-                    dcfn_v6::BoardSummaryV6 sum_leaf{};
-                    eval_multi_branch_cube_v6(cur_b, cur_ci, leaf_act, n_branches, leaf_ply, /*is_leaf=*/true, cds_leaf, &sum_leaf);
-                    for (int b = 0; b < n_branches; ++b) {
-                        if (!leaf_act[b]) continue;
-                        raw_sp[b] = sp_val_from_eq(b, cds_leaf[b].optimal_equity, cur_ci[b], sp_turn);
-                        CubefulOutcomes opt_o{};
-                        if (!cds_leaf[b].should_double) {
-                            auto& cctx_o = get_compiled_ctx_v6(cur_ci[b], /*ica=*/false);
-                            eval_summary_v6(sum_leaf, cctx_o, cur_ci[b], &opt_o);
-                        } else if (!cds_leaf[b].should_take) {
-                            opt_o.start_cube = std::max(1, cur_ci[b].cube_value);
-                            opt_o.start_owner = dcfn_detail::owner_to_code(cur_ci[b].owner);
-                            opt_o.p[0] = 1.0f;
-                        } else {
-                            const CubeInfo tk_o = dcfn_detail::taken_cube(cur_ci[b], cds_leaf[b].is_beaver ? 4 : 2);
-                            auto& cctx_o = get_compiled_ctx_v6(tk_o, /*ica=*/false);
-                            CubefulOutcomes raw_tk_o{};
-                            eval_summary_v6(sum_leaf, cctx_o, tk_o, &raw_tk_o);
-                            opt_o = dcfn_detail::shift_outcomes_by_tiers(raw_tk_o, cds_leaf[b].is_beaver ? 2 : 1, cur_ci[b]);
-                        }
-                        auto sp_o = sp_turn ? opt_o : dcfn_detail::flip_outcomes(opt_o);
-                        const int dk = dcfn_detail::tier_from_cubes(basis_cv[b], cur_ci[b].cube_value);
-                        trial_out[b] = dcfn_detail::shift_outcomes_by_tiers(sp_o, dk, init_ci[b]);
-                    }
-                    if (want_cl && !has_trial_cl) {
-                        const auto cl_l = v6_.readout_cubeless5_from_summary(sum_leaf);
-                        trial_cl = sp_turn ? cl_l : dcfn_detail::flip_cubeless_probs(cl_l);
-                        has_trial_cl = true;
+                // --- Steps 0 and 1 come from the first roll's entry ---
+                for (int b = 0; b < n_branches; ++b) {
+                    const auto& o = e1.branch[b];
+                    br[b].board = o.board;
+                    br[b].ci = o.ci;
+                    br[b].live = true;
+                    if (o.over != GameResult::NOT_OVER) {
+                        finish_game(b, o.over, false);
+                    } else if (o.passed) {
+                        drop(b, false);
+                        if (b == 0) trial_cl = e1.pass_cl;
+                    } else if (trunc_depth > 1) {
+                        add_luck(b, e1.replies[b].eq[r1], o.reply_mean, false);
+                        play(b, e1.replies[b].best[r1], false);
                     }
                 }
 
-                const double nd = raw_sp[0] - luck_sp[0];
+                // One half-move of the `n` branches from `b0` on, which share a board.
+                auto half_move = [&](int b0, int n, int step, int r) {
+                    const bool sp = step % 2 == 0;
+                    const Board board = br[b0].board;
+                    const int step_cube_ply = (step < late_thresh) ? cube_ply : cube_late_ply;
+                    int slot[2] = {-1, -1};
+
+                    const bool active[2] = {can_double(br[b0].ci), n == 2 && can_double(br[1].ci)};
+                    if (active[0] || active[1]) {
+                        const bool twins = n == 2 && same_state();
+                        const CubeInfo cis[2] = {br[b0].ci, br[1].ci};
+                        const bool alive[2] = {true, n == 2 && !twins};
+                        Cube2PVrReuse* fans = (step_cube_ply == 2) ? &cube_fans : nullptr;
+                        DirectCubeDecision cds[2]{};
+                        dcfn_v6::BoardSummaryV6 sum{};
+                        eval_multi_branch_cube_v6(board, cis, active, twins ? 1 : n, step_cube_ply,
+                                                  /*is_leaf=*/false, cds, &sum, alive, fans);
+                        for (int k = 0; k < n; ++k) {
+                            const int b = b0 + k;
+                            const int j = twins ? 0 : k;
+                            if (fans) slot[k] = fans->nd_slot[j];
+                            if (!active[k] || !cds[j].should_double) continue;
+                            if (cds[j].should_take) {
+                                br[b].ci = dcfn_detail::taken_cube(br[b].ci, cds[j].is_beaver ? 4 : 2);
+                                slot[k] = (fans && !cds[j].is_beaver) ? fans->tk_slot[j] : -1;
+                            } else {
+                                drop(b, sp);
+                                if (want_cl && b == 0) set_cubeless(v6_.readout_cubeless5_from_summary(sum), sp);
+                            }
+                        }
+                    }
+
+                    // The rolls of this board: from the cube decision, the cache or the network.
+                    const bool twins = n == 2 && same_state();
+                    const bool use_cache = step == 2 && end_trial >= 288;
+                    RollFan::Pick picks[2];
+                    int todo[2];
+                    int n_todo = 0;
+                    for (int k = 0; k < (twins ? 1 : n); ++k) {
+                        const auto& x = br[b0 + k];
+                        if (!x.live) continue;
+                        if (slot[k] >= 0) {
+                            const auto& fan = cube_fans.fan[slot[k]];
+                            picks[k] = fan.pick(r, fan.mean(x.ci));
+                        } else if (!use_cache || !read_fan(board, x.ci, r, picks[k])) {
+                            todo[n_todo++] = k;
+                        }
+                    }
+                    if (n_todo > 0) {
+                        CubeInfo cis[2];
+                        for (int j = 0; j < n_todo; ++j) cis[j] = br[b0 + todo[j]].ci;
+                        eval_v6_21rolls_multi_ctx(board, cis, n_todo, fresh, nullptr);
+                        for (int j = 0; j < n_todo; ++j) {
+                            const double mean = fresh[j].mean(cis[j]);
+                            picks[todo[j]] = fresh[j].pick(r, mean);
+                            if (use_cache) store_fan(board, cis[j], fresh[j], mean);
+                        }
+                    }
+
+                    // A pure 6-point bearoff needs no more than 2-ply plays.
+                    const int ply = dcfn_detail::rollout_move_ply(board, step < late_thresh ? dec_ply : late_ply);
+                    Board post{};
+                    for (int k = 0; k < n; ++k) {
+                        const int b = b0 + k;
+                        if (!br[b].live) continue;
+                        const auto& pick = picks[twins ? 0 : k];
+                        add_luck(b, pick.eq, pick.mean, sp);
+                        if (k == 0 || !twins) {
+                            post = pick_best_move_from_top2(pick.best, pick.second, pick.gap, br[b].ci, ply);
+                        }
+                        play(b, post, sp);
+                    }
+                };
+
+                auto next_roll = [&](int step) {
+                    // Both branches get this roll, whatever they played before.
+                    const int d1 = static_cast<int>(rng() % 6) + 1;
+                    const int d2 = static_cast<int>(rng() % 6) + 1;
+                    const int r = dcfn_detail::DICE_PAIR_TO_R21[d1][d2];
+                    const int n = same_board() ? 2 : 1;
+                    for (int b0 = 0; b0 < n_branches; b0 += n) {
+                        if (br[b0].live) half_move(b0, n, step, r);
+                    }
+                };
+
+                // Truncation: the value of every branch still in play.
+                auto stop = [&](int depth) {
+                    const bool leaf_sp = depth % 2 == 0;
+                    const int n_leaf = same_board() ? 2 : 1;
+                    for (int b0 = 0; b0 < n_branches; b0 += n_leaf) {
+                        if (!br[b0].live) continue;
+                        const bool twins = n_leaf == 2 && same_state();
+                        const CubeInfo cis[2] = {br[b0].ci, br[1].ci};
+                        const bool active[2] = {true, n_leaf == 2 && !twins};
+                        DirectCubeDecision cds[2]{};
+                        dcfn_v6::BoardSummaryV6 sum{};
+                        eval_multi_branch_cube_v6(br[b0].board, cis, active, twins ? 1 : n_leaf, leaf_ply,
+                                                  /*is_leaf=*/true, cds, &sum);
+                        for (int k = 0; k < n_leaf; ++k) {
+                            const int b = b0 + k;
+                            const auto& cd = cds[twins ? 0 : k];
+                            CubefulOutcomes out{};
+                            if (!cd.should_double) {
+                                eval_summary_v6(sum, get_compiled_ctx_v6(cis[k], /*ica=*/false), cis[k], &out);
+                            } else if (!cd.should_take) {
+                                out.p[0] = 1.0f;
+                            } else {
+                                const CubeInfo taken = dcfn_detail::taken_cube(cis[k], cd.is_beaver ? 4 : 2);
+                                CubefulOutcomes taken_out{};
+                                eval_summary_v6(sum, get_compiled_ctx_v6(taken, /*ica=*/false), taken, &taken_out);
+                                out = dcfn_detail::shift_outcomes_by_tiers(taken_out, cd.is_beaver ? 2 : 1, cis[k]);
+                            }
+                            settle(b, cd.optimal_equity, out, leaf_sp);
+                            if (want_cl && b == 0) set_cubeless(v6_.readout_cubeless5_from_summary(sum), leaf_sp);
+                        }
+                    }
+                };
+
+                Branch first[2];
+                std::array<float, 5> first_cl{};
+                for (int step = 2; step < trunc_depth && (br[0].live || br[1].live); ++step) {
+                    if (step == stops.first) {
+                        // Value the trial here, then play on as if it had not stopped.
+                        const Branch open[2] = {br[0], br[1]};
+                        stop(step);
+                        for (int b = 0; b < 2; ++b) {
+                            first[b] = br[b];
+                            br[b] = open[b];
+                            first[b].live = open[b].live;
+                        }
+                        first_cl = trial_cl;
+                    }
+                    next_roll(step);
+                }
+                stop(trunc_depth);
+                for (int b = 0; b < 2; ++b) {
+                    if (!first[b].live) continue;
+                    br[b].raw = 0.5 * (first[b].raw + br[b].raw);
+                    br[b].luck = 0.5 * (first[b].luck + br[b].luck);
+                    for (int k = 0; k < dcfn_detail::OUT_CLASSES; ++k) {
+                        br[b].out.p[k] = 0.5f * (first[b].out.p[k] + br[b].out.p[k]);
+                    }
+                }
+                if (first[0].live) {
+                    for (int k = 0; k < 5; ++k) trial_cl[k] = 0.5f * (first_cl[k] + trial_cl[k]);
+                }
+
+                const double nd = br[0].raw - br[0].luck;
                 if (fixed_trials) fixed_trials[tr] = nd;
                 if (legal_root) {
-                    const double tk = raw_sp[1] - luck_sp[1];
+                    const double tk = br[1].raw - br[1].luck;
                     acc.take_gap.add((is_money ? 2.0 : 1.0) * tk - nd, r0);
                     if (capped_beaver) nd_trials[tr] = nd;
                     else if (can_beaver(roller_ci)) acc.beaver_gap.add(4.0 * tk - nd, r0);
                 }
                 for (int b = 0; b < n_branches; ++b) {
-                    acc.branch[b].add(raw_sp[b] - luck_sp[b], r0);
+                    acc.branch[b].add(br[b].raw - br[b].luck, r0);
                     for (int k = 0; k < dcfn_detail::OUT_CLASSES; ++k) {
-                        acc.out78[b][k] += static_cast<double>(trial_out[b].p[k]);
+                        acc.out78[b][k] += static_cast<double>(br[b].out.p[k]);
                     }
                 }
                 if (want_cl) {
@@ -936,7 +780,7 @@ DirectCubeDecision DirectCubefulEngine::rollout_cube_fused_v6(
         bc.cube_value *= 2;
         // A beaver leaves the opponent owning the cube, so this call
         // has one fixed branch and cannot recursively offer a double.
-        bv = rollout_cube_fused_v6(start_board, bc, n_trials, trunc_depth,
+        bv = rollout_cube_fused_v6(start_board, bc, n_trials, stops,
             dec_ply, late_ply, late_thresh, leaf_ply, cube_ply, cube_late_ply,
             seed, n_inner_threads, hooks, walk->beaver.get(), bv_trials.data());
         bv_eq = 4.0f * bv.equity_nd;
