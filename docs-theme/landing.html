@@ -12,7 +12,7 @@
 </div>
 <section class="frame intro-grid" aria-labelledby="headline">
   <div class="pitch">
-    <a class="tag" href="https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0">v6.0.0<span>Python · C++</span></a>
+    <a class="tag" href="https://github.com/HendrikReh/neongammon/releases/tag/v7.0.0">v7.0.0<span>Python · C++</span></a>
     <h1 id="headline">Which move<br> <span>is stronger<svg viewBox="0 0 310 20" preserveAspectRatio="none" aria-hidden="true">
       <path fill="currentColor" d="M1 14Q122-5 271 4q26 2 38 7l-6 2 4 3C212 4 81 10 8 19l-7-2 5-2Z"/>
       <path fill="none" stroke="currentColor" stroke-width="2" d="M25 19Q147 2 277 11"/>
@@ -51,16 +51,16 @@
 <section class="frame split" id="quickstart">
   <div>
     <h2>Try an opening 3–1</h2>
-    <p>Use an Apple Silicon Mac (<strong>M2 or later</strong>) with macOS 14 or later and native Python 3.10–3.14. These commands create a Python 3.12 environment and install the matching wheel from the <a href="https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0">6.0.0 release</a> (Apple M1 users should stay on <a href="https://github.com/HendrikReh/neongammon/releases/tag/v5.0.0">v5.0.0</a>).</p>
+    <p>Use an Apple Silicon Mac (<strong>M2 or later</strong>) with macOS 14 or later and native Python 3.10–3.14. These commands create a Python 3.12 environment and install the matching wheel from the <a href="https://github.com/HendrikReh/neongammon/releases/tag/v7.0.0">7.0.0 release</a> (Apple M1 users should stay on <a href="https://github.com/HendrikReh/neongammon/releases/tag/v5.0.0">v5.0.0</a>).</p>
     <p>Look for <code>PROBE OK</code>, then compare the top three plays. The Stage 13 and Stage 11R weights and bearoff database come with the wheel.</p>
   </div>
   <div class="demo">
     <h3>Terminal · Python 3.12</h3>
     <pre><code id="commands">python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl
+wheel=neongammon-7.0.0-cp312-cp312-macosx_14_0_arm64.whl
 python -m pip install --only-binary=:all: \
-  "https://github.com/HendrikReh/neongammon/releases/download/v6.0.0/$wheel"
+  "https://github.com/HendrikReh/neongammon/releases/download/v7.0.0/$wheel"
 python -m neongammon probe --level 2ply --threads 2
 python -m neongammon eval --dice 3 1 --level 2ply --top 3</code></pre>
     <button type="button" id="copy-commands" hidden aria-live="polite">Copy commands</button>

@@ -1,5 +1,6 @@
 # C++ build artifacts
 build/
+build-asan/
 cmake-build-*/
 *.o
 *.so

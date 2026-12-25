@@ -11,6 +11,7 @@ import os
 import pickle
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -672,6 +673,39 @@ def test_stage13_beaver_uses_the_capped_branch(level):
         assert cd.equity_dt_se == pytest.approx(4 * fixed.equity_nd_se)
 
 
+def _check_stage13_export(path: Path) -> None:
+    # DcfnV6Header in dcfn_v6_routed.h. Re-exporting the base model
+    # without refitting both race readouts can silently drop bit 7.
+    with path.open("rb") as stream:
+        magic, version, flags, _, races = struct.unpack("<4sIIII", stream.read(20))
+    assert magic == b"DCFN" and version == 6
+    assert flags & (1 << 7) and races == 2, "missing repaired race readouts"
+
+
+def test_stage13_race_export(tmp_path):
+    from neongammon.weights import verify_file_sha256
+
+    model = Path(_w13().weight_paths_list[0])
+    # Independent review pin. Updating the package manifest alone must not
+    # bless a stale or newly exported model with the same version number.
+    verify_file_sha256(model, "fa0ce1291b0aba85b82482dcdb7ad7523e540269bb37fa8e7d52c7fcb5854128")
+    _check_stage13_export(model)
+    stale = tmp_path / model.name
+    with model.open("rb") as stream:
+        header = bytearray(stream.read(20))
+    header[8] &= 0x7f
+    stale.write_bytes(header)
+    with pytest.raises(AssertionError, match="missing repaired race readouts"):
+        _check_stage13_export(stale)
+    header[8] |= 0x80
+    struct.pack_into("<I", header, 16, 1)
+    stale.write_bytes(header)
+    with pytest.raises(AssertionError, match="missing repaired race readouts"):
+        _check_stage13_export(stale)
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        verify_file_sha256(stale)
+
+
 @pytest.mark.parametrize("level", ["1ply", "2ply", "3ply"])
 @pytest.mark.parametrize("board,chances", [
     # Win, gammon, backgammon, gammon loss, backgammon loss from upstream's S11R3 at 4-ply.
@@ -681,8 +715,11 @@ def test_stage13_beaver_uses_the_capped_branch(level):
     ([0, 2, 0, 2, 2, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, -1, -3, 0], (0, 0, 0, 1, .700)),
 ])
 def test_stage13_race_chances(level, board, chances):
-    p = BgBotAnalyzer(eval_level=level, parallel_threads=4).cube_action(
-        board, cube_value=2, cube_owner="opponent", jacoby=False).probs
+    result = BgBotAnalyzer(eval_level=level, parallel_threads=4).cube_action(
+        board, cube_value=2, cube_owner="opponent", jacoby=False)
+    p = result.probs
+    _assert_valid_probs5(p, result.cubeless_equity)
+    assert p is not None
     got = (p.win, p.gammon_win, p.backgammon_win, p.gammon_loss, p.backgammon_loss)
     assert got == pytest.approx(chances, abs=.1)
 

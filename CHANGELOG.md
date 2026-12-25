@@ -19,13 +19,20 @@ Timings below were measured on an M4 Pro Mac mini (10P+4E cores).
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-26
+
+This release pairs the repaired Stage 13 model with the native extension (ABI 5).
+Rebuild native integrations and replace the weights together. The SHA-256 of
+`sl_s13_cubeful.dcfn` is `fa0ce1291b0aba85b82482dcdb7ad7523e540269bb37fa8e7d52c7fcb5854128`.
+Installed wheels now check both race readouts on four reference positions at 1–3 ply.
+
 ### Fixed
 
 - **Stage 13 reports correct gammon and backgammon chances in races:** once contact had ended, `probs` and
   `cubeless_equity` were badly wrong, for example a gammon loss of 0.08 instead of 0.75. The weights file has new race
   readouts from upstream (`d3aa639af`), and a backgammon that cannot happen is now reported as zero there and in the
-  settlement outcomes. Searches and rollouts that reach a race change too. Equities, plays and cube decisions are
-  bit-identical. The new `sl_s13_cubeful.dcfn` needs this version of `bgbot_cpp`; an older build ignores the readouts.
+  settlement outcomes. Searches and rollouts that reach a race change too. The readout repair preserves the direct
+  cubeful equity heads. The new `sl_s13_cubeful.dcfn` needs this version of `bgbot_cpp`; an older build ignores the readouts.
 - **Stage 13 at 3-ply and 4-ply finds more of the best replies:** inside the search, a roll with more than five plays
   kept only the four best by PubEval, a weak evaluator. It now keeps 15 of more than 16, as at 2-ply. 3-ply gains
   about 0.13 PR in money and in match play. 3-ply and 4-ply need about twice the CPU time.
@@ -1272,7 +1279,9 @@ The fork's first release.
   module before copying it, because `cp` over a loaded `.so` makes macOS kill
   the next import ([#12](https://github.com/HendrikReh/neongammon/pull/12)).
 
-[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neongammon/compare/v7.0.0...HEAD
+[7.0.0]: https://github.com/HendrikReh/neongammon/compare/v6.0.0...v7.0.0
+[6.0.0]: https://github.com/HendrikReh/neongammon/compare/v5.0.0...v6.0.0
 [5.0.0]: https://github.com/HendrikReh/neongammon/compare/v4.1.1...v5.0.0
 [4.1.1]: https://github.com/HendrikReh/neongammon/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/HendrikReh/neongammon/compare/v4.0.1...v4.1.0

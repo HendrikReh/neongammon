@@ -33,7 +33,7 @@ Rank backgammon moves and evaluate cube decisions from Python or the command lin
 **Playing in NeonDojo?** The app includes [its own NeonGammon engine](https://hendrikreh.github.io/neondojo/neongammon-native/).
 You can skip the Python installation.
 
-For standalone use, choose a [6.0.0 release wheel](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0)
+For standalone use, choose a [7.0.0 release wheel](https://github.com/HendrikReh/neongammon/releases/tag/v7.0.0)
 for Apple Silicon **M2 or later (`ARMv8.6-A`)**, macOS 14 or later, and native ARM64 CPython 3.10–3.14.
 Match the wheel tag to your interpreter. The example uses `cp312` for Python 3.12.
 Apple M1 (`ARMv8.5-A`, lacking `i8mm`) is not supported in v6.0; M1 users should stay on `v5.0.0`.
@@ -44,8 +44,8 @@ If you already have the wheel, put it in `wheelhouse/` and skip the `gh release 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl
-gh release download v6.0.0 --repo HendrikReh/neongammon \
+wheel=neongammon-7.0.0-cp312-cp312-macosx_14_0_arm64.whl
+gh release download v7.0.0 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2

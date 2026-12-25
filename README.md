@@ -2,7 +2,7 @@
   <img src="docs/assets/neongammon-banner.svg" alt="NeonGammon — Neural backgammon engine" width="100%">
 </h1>
 
-**[Download NeonGammon 6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0)** ·
+**[Download NeonGammon 7.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v7.0.0)** ·
 [Engine handbook](https://hendrikreh.github.io/neongammon/) ·
 [Python API](https://hendrikreh.github.io/neongammon/api/) ·
 [Build from source](#installation--building-on-apple-silicon) ·
@@ -31,8 +31,8 @@ and skip the `gh release download` command.
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-wheel=neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl
-gh release download v6.0.0 --repo HendrikReh/neongammon \
+wheel=neongammon-7.0.0-cp312-cp312-macosx_14_0_arm64.whl
+gh release download v7.0.0 --repo HendrikReh/neongammon \
   --pattern "$wheel" --dir wheelhouse --skip-existing
 python -m pip install --only-binary=:all: "./wheelhouse/$wheel"
 python -m neongammon probe --level 2ply --threads 2

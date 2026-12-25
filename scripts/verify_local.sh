@@ -141,19 +141,40 @@ sdist() {
 
 wheel_from_sdist() {
   local tmp
+  local -a race_tests=(
+    tests/test_stage13.py::test_stage13_race_export
+    tests/test_stage13.py::test_stage13_race_chances
+    tests/test_stage13.py::test_stage13_1ply_plays_value_a_free_double_like_the_cube_decision
+    tests/test_stage13.py::test_stage13_1ply_breaks_ties_between_passed_free_doubles
+    tests/test_stage13.py::test_stage13_searches_value_a_free_double_like_the_cube_decision
+    tests/test_stage13.py::test_stage13_shows_no_backgammon_when_the_stragglers_always_escape
+    tests/test_stage13.py::test_stage13_invariants_direct_cubeful_readout_probs_no_bearoff_db_and_direct_parity
+  )
+  # Historical commits have neither the new tests nor a receipt writer.
+  # A missing file in an in-place checkout must still fail verification.
+  if [ "$in_place" = 0 ] && ! git cat-file -e HEAD:tests/wheel_receipt.py 2>/dev/null; then
+    echo "Historical checkout. Running its original wheel checks without a Stage 13 receipt."
+    race_tests=()
+  fi
   tmp="$(mktemp -d)"
-  python -m pip wheel --quiet --no-deps dist/*.tar.gz -w "$tmp/wheelhouse"
+  python -m pip wheel --quiet --no-cache-dir --no-deps dist/*.tar.gz -w "$tmp/wheelhouse"
   python -m venv "$tmp/venv"
   "$tmp/venv/bin/python" -m pip install --quiet --no-deps "$tmp"/wheelhouse/*.whl
   "$tmp/venv/bin/python" -m pip install --quiet 'numpy>=1.24' pytest
-  "$tmp/venv/bin/python" -I -m pytest -q \
+  "$tmp/venv/bin/python" -I -m pytest -q --junitxml=build/verify-wheel.xml \
     tests/wheel_contents.py \
+    ${race_tests[@]+"${race_tests[@]}"} \
     tests/test_runtime_and_cli.py \
     tests/test_encoding_golden.py \
     tests/test_native_safety.py
   "$tmp/venv/bin/neongammon" info --json >/dev/null
   "$tmp/venv/bin/neongammon" probe --json >/dev/null
   "$tmp/venv/bin/neongammon" eval --level 1ply --json
+  if [ "${#race_tests[@]}" -gt 0 ]; then
+    # Retain exactly the wheel that passed the installed-package checks.
+    python tests/wheel_receipt.py "$tmp"/wheelhouse/*.whl dist/*.tar.gz
+    cp "$tmp"/wheelhouse/*.whl dist/
+  fi
   rm -rf "$tmp"
 }
 

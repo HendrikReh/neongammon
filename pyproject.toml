@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "neongammon"
-version = "6.0.0"
+version = "7.0.0"
 description = "Neongammon — a neural-network backgammon engine for Apple Silicon (fork of Open Sage / markbgsage/bgsage)"
 readme = "README.md"
 license = "MPL-2.0"
@@ -77,6 +77,15 @@ wheel.packages = ["python/neongammon"]
 # dataset (money_benchmark, backgame_ref_positions, match_benchmark, …) slipped
 # through unnoticed and the sdist grew from 9 MB to 535 MB before this caught it.
 sdist.exclude = [
+    "build/",
+    "build-asan/",
+    ".beads/",
+    ".agents/",
+    ".codex/",
+    ".cursor/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
     "data/",
     "models/",
     "backgame_ref_positions/",
@@ -129,8 +138,9 @@ skip = [
 build-verbosity = 1
 # cibuildwheel copies these tests outside the checkout and installs each wheel
 # in a fresh environment. Isolated Python ignores inherited PYTHONPATH entries.
-test-requires = ["pytest"]
-test-sources = ["tests", "pyproject.toml"]
+test-requires = ["pytest", "tomli; python_version < '3.11'"]
+# Benchmark and self-play tests import helpers from scripts/.
+test-sources = ["tests", "scripts", "pyproject.toml"]
 test-command = """\
 python -I -m pytest -q -rs \
   -m "not external_data and not gnubg and not puretd and not mlx" \

@@ -340,7 +340,8 @@ def test_sdist_contents_verifier_enforces_allowlist_and_bounds(tmp_path):
     with pytest.raises(AssertionError, match="leaked excluded directories"):
         sdist_contents.verify_sdist(leaked_tests, pyproject_path)
 
-    for leaked_dir in ("docs/index.md", "docs-theme/x.css", ".github/workflows/ci.yml"):
+    for leaked_dir in ("docs/index.md", "docs-theme/x.css", ".github/workflows/ci.yml",
+                       "build-asan/test_native_core", ".beads/hooks/pre-commit", ".agents/skills/SKILL.md"):
         leaked_tar = write_tar(f"leaked_{Path(leaked_dir).parts[0]}.tar.gz", extra_files=[leaked_dir])
         with pytest.raises(AssertionError, match="leaked excluded directories"):
             sdist_contents.verify_sdist(leaked_tar, pyproject_path)

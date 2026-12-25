@@ -32,6 +32,12 @@ REQUIRED_BUILD_FILES: tuple[str, ...] = (
 )
 
 FORBIDDEN_TOP_DIRS: frozenset[str] = frozenset((
+    "build",
+    "build-asan",
+    ".beads",
+    ".agents",
+    ".codex",
+    ".cursor",
     "backgame_ref_positions",
     "assets",
     "scripts",
@@ -43,6 +49,9 @@ FORBIDDEN_TOP_DIRS: frozenset[str] = frozenset((
 ))
 
 FORBIDDEN_TOP_FILES: frozenset[str] = frozenset((
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
     "zensical.toml",
 ))
 

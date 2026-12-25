@@ -80,9 +80,9 @@ for py in $pythons; do
 
   # Like cibuildwheel: a fresh venv, the tests copied outside the checkout.
   uv venv --quiet --seed --python "$py" "$tmp/venv"
-  uv pip install --quiet --python "$tmp/venv/bin/python" "$wheel" pytest
+  uv pip install --quiet --python "$tmp/venv/bin/python" "$wheel" pytest "tomli; python_version < '3.11'"
   mkdir "$tmp/project"
-  cp -R tests pyproject.toml "$tmp/project/"
+  cp -R tests scripts pyproject.toml "$tmp/project/"
   (cd "$tmp/project" && PATH="$tmp/venv/bin:$PATH" bash -c "$test_command")
   rm -rf "$tmp"
 done

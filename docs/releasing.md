@@ -22,6 +22,10 @@ The script needs `uv` and the Xcode Command Line Tools. It stops at the first fa
 
 `--package` adds two checks. It builds the sdist and checks its manifest and size with `tests/sdist_contents.py`. Then it builds a wheel from that sdist, installs it in a fresh venv, runs the wheel-content, runtime, encoding-golden and native-safety tests, and calls `neongammon info`, `probe` and `eval --level 1ply`.
 
+The installed tests also check the reviewed Stage 13 digest, both race readouts, four public S11R3 positions at 1–3 ply, guaranteed escape, contact and free doubles. A new export needs independent review before updating the test digest. A skipped installed test or a model differing from the checkout fails verification.
+
+For a local Apple Silicon candidate run `MACOSX_DEPLOYMENT_TARGET=14.0 scripts/verify_local.sh --in-place --package`. Keep the tested wheel in `dist/` together with `dist/wheel-receipt.json` and the two JUnit reports in `build/verify-{pytest,wheel}.xml`. The receipt identifies the checkout, local changes, exact source archive, wheel, model and test counts. The release script builds separate wheels from a tag. Verify the SHA-256 of the actual release artifact before changing downstream pins.
+
 To verify the optional PureTD integration, [build the library and export the
 checkpoint](simulation.md#build-and-export-on-apple-silicon). Then run the
 targeted tests from the source checkout using the paths exported in that
@@ -72,8 +76,8 @@ To publish the handbook or package a release snapshot, use `scripts/publish_docs
 ```bash
 scripts/publish_docs.sh --dry-run                # strict build from a clean git archive of origin/main
 scripts/publish_docs.sh                          # verify locally, dispatch docs.yml, and verify GitHub Pages
-scripts/publish_docs.sh --zip v6.0.0             # build build/release/v6.0.0/neongammon-6.0.0-handbook.zip
-scripts/publish_docs.sh --zip v6.0.0 --upload    # also attach the ZIP to GitHub Release v6.0.0
+scripts/publish_docs.sh --zip v7.0.0             # build build/release/v7.0.0/neongammon-7.0.0-handbook.zip
+scripts/publish_docs.sh --zip v7.0.0 --upload    # also attach the ZIP to GitHub Release v7.0.0
 ```
 
 When GitHub Actions is disabled at the repository level, `scripts/publish_docs.sh` temporarily enables it only for the `docs.yml` run (leaving `Source tests` and `Build wheels` disabled) and restores `actions/permissions.enabled = false` on exit, even if the workflow fails. Set `NEONGAMMON_DOCS_PYTHON` to reuse another Python environment with Zensical installed.
@@ -83,8 +87,8 @@ When GitHub Actions is disabled at the repository level, `scripts/publish_docs.s
 Bump `version` in `pyproject.toml`, update `CHANGELOG.md`, `docs/README.md`, and the release version/wheel links in `docs-theme/landing.html`, commit, and tag the commit. Then build and test the assets:
 
 ```bash
-git tag v6.0.0
-scripts/release_local.sh v6.0.0
+git tag v7.0.0
+scripts/release_local.sh v7.0.0
 ```
 
 The script stops unless the tag's `pyproject.toml` has the same version. It runs `scripts/verify_local.sh --commit <tag> --package`, then builds one wheel for each CPython version in `tool.cibuildwheel.build` (3.10 to 3.14). The wheels use `uv`-managed interpreters, which `uv` downloads on first use. They need neither the python.org installers nor `sudo`. `MACOSX_DEPLOYMENT_TARGET=14.0` gives them the `macosx_14_0_arm64` platform tag (satisfying macOS 13.3+ `ACCELERATE_NEW_LAPACK`).
@@ -98,8 +102,8 @@ For each wheel the script:
 The wheels and the sdist end up in `build/release/<tag>/` of the main checkout. To publish them, push the tag and rerun the script with `--upload`. It creates the GitHub release if it does not exist yet, with the notes "See CHANGELOG.md.", and replaces assets of the same name:
 
 ```bash
-git push origin v6.0.0
-scripts/release_local.sh v6.0.0 --upload
+git push origin v7.0.0
+scripts/release_local.sh v7.0.0 --upload
 ```
 
-NeonDojo fetches the `cp312` wheel from the release by its SHA-256 in `tools/open-sage/requirements-macos-arm64.lock` (for its bundled weights and bearoff database). Update that hash in NeonDojo after publishing, because a rebuilt wheel has a different hash.
+NeonDojo fetches the `cp312` wheel from the release by its SHA-256 in `tools/neongammon/wheel-macos-arm64.sha256` (for its bundled weights and bearoff database). Update that hash in NeonDojo after publishing, because a rebuilt wheel has a different hash.
