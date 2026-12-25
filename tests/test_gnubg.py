@@ -772,95 +772,68 @@ class TestGnuBgAnalyzerLive(unittest.TestCase):
         self.assertLess(res2.equity_nd, -0.5)
 
     def test_cross_check_gnubg_vs_bgbot_analyzer(self):
-        """Cross-check GnuBgAnalyzer vs BgBotAnalyzer agreement in sign and
-        ballpark equity on asymmetric match scores and opponent-owned cubes."""
-        from neongammon import BgBotAnalyzer
+        """Both bundled models agree with GNUbg on owned cubes and uneven scores.
 
-        gnu = GnuBgAnalyzer(eval_level="1ply")
-        bot = BgBotAnalyzer(eval_level="1ply")
+        The reference is GNUbg at 2-ply for every level. Its 1-ply values miss
+        part of a free redouble. The limits are narrow enough to fix the sign of
+        every equity except the one close to zero.
+        """
+        from neongammon import BgBotAnalyzer, WeightConfig
 
-        # 1. cube_action comparisons (money opp cube, asymmetric match, Crawford)
+        gnu = GnuBgAnalyzer(eval_level="2ply")
+        bots = {
+            (model, level): BgBotAnalyzer(weights=WeightConfig.from_model(model), eval_level=level)
+            for model in ("stage13", "stage11r") for level in ("1ply", "2ply")
+        }
+
+        def cube(owner, value, away1, away2):
+            return dict(cube_owner=owner, cube_value=value, away1=away1, away2=away2)
+
+        def check(kind, rules, expected, got, limit):
+            self.assertLess(abs(expected - got), limit, f"{kind} {rules}: gnubg={expected:+.4f}, bgbot={got:+.4f}")
+
         cube_cases = [
-            (_RACE_BOARD, 2, "opponent", 0, 0, False),
-            (_RACE_BOARD, 2, "player", 0, 0, False),
-            (_RACE_BOARD, 2, "opponent", 2, 5, False),
-            (_RACE_BOARD, 2, "player", 2, 5, False),
-            (_RACE_BOARD, 1, "centered", 2, 5, False),
-            (_RACE_BOARD, 1, "centered", 5, 2, False),
-            (_BLITZ_BOARD, 1, "centered", 1, 3, True),
-            (_BLITZ_BOARD, 2, "opponent", 2, 5, False),
+            (_RACE_BOARD, cube("opponent", 2, 0, 0)),
+            (_RACE_BOARD, cube("player", 2, 0, 0)),
+            (_RACE_BOARD, cube("opponent", 2, 2, 5)),
+            (_RACE_BOARD, cube("player", 2, 2, 5)),
+            (_RACE_BOARD, cube("centered", 1, 2, 5)),
+            (_RACE_BOARD, cube("centered", 1, 5, 2)),
+            (_BLITZ_BOARD, dict(cube("centered", 1, 1, 3), is_crawford=True)),
+            (_BLITZ_BOARD, cube("opponent", 2, 2, 5)),
         ]
-        for board, cv, owner, a1, a2, craw in cube_cases:
-            with self.subTest(check="cube_action", owner=owner, cv=cv, away=(a1, a2), craw=craw):
-                g = gnu.cube_action(
-                    board, cube_value=cv, cube_owner=owner,
-                    away1=a1, away2=a2, is_crawford=craw,
-                )
-                b = bot.cube_action(
-                    board, cube_value=cv, cube_owner=owner,
-                    away1=a1, away2=a2, is_crawford=craw,
-                )
-                # Same sign on ND cubeful equity
-                self.assertEqual(math.copysign(1.0, g.equity_nd), math.copysign(1.0, b.equity_nd))
-                self.assertLess(
-                    abs(g.equity_nd - b.equity_nd), 0.25,
-                    f"ND mismatch: gnubg={g.equity_nd:+.4f}, bgbot={b.equity_nd:+.4f}",
-                )
+        for board, rules in cube_cases:
+            g = gnu.cube_action(board, **rules)
+            for name, bot in bots.items():
+                with self.subTest(check="cube_action", bot=name, **rules):
+                    check("no double", rules, g.equity_nd, bot.cube_action(board, **rules).equity_nd, 0.2)
 
-        # 2. post_move_analytics comparisons (asymmetric match & owned cubes)
-        pm_cases = [
-            (_RACE_BOARD, "player", 2, 2, 5),
-            (_RACE_BOARD, "opponent", 2, 2, 5),
-            (_RACE_BOARD, "player", 2, 5, 2),
-            (_flip_board(_RACE_BOARD), "centered", 1, 2, 5),
-            (_flip_board(_RACE_BOARD), "centered", 1, 5, 2),
+        post_move_cases = [
+            (_RACE_BOARD, cube("player", 2, 2, 5)),
+            (_RACE_BOARD, cube("opponent", 2, 2, 5)),
+            (_RACE_BOARD, cube("player", 2, 5, 2)),
+            (_flip_board(_RACE_BOARD), cube("centered", 1, 2, 5)),
+            (_flip_board(_RACE_BOARD), cube("centered", 1, 5, 2)),
         ]
-        for board, owner, cv, a1, a2 in pm_cases:
-            with self.subTest(check="post_move", owner=owner, cv=cv, away=(a1, a2)):
-                g = gnu.post_move_analytics(
-                    board, cube_owner=owner, cube_value=cv, away1=a1, away2=a2,
-                )
-                b = bot.post_move_analytics(
-                    board, cube_owner=owner, cube_value=cv, away1=a1, away2=a2,
-                )
-                self.assertEqual(
-                    math.copysign(1.0, g.cubeful_equity),
-                    math.copysign(1.0, b.cubeful_equity),
-                )
-                self.assertLess(
-                    abs(g.cubeful_equity - b.cubeful_equity), 0.25,
-                    f"PM cubeful mismatch: gnubg={g.cubeful_equity:+.4f}, bgbot={b.cubeful_equity:+.4f}",
-                )
+        for board, rules in post_move_cases:
+            g = gnu.post_move_analytics(board, **rules)
+            for name, bot in bots.items():
+                with self.subTest(check="post_move", bot=name, **rules):
+                    b = bot.post_move_analytics(board, **rules)
+                    check("post move", rules, g.cubeful_equity, b.cubeful_equity, 0.2)
 
-        # 3. checker_play comparisons (STARTING 3-1 with opp cube & match scores)
-        bot2 = BgBotAnalyzer(eval_level="2ply")
-        cp_cases = [
-            (2, "opponent", 0, 0, bot),
-            (2, "opponent", 2, 5, bot2),  # 2-ply bot models opp redouble like GNUbg eval
-            (2, "player", 5, 2, bot),
-        ]
-        for cv, owner, a1, a2, ref_bot in cp_cases:
-            with self.subTest(check="checker_play", owner=owner, away=(a1, a2)):
-                g_cp = gnu.checker_play(
-                    _STARTING_BOARD, 3, 1, cube_value=cv, cube_owner=owner,
-                    away1=a1, away2=a2,
-                )
-                b_cp = ref_bot.checker_play(
-                    _STARTING_BOARD, 3, 1, cube_value=cv, cube_owner=owner,
-                    away1=a1, away2=a2,
-                )
-                self.assertEqual(len(g_cp.moves), len(b_cp.moves))
-                # Same top move (8/5 6/5)
-                self.assertEqual(g_cp.moves[0].board, b_cp.moves[0].board)
-                self.assertEqual(
-                    math.copysign(1.0, g_cp.moves[0].equity),
-                    math.copysign(1.0, b_cp.moves[0].equity),
-                )
-                self.assertLess(
-                    abs(g_cp.moves[0].equity - b_cp.moves[0].equity), 0.15,
-                    f"Best move eq mismatch: gnubg={g_cp.moves[0].equity:+.4f}, "
-                    f"bgbot={b_cp.moves[0].equity:+.4f}",
-                )
+        # The opening 3-1. At the two match scores one player has a free redouble,
+        # which Stage 11R only sees from 2-ply on.
+        for rules in (cube("opponent", 2, 0, 0), cube("opponent", 2, 2, 5), cube("player", 2, 5, 2)):
+            g = gnu.checker_play(_STARTING_BOARD, 3, 1, **rules)
+            for name, bot in bots.items():
+                if name == ("stage11r", "1ply"):
+                    continue
+                with self.subTest(check="checker_play", bot=name, **rules):
+                    b = bot.checker_play(_STARTING_BOARD, 3, 1, **rules)
+                    self.assertEqual(len(g.moves), len(b.moves))
+                    self.assertEqual(g.moves[0].board, b.moves[0].board)  # 8/5 6/5
+                    check("best play", rules, g.moves[0].equity, b.moves[0].equity, 0.08)
 
 
 @pytest.mark.gnubg
