@@ -502,6 +502,15 @@ def resolve_direct_weights(
     raise ValueError(f"Expected 1 .dcfn weight file for direct_cubeful, got {len(paths)}")
 
 
+def _trial_stops(truncation_depth: int | tuple[int, int]) -> tuple[int, int]:
+    """``(first, last)`` half-moves after which a trial is valued; ``first`` is 0 for one stop."""
+    if not isinstance(truncation_depth, (tuple, list)):
+        return 0, int(truncation_depth)
+    if len(truncation_depth) != 2 or not 2 <= int(truncation_depth[0]) < int(truncation_depth[1]):
+        raise ValueError(f"truncation_depth must be a number or two rising ones from 2 on, got {truncation_depth!r}")
+    return int(truncation_depth[0]), int(truncation_depth[1])
+
+
 class DirectCubefulAnalyzer:
     """Python wrapper for Stage 13 (DCFN v6.3) across 1P-4P and 1T-3T/rollout.
 
@@ -518,12 +527,12 @@ class DirectCubefulAnalyzer:
         weights: WeightConfig | None = None,
         model: str = "stage13",
         eval_level: str = "1ply",
-        filter_max_moves: int = 5,
-        filter_threshold: float = 0.08,
+        filter_max_moves: int | None = None,
+        filter_threshold: float | None = None,
         parallel_threads: int = 0,
         bifurcation_policy: int = 1,
         n_trials: int = 1296,
-        truncation_depth: int = 0,
+        truncation_depth: int | tuple[int, int] = 0,
         decision_ply: int = 1,
         truncation_ply: int = -1,
         late_ply: int = -1,
@@ -535,7 +544,16 @@ class DirectCubefulAnalyzer:
         max_batches: int = 50,
         engine: Any = None,
     ):
-        """``cube_ply`` / ``cube_late_ply`` set the depth of the cube decisions made
+        """Checker play rolls out, or searches at 2-ply and deeper, at most
+        ``filter_max_moves`` moves that a shallower screen puts within
+        ``filter_threshold`` of the best: by default 6 within 0.10 at 2T and 3T,
+        else 5 within 0.08.
+
+        ``truncation_depth`` ends a rollout trial after that many half-moves, 0 at
+        the end of the game. A pair such as ``(7, 21)`` values each trial after both
+        and averages the two. That is what 3T does.
+
+        ``cube_ply`` / ``cube_late_ply`` set the depth of the cube decisions made
         inside a full rollout's trials, before and after ``late_threshold``
         (-1 = the engine's default: ``cube_ply`` follows ``decision_ply``, and
         ``cube_late_ply`` follows ``cube_ply`` when that is set, else ``late_ply``).
@@ -548,11 +566,12 @@ class DirectCubefulAnalyzer:
         level = _canonical_eval_level(eval_level)
         parallel_threads = _validate_thread_count(parallel_threads, "parallel_threads")
         self._mode, self._code, self._level_label = _LEVEL_MODES[level]
-        self._filter_max_moves = int(filter_max_moves)
-        self._filter_threshold = float(filter_threshold)
+        wide = level in ("truncated2", "truncated3")
+        self._filter_max_moves = int(filter_max_moves if filter_max_moves is not None else 6 if wide else 5)
+        self._filter_threshold = float(filter_threshold if filter_threshold is not None else 0.10 if wide else 0.08)
         self._threads = int(parallel_threads) if parallel_threads > 0 else max(1, _default_parallel_threads())
         self._n_trials = int(n_trials)
-        self._truncation_depth = int(truncation_depth)
+        self._first_stop, self._truncation_depth = _trial_stops(truncation_depth)
         self._decision_ply = int(decision_ply)
         self._truncation_ply = int(truncation_ply)
         self._late_ply = int(late_ply)
@@ -599,6 +618,7 @@ class DirectCubefulAnalyzer:
             return dict(
                 n_trials_override=nt,
                 truncation_depth=self._truncation_depth,
+                first_stop=self._first_stop,
                 decision_ply=self._decision_ply,
                 late_ply=self._late_ply if self._late_ply > 0 else self._decision_ply,
                 late_threshold=self._late_threshold,

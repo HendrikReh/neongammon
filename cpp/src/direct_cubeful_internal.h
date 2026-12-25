@@ -122,6 +122,13 @@ private:
     Slot& slot_ = thread_slot();
 };
 
+// Every search and rollout scores the plays of a contact roll with the network.
+// A roll with more than PUBEVAL_MAX_PLAYS plays first keeps the PUBEVAL_KEEP
+// best by PubEval. PubEval is far weaker than the network, so a tighter limit
+// loses the best reply: keeping 4 cost 3-ply about 0.13 PR.
+inline constexpr int PUBEVAL_MAX_PLAYS = 16;
+inline constexpr int PUBEVAL_KEEP = 15;
+
 // Copy the `keep` best plays by PubEval score to `out`, best first.
 inline void pubeval_shortlist(const Board* cands, int n, int keep, bool race, Board* out) {
     auto* scores = filter_scores(static_cast<size_t>(n));
@@ -251,16 +258,37 @@ struct DirectCubefulEngine::MoveBaseV6 {
     alignas(64) float preact[dcfn_v6::MAX_S2];
 };
 
+struct DirectCubefulEngine::RollFan {
+    // What one trial needs: the plays of its roll and the mean over all rolls,
+    // as equity for money and match-winning chance in a match.
+    struct Pick {
+        double mean;
+        float eq, gap;
+        Board best, second;
+    };
+
+    // By 1-ply equity. A roll with one play repeats it, a dance keeps the board.
+    Board best[21], second[21];
+    float eq[21];   // Equity of the best play.
+    float gap[21];  // Its lead over the second, or 1e9 without a choice.
+
+    double mean(const CubeInfo& ci) const {
+        double sum = 0.0;
+        for (int r = 0; r < 21; ++r) {
+            const double value = dcfn_detail::branch_eq_to_tree_val(eq[r], ci);
+            sum += static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0 * value;
+        }
+        return sum;
+    }
+    Pick pick(int r, double mean_value) const { return {mean_value, eq[r], gap[r], best[r], second[r]}; }
+};
+
+// The rolls a 2-ply cube decision looked at, for the checker play that follows.
+// A slot is -1 if that cube state was not evaluated.
 struct DirectCubefulEngine::Cube2PVrReuse {
-    bool valid = false;
     int nd_slot[2]{-1, -1};
     int tk_slot[2]{-1, -1};
-    int sel_q = 0;
-    float roll_eq[4][21]{};
-    Board top0_pb[21]{};
-    Board top1_pb[21]{};
-    float gap01[21]{};
-    uint8_t has_mv[21]{};
+    RollFan fan[4];
 };
 
 struct DirectCubefulEngine::RecordedFan {

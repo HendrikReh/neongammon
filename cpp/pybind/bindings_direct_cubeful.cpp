@@ -1274,6 +1274,7 @@ void bind_direct_cubeful(py::module_& m) {
                                       uint32_t seed,
                                       int max_cube_value,
                                       int truncation_depth,
+                                      int first_stop,
                                       int decision_ply,
                                       int late_ply,
                                       int late_threshold,
@@ -1289,13 +1290,13 @@ void bind_direct_cubeful(py::module_& m) {
                 [&](size_t i, int threads, DirectCubefulEngine::RolloutHooks* hooks) {
                     res[i] = eng.analyze_cube_rollout(
                         reqs[i].b, reqs[i].ci, level_code, n_trials_override, seed, threads,
-                        truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
+                        {truncation_depth, first_stop}, decision_ply, late_ply, late_threshold, truncation_ply,
                         cube_ply, cube_late_ply, hooks, target_se, max_batches);
                 });
             return res;
         }, py::arg("positions"), py::arg("level_code") = 1, py::arg("n_trials_override") = 0,
            py::arg("n_threads") = 0, py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("seed") = 42,
-           py::arg("max_cube_value") = 0, py::arg("truncation_depth") = -1, py::arg("decision_ply") = -1,
+           py::arg("max_cube_value") = 0, py::arg("truncation_depth") = -1, py::arg("first_stop") = 0, py::arg("decision_ply") = -1,
            py::arg("late_ply") = -1, py::arg("late_threshold") = -1, py::arg("truncation_ply") = -1,
            py::arg("cube_ply") = -1, py::arg("cube_late_ply") = -1,
            py::arg("progress") = py::none(),
@@ -1312,6 +1313,7 @@ void bind_direct_cubeful(py::module_& m) {
                                          int filter_max_moves,
                                          float filter_threshold,
                                          int truncation_depth,
+                                         int first_stop,
                                          int decision_ply,
                                          int late_ply,
                                          int late_threshold,
@@ -1335,7 +1337,7 @@ void bind_direct_cubeful(py::module_& m) {
                     res[i] = eng.evaluate_checker_rollout(
                         reqs[i].b, reqs[i].d1, reqs[i].d2, reqs[i].ci, level_code, n_trials_override, seed,
                         filter_max_moves, filter_threshold, threads,
-                        truncation_depth, decision_ply, late_ply, late_threshold, truncation_ply,
+                        {truncation_depth, first_stop}, decision_ply, late_ply, late_threshold, truncation_ply,
                         cube_ply, cube_late_ply,
                         fb_vec.empty() ? nullptr : &fb_vec, hooks, target_se, max_batches);
                 });
@@ -1343,7 +1345,7 @@ void bind_direct_cubeful(py::module_& m) {
         }, py::arg("positions"), py::arg("level_code") = 1, py::arg("n_trials_override") = 0,
            py::arg("n_threads") = 0, py::arg("jacoby") = true, py::arg("beaver") = true, py::arg("seed") = 42,
            py::arg("max_cube_value") = 0, py::arg("filter_max_moves") = 5, py::arg("filter_threshold") = 0.08f,
-           py::arg("truncation_depth") = -1, py::arg("decision_ply") = -1,
+           py::arg("truncation_depth") = -1, py::arg("first_stop") = 0, py::arg("decision_ply") = -1,
            py::arg("late_ply") = -1, py::arg("late_threshold") = -1, py::arg("truncation_ply") = -1,
            py::arg("cube_ply") = -1, py::arg("cube_late_ply") = -1,
            py::arg("force_boards") = py::none(), py::arg("progress") = py::none(),

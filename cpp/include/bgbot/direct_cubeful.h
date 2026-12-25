@@ -61,6 +61,15 @@ public:
     bool has_cubeless_head() const { return v6_.has_cubeless6; }
     const dcfn_v6::UnifiedDcfnV6& unified_v6() const { return v6_; }
 
+    // Half-moves after which a rollout trial ends: -1 = the level's default,
+    // 0 = the end of the game. With `first` > 0, the trial is valued after both
+    // `first` and `last` half-moves, and the two values are averaged.
+    struct TrialStops {
+        int last = -1;
+        int first = 0;
+        TrialStops(int last = -1, int first = 0) : last(last), first(first) {}
+    };
+
     // Rollout progress for evaluate_cube_rollout / evaluate_checker_rollout.
     // Trials are counted against `total`; `progress(completed, total)` is called
     // from the trial worker threads about every 1% of the total, with a 0/total
@@ -144,7 +153,7 @@ public:
 
     DirectCubeDecision analyze_cube_rollout(
         const Board& b, const CubeInfo& ci, int level, int trials, uint32_t seed,
-        int threads, int depth = -1, int decision = -1, int late = -1, int threshold = -1,
+        int threads, TrialStops stops = {}, int decision = -1, int late = -1, int threshold = -1,
         int leaf = -1, int cube = -1, int cube_late = -1, RolloutHooks* hooks = nullptr,
         double target_se = 0.0, int max_batches = 1) const;
 
@@ -162,7 +171,7 @@ public:
         int n_trials_override = 0,
         uint32_t seed = 42,
         int n_inner_threads = 1,
-        int trunc_depth_override = -1,
+        TrialStops stops = {},
         int dec_ply_override = -1,
         int late_ply_override = -1,
         int late_thresh_override = -1,
@@ -183,7 +192,7 @@ public:
         int level_code, int n_trials_override = 0, uint32_t seed = 42,
         int filter_max_moves = 5, float filter_threshold = 0.08f,
         int n_inner_threads = 1,
-        int trunc_depth_override = -1,
+        TrialStops stops = {},
         int dec_ply_override = -1,
         int late_ply_override = -1,
         int late_thresh_override = -1,
@@ -411,24 +420,21 @@ private:
     // control variate and the alternatives for just the actual roll.
     struct RecordedFan;
 
-    // Multi-context DCFN v6 21-roll evaluator: computes the ~240 unique post-board summaries ONCE and reads out
-    // up to 4 contexts (e.g. fused ND + DT VR, or fused ND + DT 2P leaf truncation!) + optional top-2 move handoff!
+    // The best two plays of every roll for one cube state.
+    struct RollFan;
+
+    // Evaluates all 21 rolls of a board for up to four cube states. The network
+    // trunk is shared, but every cube state ranks the plays for itself. Pass
+    // `fans` for the plays, `out_mean_eq` for the mean equity, or both.
     template <bool Recording = false>
     void eval_v6_21rolls_multi_ctx(
-        const Board& roller_b,
-        const CubeInfo* cis,
-        int n_ctx,
-        int sel_ctx,
-        float out_roll_eq21[][21],
-        float* out_mean_eq,
-        Board* out_top0_pb21 = nullptr,
-        Board* out_top1_pb21 = nullptr,
-        float* out_gap01_21 = nullptr,
-        uint8_t* out_has_mv21 = nullptr, RecordedFan* fan = nullptr) const;
+        const Board& roller_b, const CubeInfo* cis, int n_ctx,
+        RollFan* fans, float* out_mean_eq, RecordedFan* recorded = nullptr) const;
 
     struct Cube2PVrReuse;
 
-    // Multi-branch shared-summary / shared-tree cube decision & leaf truncation evaluator for DCFN v6 rollouts!
+    // Cube decisions, or leaf values, of up to two rollout branches on one
+    // board. Each branch gets the value it would get on its own.
     void eval_multi_branch_cube_v6(
         const Board& cur_b,
         const CubeInfo* cis,
@@ -452,19 +458,16 @@ private:
     // rollout_cube_fused_v6 with the same walk adds trials to these totals.
     struct RolloutWalk;
 
-    // Unified Fused ND+DT Shared-Board DCFN v6 Rollout Engine (`1T`, `2T`, `3T`, and `Rollout(1296, 3P)`!):
-    //   1. Fuses ND and DT into ONE shared-board trial walk (2.0x faster + CRN variance reduction on DT-ND!).
-    //   2. Parallel Step-0 + Move1Cache[21] prefill (exact Step-1 1P move cache matching Stage 12!).
-    //   3. Zero-redundancy VR -> Top-2 move handoff at Step >= 2 (eliminates redundant 1P calls in 2P/3P play!).
-    //   4. Tight -0.025 cube escalation + shared-tree multi-branch 2P/3P cube & leaf truncation!
-    //   5. Exact 2-roll stratified dice + persistent MultiPlyThreadPool dynamic work-stealing!
+    // Rolls out no double and double/take together. Both branches get the same
+    // dice, which pairs their luck, but each plays its own board: the best play
+    // depends on the cube. Evaluations are shared while the boards agree.
     // Runs n_trials trials after those already in `walk` and returns the
     // decision over all of them.
     DirectCubeDecision rollout_cube_fused_v6(
         const Board& start_board,
         const CubeInfo& roller_ci,
         int n_trials,
-        int trunc_depth,
+        TrialStops stops,
         int dec_ply,
         int late_ply,
         int late_thresh,

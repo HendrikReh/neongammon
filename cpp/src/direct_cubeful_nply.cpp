@@ -253,7 +253,6 @@ void DirectCubefulEngine::init_v45_node(
     }
 
     const bool use_pubeval = !is_root_fixed && !st.base.race && st.base.regime20 < 13;
-    static constexpr int pf_keep = 4;
 
     dcfn_detail::BoardIndex<int32_t, 1024> index;
     st.uniq_post.clear();
@@ -281,12 +280,12 @@ void DirectCubefulEngine::init_v45_node(
         }
         const Board* eval_set = cands.data();
         int n_eval = n_cand;
-        Board shortlist[pf_keep];
-        if (use_pubeval && n_cand > 5) {
+        Board shortlist[dcfn_detail::PUBEVAL_KEEP];
+        if (use_pubeval && n_cand > dcfn_detail::PUBEVAL_MAX_PLAYS) {
             dcfn_detail::pubeval_shortlist(eval_set, specialist ? std::min(n_cand, 64) : n_cand,
-                                           pf_keep, st.base.race, shortlist);
+                                           dcfn_detail::PUBEVAL_KEEP, st.base.race, shortlist);
             eval_set = shortlist;
-            n_eval = pf_keep;
+            n_eval = dcfn_detail::PUBEVAL_KEEP;
         }
 
         const bool roll_needs_1p = leaf_level || want_outcomes || (n_eval > 1);

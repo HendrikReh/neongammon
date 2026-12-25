@@ -107,14 +107,14 @@ class DifficultyPolicy:
             if (
                 self._profile is None
                 and analyzer is None
-                and resolved_checker._eval_level != "2ply"
+                and resolved_checker._eval_level != "3ply"
             ):
                 cube_models = (
                     models if models is not None
                     else BatchModels.from_analyzer(resolved_checker)
                 )
                 cube_analyzer = BgBotAnalyzer(
-                    eval_level="2ply",
+                    eval_level="3ply",
                     parallel_threads=parallel_threads,
                     models=cube_models,
                 )

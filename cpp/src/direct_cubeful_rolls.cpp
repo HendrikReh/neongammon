@@ -62,19 +62,20 @@ Board DirectCubefulEngine::pick_best_move_from_top2(
 
 template <bool Recording>
 void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
-    const Board& roller_b, const CubeInfo* cis, int n_ctx, int sel_ctx, float out_roll_eq21[][21],
-    float* out_mean_eq, Board* out_top0_pb21, Board* out_top1_pb21, float* out_gap01_21,
-    uint8_t* out_has_mv21, RecordedFan* fan) const {
+    const Board& roller_b, const CubeInfo* cis, int n_ctx, RollFan* fans, float* out_mean_eq,
+    RecordedFan* recorded) const {
     if (n_ctx <= 0) return;
     const GameResult over0 = check_game_over(roller_b);
     if (over0 != GameResult::NOT_OVER) {
         for (int c = 0; c < n_ctx; ++c) {
             const float v = dcfn_detail::award_equity_norm(static_cast<int>(over0), cis[c]);
-            if (out_roll_eq21) for (int r = 0; r < 21; ++r) out_roll_eq21[c][r] = v;
+            if (fans) for (int r = 0; r < 21; ++r) {
+                fans[c].best[r] = fans[c].second[r] = roller_b;
+                fans[c].eq[r] = v;
+                fans[c].gap[r] = 1e9f;
+            }
             if (out_mean_eq) out_mean_eq[c] = v;
         }
-        if (out_has_mv21) std::memset(out_has_mv21, 0, 21);
-        if (out_gap01_21) for (int r = 0; r < 21; ++r) out_gap01_21[r] = 1e9f;
         return;
     }
 
@@ -107,38 +108,32 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
 
     dcfn_detail::BoardIndex<int16_t, 1024> index;
 
-    float best0_eq[4][21];
+    constexpr float NO_PLAY = -1e30f;
+    float best0_eq[4][21], best1_eq[4][21];
     for (int c = 0; c < n_ctx; ++c) {
-        for (int r = 0; r < 21; ++r) best0_eq[c][r] = -1e30f;
+        for (int r = 0; r < 21; ++r) best0_eq[c][r] = best1_eq[c][r] = NO_PLAY;
     }
-    float best1_eq[21];
-    Board top0_pb[21]{};
-    Board top1_pb[21]{};
     uint8_t has_mv[21]{};
-    for (int r = 0; r < 21; ++r) best1_eq[r] = -1e30f;
     bool need_pass_eval = false;
 
-    auto update_sel = [&](int r, float eq_c, const Board& pb) {
-        const float b0 = best0_eq[sel_ctx][r];
-        if (eq_c > b0 || (eq_c == b0 && pb < top0_pb[r])) {
-            best1_eq[r] = b0;
-            top1_pb[r] = top0_pb[r];
-            best0_eq[sel_ctx][r] = eq_c;
-            top0_pb[r] = pb;
-        } else {
-            const float b1 = best1_eq[r];
-            if (eq_c > b1 || (eq_c == b1 && pb < top1_pb[r])) {
-                best1_eq[r] = eq_c;
-                top1_pb[r] = pb;
-            }
+    auto rank_play = [&](int c, int r, float eq_c, const Board& pb) {
+        auto& fan = fans[c];
+        float& b0 = best0_eq[c][r];
+        float& b1 = best1_eq[c][r];
+        if (eq_c > b0 || (eq_c == b0 && pb < fan.best[r])) {
+            if (b0 > NO_PLAY) fan.second[r] = fan.best[r];
+            b1 = b0;
+            fan.best[r] = pb;
+            b0 = eq_c;
+        } else if (eq_c > b1 || (eq_c == b1 && pb < fan.second[r])) {
+            fan.second[r] = pb;
+            b1 = eq_c;
         }
     };
 
     // Classic, containment, snake and massive backgames (13..19)
     // need the actual 1P score of every legal move before shortlisting.
     const bool backgame = base.regime20 >= 13;
-    static constexpr int MOVE_PF_THRESH_RO = 16;
-    static constexpr int MOVE_PF_KEEP_RO   = 15;
 
     for (int r = 0; r < 21; ++r) {
         const auto& rl = dcfn_detail::ROLLS_21[r];
@@ -146,7 +141,7 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         possible_boards_unsorted(roller_b, rl.d1, rl.d2, cands);
         const int n_raw = static_cast<int>(cands.size());
         if constexpr (Recording) {
-            if (r == fan->actual) fan->legal = std::max(1, n_raw);
+            if (r == recorded->actual) recorded->legal = std::max(1, n_raw);
         }
         if (n_raw == 0) {
             has_mv[r] = 0;
@@ -154,11 +149,11 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
             continue;
         }
         has_mv[r] = 1;
-        Board pf_buf[MOVE_PF_KEEP_RO];
+        Board pf_buf[dcfn_detail::PUBEVAL_KEEP];
         const Board* eval_ptr = cands.data();
         int nc = n_raw;
-        if (!backgame && n_raw > MOVE_PF_THRESH_RO) {
-            nc = MOVE_PF_KEEP_RO;
+        if (!backgame && n_raw > dcfn_detail::PUBEVAL_MAX_PLAYS) {
+            nc = dcfn_detail::PUBEVAL_KEEP;
             dcfn_detail::pubeval_shortlist(eval_ptr, n_raw, nc, base.race, pf_buf);
             eval_ptr = pf_buf;
         }
@@ -176,12 +171,12 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
             if (exact.award != 0) {
                 for (int c = 0; c < n_ctx; ++c) {
                     const float eq_c = -dcfn_detail::exact_award_equity(exact, opp_ci[c]);
-                    if (c == sel_ctx) {
-                        update_sel(r, eq_c, pb);
+                    if (fans) {
+                        rank_play(c, r, eq_c, pb);
                         if constexpr (Recording) {
                             const auto p = dcfn_detail::flip_cubeless_probs(dcfn_detail::terminal_cubeless_probs(exact.award));
-                            if (top0_pb[r] == pb) fan->best[r] = p;
-                            if (r == fan->actual) fan->candidates.push_back({pb, eq_c, p, 255});
+                            if (fans[c].best[r] == pb) recorded->best[r] = p;
+                            if (r == recorded->actual) recorded->candidates.push_back({pb, eq_c, p, 255});
                         }
                     } else if (eq_c > best0_eq[c][r]) {
                         best0_eq[c][r] = eq_c;
@@ -236,14 +231,14 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         }
         for (int c = 0; c < n_ctx; ++c) {
             const float* eq_src = uniq_eq.data() + static_cast<size_t>(c * n_uniq);
-            if (c == sel_ctx) {
+            if (fans) {
                 for (const auto& rf : refs) {
                     const auto uid = static_cast<size_t>(rf.uid);
-                    update_sel(rf.roll_idx, eq_src[uid], uniq_pb[uid]);
+                    rank_play(c, rf.roll_idx, eq_src[uid], uniq_pb[uid]);
                     if constexpr (Recording) {
-                        if (top0_pb[rf.roll_idx] == uniq_pb[uid]) fan->best[rf.roll_idx] = uniq_probs[uid];
-                        if (rf.roll_idx == fan->actual)
-                            fan->candidates.push_back({uniq_pb[uid], eq_src[uid], uniq_probs[uid], 1});
+                        if (fans[c].best[rf.roll_idx] == uniq_pb[uid]) recorded->best[rf.roll_idx] = uniq_probs[uid];
+                        if (rf.roll_idx == recorded->actual)
+                            recorded->candidates.push_back({uniq_pb[uid], eq_src[uid], uniq_probs[uid], 1});
                     }
                 }
             } else {
@@ -265,9 +260,9 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
                 if (!has_mv[r]) best0_eq[c][r] = pass_eq;
                 if constexpr (Recording) {
                     if (!has_mv[r]) {
-                        fan->best[r] = dcfn_detail::flip_cubeless_probs(v6_.readout_cubeless5_from_summary(pass_sum));
-                        if (r == fan->actual)
-                            fan->candidates.push_back({roller_b, pass_eq, fan->best[r], 1});
+                        recorded->best[r] = dcfn_detail::flip_cubeless_probs(v6_.readout_cubeless5_from_summary(pass_sum));
+                        if (r == recorded->actual)
+                            recorded->candidates.push_back({roller_b, pass_eq, recorded->best[r], 1});
                     }
                 }
             }
@@ -278,32 +273,32 @@ void DirectCubefulEngine::eval_v6_21rolls_multi_ctx(
         double mean_eq = 0.0;
         for (int r = 0; r < 21; ++r) {
             mean_eq += (static_cast<double>(dcfn_detail::ROLLS_21[r].weight) / 36.0) * static_cast<double>(best0_eq[c][r]);
-            if (out_roll_eq21) out_roll_eq21[c][r] = best0_eq[c][r];
         }
         if (out_mean_eq) out_mean_eq[c] = static_cast<float>(mean_eq);
-    }
-    if (sel_ctx >= 0) {
+        if (!fans) continue;
+        auto& fan = fans[c];
         for (int r = 0; r < 21; ++r) {
-            if (out_top0_pb21) out_top0_pb21[r] = top0_pb[r];
-            if (out_top1_pb21) out_top1_pb21[r] = top1_pb[r];
-            if (out_gap01_21) out_gap01_21[r] = (best1_eq[r] > -1e20f) ? (best0_eq[sel_ctx][r] - best1_eq[r]) : 1e9f;
-            if (out_has_mv21) out_has_mv21[r] = has_mv[r];
+            fan.eq[r] = best0_eq[c][r];
+            if (!has_mv[r]) fan.best[r] = roller_b;
+            const bool choice = best1_eq[c][r] > NO_PLAY;
+            fan.gap[r] = choice ? best0_eq[c][r] - best1_eq[c][r] : 1e9f;
+            if (!choice) fan.second[r] = fan.best[r];
         }
-    } else if (out_has_mv21) {
-        std::memcpy(out_has_mv21, has_mv, 21);
     }
 }
 
 // The rollout uses this one, the recorder below the other.
 template void DirectCubefulEngine::eval_v6_21rolls_multi_ctx<false>(
-    const Board&, const CubeInfo*, int, int, float[][21], float*, Board*, Board*, float*, uint8_t*,
-    RecordedFan*) const;
+    const Board&, const CubeInfo*, int, RollFan*, float*, RecordedFan*) const;
 
 void DirectCubefulEngine::eval_multi_branch_cube_v6(
     const Board& cur_b, const CubeInfo* cis, const bool* active, int n_b, int ply, bool is_leaf,
     DirectCubeDecision* out_cd, dcfn_v6::BoardSummaryV6* out_sum, const bool* alive_for_vr,
     Cube2PVrReuse* out_vr2p, bool* escalated) const {
-    if (out_vr2p) out_vr2p->valid = false;
+    if (out_vr2p) {
+        std::fill_n(out_vr2p->nd_slot, 2, -1);
+        std::fill_n(out_vr2p->tk_slot, 2, -1);
+    }
     const Board post_b = flip(cur_b);
     dcfn_v6::BoardSummaryV6 sum{};
     v6_.encode_single_board_summary(cur_b, post_b, sum, /*use_deep_cube=*/true);
@@ -361,8 +356,15 @@ void DirectCubefulEngine::eval_multi_branch_cube_v6(
         }
     }
 
-    // For 2P mid-trial cube escalation, piggyback any non-escalated alive branch so VR reuses this 21-roll pass for FREE!
-    if (ply == 2 && !is_leaf && out_vr2p && alive_for_vr) {
+    // The fast fan returns checker scores for variance reduction.
+    // Backgame cube searches need the calibrated leaves of regular 2P.
+    const bool backgame = use_cube_horizon_v6(sum.spec_id) || sum.spec_id >= v6_.n_specs;
+    const bool use_fan = ply == 2 && !backgame;
+    const bool keep_fans = use_fan && !is_leaf && out_vr2p;
+
+    // Also evaluate a live branch without a close cube decision, so that its
+    // checker play can use the same pass.
+    if (keep_fans && alive_for_vr) {
         for (int b = 0; b < n_b; ++b) {
             if (alive_for_vr[b] && nd_slot[b] < 0 && n_q < 4) {
                 nd_slot[b] = n_q;
@@ -372,29 +374,27 @@ void DirectCubefulEngine::eval_multi_branch_cube_v6(
     }
 
     float eq_q[6]{};
-    // The fast fan returns checker scores for variance reduction.
-    // Backgame cube searches need the calibrated leaves of regular 2P.
-    const bool backgame = use_cube_horizon_v6(sum.spec_id) || sum.spec_id >= v6_.n_specs;
-    if (ply == 2 && n_q <= 4 && !backgame) {
-        if (out_vr2p && !is_leaf) {
-            const int sel_q = (alive_for_vr && alive_for_vr[0] && nd_slot[0] >= 0) ? nd_slot[0] : 0;
-            eval_v6_21rolls_multi_ctx(
-                cur_b, q_ci, n_q, sel_q,
-                out_vr2p->roll_eq, eq_q,
-                out_vr2p->top0_pb, out_vr2p->top1_pb, out_vr2p->gap01, out_vr2p->has_mv);
-            out_vr2p->valid = true;
-            out_vr2p->nd_slot[0] = nd_slot[0];
-            out_vr2p->nd_slot[1] = nd_slot[1];
-            out_vr2p->tk_slot[0] = tk_slot[0];
-            out_vr2p->tk_slot[1] = tk_slot[1];
-            out_vr2p->sel_q = sel_q;
-        } else {
-            eval_v6_21rolls_multi_ctx(cur_b, q_ci, n_q, /*sel_ctx=*/-1, nullptr, eq_q);
+    if (use_fan && n_q <= 4) {
+        eval_v6_21rolls_multi_ctx(cur_b, q_ci, n_q, keep_fans ? out_vr2p->fan : nullptr, eq_q);
+        if (keep_fans) {
+            std::copy_n(nd_slot, 2, out_vr2p->nd_slot);
+            std::copy_n(tk_slot, 2, out_vr2p->tk_slot);
         }
     } else {
-        float tree_vals[6]{};
-        eval_nply_recursive(cur_b, q_ci, n_q, ply, /*is_root_fixed=*/true, tree_vals, 0);
-        for (int k = 0; k < n_q; ++k) eq_q[k] = dcfn_detail::tree_val_to_branch_eq(tree_vals[k], q_ci[k]);
+        // A search tree picks replies for its first cube state, so a branch must
+        // not share one with the other. Two capped beavers exceed a fan's slots.
+        for (int b = 0; b < n_b; ++b) {
+            if (!need_deep[b]) continue;
+            const int q0 = nd_slot[b];
+            const int n = 1 + (tk_slot[b] >= 0) + (bv_slot[b] >= 0);
+            if (use_fan) {
+                eval_v6_21rolls_multi_ctx(cur_b, q_ci + q0, n, nullptr, eq_q + q0);
+                continue;
+            }
+            float tree_vals[3]{};
+            eval_nply_recursive(cur_b, q_ci + q0, n, ply, /*is_root_fixed=*/true, tree_vals, 0);
+            for (int k = 0; k < n; ++k) eq_q[q0 + k] = dcfn_detail::tree_val_to_branch_eq(tree_vals[k], q_ci[q0 + k]);
+        }
     }
 
     for (int b = 0; b < n_b; ++b) {
@@ -416,9 +416,8 @@ void DirectCubefulEngine::record_play(
     RolloutStrategy::RecordedStep& row, RolloutStrategy::RecordedTrial* trial) const {
     RecordedFan fan{};
     fan.actual = actual;
-    float values[1][21]{};
-    eval_v6_21rolls_multi_ctx<true>(board, &ci, 1, 0, values, nullptr,
-                                     nullptr, nullptr, nullptr, nullptr, &fan);
+    RollFan plays;
+    eval_v6_21rolls_multi_ctx<true>(board, &ci, 1, &plays, nullptr, &fan);
     auto unit = [&](float eq) {
         return ci.is_money() ? eq : eq2mwc(eq, ci.match.away1, ci.match.away2,
                                            ci.cube_value, ci.match.is_crawford);
@@ -426,7 +425,7 @@ void DirectCubefulEngine::record_play(
     const double scale = ci.is_money() ? double(ci.cube_value) / basis : 1.0;
     for (int r = 0; r < 21; ++r) {
         const double w = dcfn_detail::ROLLS_21[r].weight / 36.0;
-        row.luck += w * (double(unit(values[0][actual])) - unit(values[0][r]));
+        row.luck += w * (double(unit(plays.eq[actual])) - unit(plays.eq[r]));
         for (int k = 0; k < 5; ++k)
             row.luck_cl[k] += w * (double(fan.best[actual][k]) - fan.best[r][k]);
     }

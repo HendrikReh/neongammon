@@ -776,6 +776,8 @@ faster 1T rollouts).
 | `truncated2` (2T) | 76.78 ms | 360 trials, trunc-7 |
 | `truncated3` (3T) | 139.48 ms | 360 trials, trunc-7 |
 
+Levels from 3-ply up have become slower since. [CPU time compared](#cpu-time)
+
 ### Stage 13 Free Doubles (2026-12-24)
 
 Stage 13 undervalued doubles that risk nothing, at match scores where losing at
@@ -815,3 +817,131 @@ scored against Stage 13 3-ply):
 | `Casual` | `(0.150, 0.125, 0.060, 0.025)` | 15.90 | 14.46–17.29 | 10 |
 | `Intermediate` | `(0.090, 0.095, 0.030, 0.012)` | 7.57 | 6.66–8.57 | 21 |
 | `Full Strength` | 3-ply checker / 2-ply cube | 0.26 | 0.04–0.62 | 30 |
+
+The referee here is the 3-ply search `Full Strength` plays with, so its 0.26 is
+not a measure of strength. Rollouts put 3-ply at about
+[0.3 PR in money and 0.4 in five-point matches](#stage-13-search-and-rollout-fixes-2026-12-23).
+Since 2026-12-23 it also decides the cube at 3-ply.
+
+### Stage 13 Search and Rollout Fixes (2026-12-23)
+
+**Result.** With 2T checker play and 3T cube decisions, Stage 13 scores 0.11 PR in
+money games and 0.18 in five-point matches on held-out positions. Money games are
+below 0.2 with 95% confidence, five-point matches are not. A
+[stronger setting](#more-trials-and-a-second-stop-2026-12-25) should bring matches below
+0.2 too, but its test on fresh matches has not been graded.
+
+PR is the mean equity error per decision times 500, on the 500 money games of
+`data/money_benchmark` and the 130 five-point matches of
+`data/match_benchmark/5pt`. Tuning used money games 1–250 and matches 1–65,
+confirmation the rest. A hash splits the positions into quarters. Intervals are
+95%, from resampling whole games.
+
+#### Held-out result (2026-12-24)
+
+2T checker play with the 3-ply screen, cubes at 3T, on three quarters of the
+confirmation positions (6,436 money and 6,710 match decisions). At that time 3T valued
+its trials only after 7 half-moves.
+
+| Referee | Money | Match |
+|---|---:|---:|
+| Best judge for each play | 0.108 [0.088, 0.129] | 0.177 [0.133, 0.230] |
+| First referee | 0.189 [0.143, 0.243] | 0.247 [0.190, 0.308] |
+| Stage 11 files of this repository | 0.326 [0.243, 0.438] | 0.344 [0.267, 0.436] |
+
+- **First referee:** upstream's Stage 13 reference files (commit `456d3bf`, not
+  shipped here). Unclear cube decisions get two full rollouts of this build,
+  because the files predate the fix for the shared board of no double and
+  double/take, which favours doubling.
+- **Best judge for each play:** the files are rollout-grade only for close plays.
+  Those were rolled out to the end at 3-ply, to a standard error of about 0.0022.
+  Clear plays were priced by a 3-ply search, middling ones by truncated
+  rollouts. There, a pick that is not the file's best move is rolled out together
+  with that move: two full rollouts, 1,296 trials each, 2-ply play, same dice. They
+  confirmed none of the file's charges on 19 such picks.
+- **Stage 11 files:** their best plays score about 0.3 PR by Stage 13's rollouts.
+  They can't grade an engine near 0.2.
+
+**Limits.** The best-judge rule was chosen after the results of other referees
+were known, so this is an estimate and not a preregistered test. The referee uses
+the same network as the engine, so errors they share stay hidden. Only an
+independent engine such as XG can show those. Where the engine picks the file's
+best move, the loss counts as zero.
+
+#### More trials and a second stop (2026-12-25)
+
+All 130 matches served to choose these settings, so the numbers show which one is better
+and are no independent measure of strength. Loss is the mean equity error per decision
+times 500, counted only over the close decisions named here.
+
+**Cubes: value each trial after 7 and after 21 half-moves.** On 389 unclear cube decisions,
+against two full rollouts each, 3T lost 0.89 with one stop at 7 and loses 0.40 with both
+(average of four seeds; 0.32 with the default seed, a difference of −0.57 [−1.12, −0.17]).
+More trials don't help: 1,440 instead of 360 change the loss by +0.01 [−0.09, +0.11]. This
+pair is now the default of 3T.
+
+**Checker plays: more trials.** On 1,128 close plays of matches 66–130, against upstream's
+rollouts:
+
+| Setting | Loss per close play | Against 2T |
+|---|---:|---:|
+| 2T | 0.451 | |
+| 7 and 21, 360 trials | 0.426 | −0.025 [−0.131, +0.066] |
+| 7 and 21, 720 trials | 0.294 | −0.157 [−0.287, −0.053] |
+| 7 and 21, 1,080 trials | 0.250 | −0.201 [−0.335, −0.093] |
+| 7 and 21, 1,440 trials | 0.215 | −0.236 [−0.385, −0.114] |
+
+At 360 trials most of the error is dice noise. Over all decisions, 1,440 trials gain
+0.080 PR [0.039, 0.131] over 2T. The recommended setting uses 1,296. 2T itself is
+unchanged.
+
+**Check on positions not used for the choice.** On 1,282 positions of matches 29–65 the
+recommended setting disagrees with upstream's file in 69 decisions. Taken at face value the
+file gives 0.237 PR [0.142, 0.346]. For the 63 checker plays among them it charges a total
+equity of 0.436, and two full rollouts of each confirm none of it (−0.019).
+
+**Still open: fresh matches.** 60 new five-point matches were played for a single final
+test, confirmed only if the 95% interval ends below 0.2 PR. The run was stopped before any
+decision was graded, so there is no result yet.
+
+[How to use this setting](simulation.md#strongest-measured-setting)
+
+#### What changed
+
+First referee, one quarter of the positions:
+
+| Setting | Money, tuning | Match, tuning | Money, confirmation | Match, confirmation |
+|---|---:|---:|---:|---:|
+| 3-ply | 0.308 | 0.422 | 0.304 [0.228, 0.391] | 0.389 [0.295, 0.497] |
+| 2T, 2-ply screen | 0.119 | 0.128 | 0.135 [0.091, 0.189] | 0.235 [0.156, 0.330] |
+| 2T, 2-ply screen, cubes at 3T | 0.128 | 0.106 | 0.129 [0.088, 0.180] | 0.197 [0.128, 0.278] |
+
+- **Replies inside the 3-ply and 4-ply search:** 15 plays survive the PubEval
+  filter, not 4. On the tuning games, 3-ply gains 0.136 PR [0.079, 0.197] in money
+  and 0.128 [0.094, 0.165] in matches (Stage 11 files).
+- **Separate boards for no double and double/take** in rollouts.
+- **3-ply screen for 2T and 3T checker play:** up to 6 moves within 0.10. The old
+  one, 5 within 0.08 at 2-ply, left out better plays worth up to 0.08 PR. The new
+  one leaves out less than 0.01. Checker PR changes by −0.021 [−0.048, −0.005] in
+  matches and +0.004 [−0.014, +0.026] in money. By the first referee the new screen
+  looks worse, 0.181 against 0.147 on average, because it charges moves its files
+  never rolled out.
+
+#### CPU time
+
+CPU time per decision against the version before these changes, one thread. Two runs on
+different random match positions, 3 to 60 per run and cell. Rough, because other jobs
+were running:
+
+| Level | Checker play | Cube |
+|---|---:|---:|
+| 3-ply | 1.5× | 1.8–2.2× |
+| 4-ply | 2.0–2.4× | 2.1× |
+| 2T | 1.1–1.4× | 1.0–1.2× |
+| 3T | 4.0–4.2× | 3.5–3.6× |
+
+1-ply and 2-ply are unchanged. `DifficultyPolicy` Full Strength also pays for deciding
+the cube at 3-ply instead of 2-ply.
+
+Scripts and the exact commands are in
+[scripts/experiments/stage13_pr](https://github.com/HendrikReh/neongammon/tree/main/scripts/experiments/stage13_pr).
